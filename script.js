@@ -34,6 +34,10 @@ let mouseTargetWorldPosition = new THREE.Vector3();
 let ambientLight, bossLight;
 let lastRegenTime = 0;
 let difficultyFactor = 0;
+let cameraShakeDuration = 0;
+let cameraShakeIntensity = 0;
+let cameraShakeStartTime = 0;
+let originalCameraPos = new THREE.Vector3();
 
 // --- Replay Data ---
 let replayData = [];
@@ -111,7 +115,6 @@ function init() {
         1000
     );
     camera.position.z = 10;
-    let originalCameraPos = new THREE.Vector3();
     originalCameraPos.copy(camera.position);
 
     renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true });
@@ -233,7 +236,6 @@ function onWindowResize() {
 
     if (player) player.position.y = camera.bottom + PLAYER_RADIUS + 0.5;
     if (boss) boss.position.y = camera.top - 1.5;
-    originalCameraPos.set(camera.position.x, camera.position.y, camera.position.z);
 }
 
 function handleAudioUpload(event) {
@@ -387,16 +389,18 @@ function resetGameState() {
         if (boss) bossLight.position.copy(boss.position).setZ(2);
     }
 
-    lastBulletSpawnTime = 0;
-    lastPatternChangeTime = 0;
-    currentBulletPattern = 'randomSpread';
-    spiralAngle = 0;
-    wallDirection = Math.random() > 0.5 ? 1 : -1;
+    let lastBulletSpawnTime = 0;
+    let lastPatternChangeTime = 0;
+    let currentBulletPattern = 'randomSpread';
+    let spiralAngle = 0;
+    let wallDirection = Math.random() > 0.5 ? 1 : -1;
 
     cameraShakeDuration = 0;
     cameraShakeIntensity = 0;
     cameraShakeStartTime = 0;
-    camera.position.copy(originalCameraPos);
+    if (camera) { 
+        camera.position.copy(originalCameraPos);
+    }
 
     Object.keys(keys).forEach(key => keys[key] = false);
     mousePosition.set(0, 0);
@@ -518,6 +522,10 @@ function stopGame(reason = "Game Over", saveReplay = true) {
     if (intensityDisplay) intensityDisplay.textContent = '0.00';
     if (playerHealthDisplay) playerHealthDisplay.textContent = MAX_HEALTH.toString();
     updateHealthVisuals();
+
+    if (camera) { 
+         camera.position.copy(originalCameraPos);
+    }
 }
 
 function getAudioIntensity() {
@@ -1103,11 +1111,10 @@ function applyCameraShake(currentTime) {
             cameraShakeDuration = 0;
             cameraShakeIntensity = 0;
             cameraShakeStartTime = 0;
-            camera.position.copy(originalCameraPos);
+            camera.position.copy(originalCameraPos); 
         }
-    }
-    if (cameraShakeDuration <= 0) {
-        originalCameraPos.copy(camera.position);
+    } else if (camera && !camera.position.equals(originalCameraPos)) {
+        camera.position.copy(originalCameraPos);
     }
 }
 
