@@ -17,8 +17,10 @@ body {
     justify-content: center;
     text-align: center;
     padding: 2em;
-    background-color: rgba(0, 0, 0, 0.7);
+    background-color: rgba(0, 0, 0, 0.8); /* Slightly darker overlay */
     border-radius: 10px;
+    backdrop-filter: blur(3px); /* Optional: blur background behind overlay */
+    -webkit-backdrop-filter: blur(3px);
 }
 
 #overlay h2 {
@@ -87,12 +89,13 @@ button:disabled {
     max-width: 1000px; /* Optional max width */
     max-height: 800px; /* Optional max height */
     border: 1px solid #555;
-    background-color: #000; /* Default, JS will override */
-    transition: background-color 0.5s ease; /* Smooth background transitions */
+    background-color: #020204; /* Darker default */
+    transition: background-color 0.2s ease-out; /* Faster background transitions */
     /* CSS Variables for dynamic vignette effect */
     --vignette-blur: 0px;
     --vignette-spread: 0px;
     --vignette-alpha: 0;
+    overflow: hidden; /* Ensure vignette doesn't cause scrollbars */
 }
 
 /* Pseudo-element for the low-health vignette effect */
@@ -101,10 +104,12 @@ button:disabled {
     position: absolute;
     top: 0; left: 0; right: 0; bottom: 0;
     /* Use CSS variables for dynamic styling */
-    box-shadow: inset 0 0 var(--vignette-blur) var(--vignette-spread) rgba(180, 0, 0, var(--vignette-alpha));
+    /* Slightly more intense red, less spread initially */
+    box-shadow: inset 0 0 var(--vignette-blur) var(--vignette-spread) rgba(200, 0, 0, var(--vignette-alpha));
     pointer-events: none; /* Don't interfere with mouse events */
-    transition: box-shadow 0.5s ease; /* Smooth transition for the effect */
+    transition: box-shadow 0.4s ease-out; /* Slightly faster transition for the effect */
     z-index: 10; /* Ensure it's above the canvas but below stats */
+    border-radius: inherit; /* Match container's border radius if any */
 }
 
 #game-canvas {
@@ -117,11 +122,12 @@ button:disabled {
     position: absolute;
     top: 10px;
     left: 10px;
-    background-color: rgba(0, 0, 0, 0.5);
+    background-color: rgba(0, 0, 0, 0.6); /* Slightly more opaque */
     padding: 5px 10px;
     border-radius: 5px;
     color: #fff;
     font-size: 0.9em;
+    z-index: 20; /* Ensure stats are above vignette */
 }
 
 #stats p {

@@ -28,6 +28,7 @@ const MAX_HEALTH = 100;
 let controlScheme = 'wasd'; // Default control scheme
 let mousePosition = new THREE.Vector2(); // Store mouse position relative to canvas
 let mouseTargetWorldPosition = new THREE.Vector3(); // Store target world position for mouse control
+let ambientLight, bossLight; // Added lights
 
 // --- Game State Variables (reset in resetGameState) ---
 let lastBulletSpawnTime = 0;
@@ -40,6 +41,7 @@ let cameraShakeDuration = 0;
 let cameraShakeStartTime = 0;
 const originalCameraPos = new THREE.Vector3();
 let lastRegenTime = 0; // Track time for health regeneration
+let difficultyFactor = 0; // Added difficulty factor based on time
 
 // --- Constants ---
 const PLAYER_RADIUS = 0.15;
@@ -55,6 +57,8 @@ const BULLET_COLOR_HIGH = new THREE.Color(0xff4500);
 
 const PLAYER_REGEN_RATE = 1; // HP per tick
 const PLAYER_REGEN_INTERVAL = 5000; // ms (5 seconds)
+
+const MAX_DIFFICULTY_TIME = 180; // Time in seconds to reach max difficulty scaling
 
 const keys = {};
 
@@ -79,6 +83,13 @@ function init() {
     renderer.setClearColor(0x000000, 0);
     renderer.setSize(gameContainer.clientWidth, gameContainer.clientHeight);
 
+    // --- Lighting Setup ---
+    ambientLight = new THREE.AmbientLight(0x404060, 1); // Soft ambient light
+    scene.add(ambientLight);
+
+    bossLight = new THREE.PointLight(0xff8080, 0, 20, 1.5); // Start dim, will pulse
+    scene.add(bossLight);
+
     // --- Player Setup ---
     const playerGeometry = new THREE.CircleGeometry(PLAYER_RADIUS, 16); 
     const playerMaterial = new THREE.MeshBasicMaterial({ color: PLAYER_COLOR_NORMAL, side: THREE.DoubleSide });
@@ -87,7 +98,15 @@ function init() {
 
     // --- Boss Setup ---
     const bossGeometry = new THREE.IcosahedronGeometry(0.8, 1);
-    const bossMaterial = new THREE.MeshBasicMaterial({ color: BOSS_COLOR_BASE, wireframe: true });
+    // Use MeshStandardMaterial for lighting effects
+    const bossMaterial = new THREE.MeshStandardMaterial({
+        color: BOSS_COLOR_BASE,
+        wireframe: false, // Wireframe doesn't work well with standard lighting
+        metalness: 0.3,
+        roughness: 0.6,
+        emissive: BOSS_COLOR_BASE,
+        emissiveIntensity: 0.2
+    });
     boss = new THREE.Mesh(bossGeometry, bossMaterial);
     scene.add(boss);
 
@@ -296,6 +315,7 @@ function resetGameState() {
     startTime = 0;
     lastFrameTime = 0;
     lastRegenTime = 0; // Reset regen timer
+    difficultyFactor = 0; // Reset difficulty
 
     bullets.forEach(bullet => {
         if (bullet.parent) scene.remove(bullet);
@@ -320,6 +340,13 @@ function resetGameState() {
         boss.rotation.set(0, 0, 0);
         boss.visible = true;
         boss.material.color.set(BOSS_COLOR_BASE);
+        boss.material.emissive.set(BOSS_COLOR_BASE);
+        boss.material.emissiveIntensity = 0.2;
+    }
+
+    if (bossLight) {
+        bossLight.intensity = 0; // Reset light intensity
+        if (boss) bossLight.position.copy(boss.position).setZ(2); // Move light near boss
     }
 
     lastBulletSpawnTime = 0;
@@ -503,6 +530,9 @@ function gameLoop(timestamp) {
 
     const elapsedTime = startTime ? (currentTime - startTime) / 1000 : 0;
 
+    // Calculate difficulty factor - increases linearly up to MAX_DIFFICULTY_TIME
+    difficultyFactor = Math.min(1.0, elapsedTime / MAX_DIFFICULTY_TIME);
+
     const audioData = getAudioIntensity();
     const intensity = audioData.overallIntensity;
 
@@ -511,7 +541,7 @@ function gameLoop(timestamp) {
 
     updatePlayer(deltaTime);
     updateBoss(audioData, elapsedTime, deltaTime);
-    updateBullets(audioData, elapsedTime, deltaTime); 
+    updateBullets(audioData, elapsedTime, deltaTime, difficultyFactor); 
     checkCollisions();
     updateEnvironment(audioData, elapsedTime, deltaTime); 
     handleRegeneration(currentTime); // Add health regeneration check
@@ -582,59 +612,116 @@ function updateBoss(audioData, elapsedTime, deltaTime) {
     const average = audioData.average;
     const treble = audioData.treble;
 
-    const swaySpeed = 0.4 + intensity * 1.0;
+    // --- Movement ---
+    const swaySpeed = 0.4 + intensity * 1.0 + difficultyFactor * 0.5; // Slightly faster sway over time
     const aspect = renderer.domElement.width / renderer.domElement.height;
     const frustumHeight = camera.top - camera.bottom;
     const frustumWidth = frustumHeight * aspect;
     const maxSway = (frustumWidth / 2) * (0.4 + average * 0.4);
     boss.position.x = Math.sin(elapsedTime * swaySpeed) * maxSway;
+    boss.position.y = camera.top - 1.5; // Ensure boss stays at top
 
+    // --- Scale ---
     const baseScale = 0.9;
     const pulseAmount = bass * 0.6;
     const targetScale = baseScale + pulseAmount * (0.5 + Math.sin(elapsedTime * BOSS_PULSATE_SPEED * (1 + bass)) * 0.5);
     const currentScale = boss.scale.x;
-    const lerpedScale = THREE.MathUtils.lerp(currentScale, targetScale, 10 * deltaTime);
+    // Slightly faster lerp means quicker reaction to audio
+    const lerpedScale = THREE.MathUtils.lerp(currentScale, targetScale, 12 * deltaTime);
     boss.scale.set(lerpedScale, lerpedScale, lerpedScale);
 
     if (!boss.geometry.boundingSphere) boss.geometry.computeBoundingSphere();
 
-    const targetColor = BOSS_COLOR_BASE.clone().offsetHSL(treble * 0.1, 0, intensity * 0.2);
+    // --- Material & Lighting ---
+    // Base color changes less dramatically now, focus is on emissive/light
+    const targetColor = BOSS_COLOR_BASE.clone().offsetHSL(treble * 0.05, 0, intensity * 0.1);
     boss.material.color.lerp(targetColor, 5 * deltaTime);
 
-    const rotSpeedFactor = 0.5 + intensity * 1.5;
+    // Emissive pulsing with bass
+    const targetEmissiveColor = new THREE.Color(0xff0000).lerp(new THREE.Color(0xff8800), bass);
+    boss.material.emissive.lerp(targetEmissiveColor, 10 * deltaTime);
+    boss.material.emissiveIntensity = 0.1 + bass * 0.6 + intensity * 0.2;
+
+    // Point light pulsing near the boss
+    if (bossLight) {
+        bossLight.position.copy(boss.position).setZ(2); // Keep light near boss
+        const targetLightIntensity = (bass * 2.5 + intensity * 1.0) * (1.0 + difficultyFactor * 0.5); // More intense light over time
+        bossLight.intensity = THREE.MathUtils.lerp(bossLight.intensity, targetLightIntensity, 10 * deltaTime);
+        bossLight.color.lerp(targetEmissiveColor, 5 * deltaTime); // Match emissive color
+    }
+
+    // --- Rotation ---
+    const rotSpeedFactor = 0.5 + intensity * 1.5 + difficultyFactor * 0.8; // Faster rotation over time
     boss.rotation.x = (boss.rotation.x + (0.005 * rotSpeedFactor * deltaTime * 60)) % (Math.PI * 2);
     boss.rotation.y = (boss.rotation.y + (0.008 * rotSpeedFactor * deltaTime * 60)) % (Math.PI * 2);
 }
 
-function spawnBullet(audioData, spawnConfig) {
+function spawnBullet(audioData, spawnConfig, difficultyFactor) { 
     if (!boss) return;
 
     const intensity = audioData.overallIntensity;
     const averageVolume = audioData.average;
+    const bass = audioData.bass;
+    const treble = audioData.treble;
 
-    const minBulletSize = 0.06;
-    const maxBulletSize = 0.35;
-    const bulletSize = THREE.MathUtils.lerp(minBulletSize, maxBulletSize, averageVolume * 0.8 + intensity * 0.2);
+    const minBulletSizeBase = 0.06;
+    const maxBulletSizeBase = 0.35;
+    // Slightly larger bullets on average over time
+    const sizeDifficultyBonus = difficultyFactor * 0.05;
+    const minBulletSize = minBulletSizeBase + sizeDifficultyBonus;
+    const maxBulletSize = maxBulletSizeBase + sizeDifficultyBonus * 2;
 
-    const bulletColor = BULLET_COLOR_LOW.clone().lerp(BULLET_COLOR_HIGH, intensity);
+    // Size influenced by audio + slight difficulty scaling
+    const bulletSize = THREE.MathUtils.lerp(minBulletSize, maxBulletSize,
+        averageVolume * 0.6 + intensity * 0.4
+    );
 
+    // Color based on audio frequencies (HSL: Hue, Saturation, Lightness)
+    const hue = 0.0 + bass * 0.15 - treble * 0.05; // Red -> Orange/Yellow (bass) -> Pink/Purple (treble)
+    const saturation = 0.8 + intensity * 0.2;
+    const lightness = 0.5 + averageVolume * 0.2; // Brighter with volume
+    const bulletColor = new THREE.Color().setHSL(hue, saturation, lightness);
+
+    // Emissive bullets for glow effect
     const bulletGeometry = new THREE.CircleGeometry(bulletSize, 8);
-    const bulletMaterial = new THREE.MeshBasicMaterial({ color: bulletColor, side: THREE.DoubleSide });
+    const bulletMaterial = new THREE.MeshBasicMaterial({
+        color: bulletColor,
+        side: THREE.DoubleSide,
+        // emissive: bulletColor, // Using basic material, emissive doesn't apply here
+        // emissiveIntensity: 0.5 + intensity * 0.5 // Needs MeshStandardMaterial or similar
+        transparent: true,
+        opacity: 0.8 + averageVolume * 0.2 // Slightly transparent
+    });
+    // // --- Alternative: Standard Material for Glow (might impact performance more) ---
+    // const bulletMaterial = new THREE.MeshStandardMaterial({
+    //     color: bulletColor,
+    //     emissive: bulletColor,
+    //     emissiveIntensity: 0.6 + intensity * 0.8,
+    //     metalness: 0.1,
+    //     roughness: 0.7,
+    //     transparent: true,
+    //     opacity: 0.85 + averageVolume * 0.15
+    // });
+
     const bullet = new THREE.Mesh(bulletGeometry, bulletMaterial);
     bullet.userData.radius = bulletSize;
 
+    // ... (positioning logic remains the same) ...
     bullet.position.copy(boss.position);
     const scaledOffsetY = (spawnConfig.offsetY !== undefined ? spawnConfig.offsetY : (-boss.geometry.boundingSphere.radius * 0.9)) * boss.scale.y;
     const scaledOffsetX = (spawnConfig.offsetX || 0) * boss.scale.x;
     bullet.position.x += scaledOffsetX;
     bullet.position.y += scaledOffsetY;
 
+
+    // ... (direction logic remains the same) ...
     let direction;
     if (spawnConfig.targetPlayer && player) {
         direction = new THREE.Vector3().subVectors(player.position, bullet.position);
         if (direction.lengthSq() > 0) {
             direction.normalize();
-            const inaccuracy = intensity * (Math.PI / 8) * (Math.random() - 0.5);
+            // Inaccuracy increases with intensity, decreases slightly with difficulty (harder tracking)
+            const inaccuracy = intensity * (Math.PI / (8 + difficultyFactor * 4)) * (Math.random() - 0.5);
             direction.applyAxisAngle(new THREE.Vector3(0, 0, 1), inaccuracy);
         } else {
             direction = new THREE.Vector3(0, -1, 0);
@@ -644,74 +731,117 @@ function spawnBullet(audioData, spawnConfig) {
     }
 
     if (spawnConfig.spread) {
-        const spreadAngle = (Math.random() - 0.5) * spawnConfig.spread * (1 + intensity * 0.5);
+        // Spread scales with intensity, but tightens slightly as difficulty increases (more focused harder patterns)
+        const spreadFactor = Math.max(0.1, 1.0 - difficultyFactor * 0.5);
+        const spreadAngle = (Math.random() - 0.5) * spawnConfig.spread * spreadFactor * (1 + intensity * 0.5);
         direction.applyAxisAngle(new THREE.Vector3(0, 0, 1), spreadAngle);
     }
     if (spawnConfig.angleOffset) {
         direction.applyAxisAngle(new THREE.Vector3(0, 0, 1), spawnConfig.angleOffset);
     }
 
+
+    // --- Speed ---
     const baseSpeed = 3.0;
     const speedVariation = intensity * 4.0;
-    const finalSpeed = baseSpeed + speedVariation + (spawnConfig.speedBonus || 0);
+    // Speed increases significantly with difficultyFactor
+    const difficultySpeedBonus = difficultyFactor * 3.0;
+    const finalSpeed = baseSpeed + speedVariation + difficultySpeedBonus + (spawnConfig.speedBonus || 0);
 
     bullet.userData = {
         velocity: direction.multiplyScalar(finalSpeed),
         spawnTime: performance.now(),
-        damage: 5 + Math.floor(intensity * 10)
+        // Damage slightly increases with intensity and difficulty
+        damage: 5 + Math.floor(intensity * 10) + Math.floor(difficultyFactor * 5)
     };
 
     bullets.push(bullet);
     scene.add(bullet);
 }
 
-function updateBullets(audioData, elapsedTime, deltaTime) {
+function updateBullets(audioData, elapsedTime, deltaTime, difficultyFactor) { 
     const intensity = audioData.overallIntensity;
     const bass = audioData.bass;
     const timeSinceLastSpawn = elapsedTime - (lastBulletSpawnTime || 0);
 
-    if (elapsedTime - (lastPatternChangeTime || 0) > 8) {
+    // --- Pattern Change Logic ---
+    const patternChangeInterval = Math.max(5, 12 - difficultyFactor * 6); // Change patterns faster over time
+    if (elapsedTime - (lastPatternChangeTime || 0) > patternChangeInterval) {
         const patterns = ['randomSpread', 'targetedStream', 'spiralOut', 'wallSweep', 'bassPulse'];
-        let nextPattern;
-        const randomChoice = Math.random();
+        const hardPatterns = ['spiralOut', 'wallSweep', 'targetedStream']; // Can include variations later
+        const easyPatterns = ['randomSpread', 'targetedStream'];
 
-        if (intensity > 0.75 && randomChoice > 0.3) {
-            const hardPatterns = ['spiralOut', 'wallSweep', 'targetedStream'];
-            nextPattern = hardPatterns[Math.floor(Math.random() * hardPatterns.length)];
-        } else if (bass > 0.8 && randomChoice > 0.5) {
-            nextPattern = 'bassPulse';
-        } else {
-            const easyPatterns = ['randomSpread', 'targetedStream'];
-            nextPattern = easyPatterns[Math.floor(Math.random() * easyPatterns.length)];
+        let availablePatterns = [...easyPatterns];
+        if (elapsedTime > 30 || difficultyFactor > 0.2) { // Unlock harder patterns over time
+            availablePatterns.push(...hardPatterns);
+            if (bass > 0.6) availablePatterns.push('bassPulse'); // Bass pulse becomes more common
+        }
+        if (elapsedTime > 60 || difficultyFactor > 0.5) {
+             // Potentially add even harder variations or combine patterns
+             availablePatterns.push('spiralOut', 'wallSweep'); // Make hard patterns more likely
         }
 
-        if (nextPattern !== currentBulletPattern) {
+        // Bias towards harder patterns based on intensity and difficulty
+        const intensityBias = Math.random() < (intensity * 0.5 + difficultyFactor * 0.4);
+        let nextPattern;
+
+        if (intensityBias && availablePatterns.includes('spiralOut')) {
+            nextPattern = 'spiralOut';
+        } else if (intensityBias && availablePatterns.includes('wallSweep')) {
+            nextPattern = 'wallSweep';
+        } else if (bass > 0.8 && availablePatterns.includes('bassPulse') && Math.random() > 0.3) {
+             nextPattern = 'bassPulse';
+        } else {
+            // Pick randomly from available, slight bias away from simple randomSpread later on
+            if (difficultyFactor > 0.6 && availablePatterns.includes('targetedStream') && Math.random() > 0.4) {
+                nextPattern = 'targetedStream';
+            } else {
+                 let choicePool = availablePatterns;
+                 if(difficultyFactor > 0.5 && choicePool.length > 1) {
+                     choicePool = choicePool.filter(p => p !== 'randomSpread'); // Less random spread later
+                 }
+                 nextPattern = choicePool[Math.floor(Math.random() * choicePool.length)];
+            }
+        }
+
+
+        if (nextPattern !== currentBulletPattern || patterns.length === 1) { // Force reset if only one pattern available
             currentBulletPattern = nextPattern;
-            console.log("Switching pattern to:", currentBulletPattern);
+            console.log(`Time: ${elapsedTime.toFixed(1)}s, Difficulty: ${difficultyFactor.toFixed(2)}, Switching pattern to: ${currentBulletPattern}`);
             lastPatternChangeTime = elapsedTime;
             if (currentBulletPattern === 'spiralOut') spiralAngle = 0;
             if (currentBulletPattern === 'wallSweep') wallDirection = Math.random() > 0.5 ? 1 : -1;
         }
     }
 
-    const maxSpawnInterval = 0.5;
-    const minSpawnInterval = 0.05;
-    const dynamicSpawnInterval = maxSpawnInterval - (maxSpawnInterval - minSpawnInterval) * Math.pow(intensity, 2);
+    // --- Spawn Interval ---
+    const maxSpawnIntervalBase = 0.5;
+    const minSpawnIntervalBase = 0.05;
+    // Spawn interval decreases with intensity AND difficulty
+    const difficultySpawnMultiplier = 1.0 - difficultyFactor * 0.7; // Max 70% reduction at max difficulty
+    const maxSpawnInterval = maxSpawnIntervalBase * difficultySpawnMultiplier;
+    const minSpawnInterval = minSpawnIntervalBase * Math.max(0.5, difficultySpawnMultiplier); // Ensure min doesn't go too low
 
+    const dynamicSpawnInterval = Math.max(minSpawnInterval, maxSpawnInterval - (maxSpawnInterval - minSpawnInterval) * Math.pow(intensity, 1.5)); // Intensity has stronger effect
+
+    // --- Spawn Trigger ---
     let shouldSpawn = false;
     if (timeSinceLastSpawn >= dynamicSpawnInterval) {
         shouldSpawn = true;
     }
-    if (currentBulletPattern === 'bassPulse' && bass > 0.8 && Math.random() > 0.4) {
+    // Bass pulse triggers more easily with high bass, less random chance needed
+    if (currentBulletPattern === 'bassPulse' && bass > 0.7 && Math.random() > (0.6 - difficultyFactor * 0.3)) {
         shouldSpawn = true;
     }
 
-    const MAX_BULLETS = 400;
+    // --- Spawn Execution ---
+    const MAX_BULLETS = 400 + difficultyFactor * 200; // Allow more bullets on screen over time
     if (shouldSpawn && bullets.length < MAX_BULLETS) {
-        executeBulletPattern(currentBulletPattern, audioData, elapsedTime);
+        executeBulletPattern(currentBulletPattern, audioData, elapsedTime, difficultyFactor);
         lastBulletSpawnTime = elapsedTime;
     }
 
+    // --- Bullet Update & Removal ---
     const removalMargin = 2;
     const aspect = renderer.domElement.width / renderer.domElement.height;
     const frustumHeight = camera.top - camera.bottom;
@@ -727,6 +857,10 @@ function updateBullets(audioData, elapsedTime, deltaTime) {
         bullet.position.x += bullet.userData.velocity.x * deltaTime;
         bullet.position.y += bullet.userData.velocity.y * deltaTime;
 
+        // Optional: Bullet fade out over time? Or change color?
+        // const age = (performance.now() - bullet.userData.spawnTime) / 1000;
+        // if (age > 5) { bullet.material.opacity *= 0.95; } // Example fade
+
         if (bullet.position.x > removeX || bullet.position.x < -removeX ||
             bullet.position.y > removeY || bullet.position.y < removeYneg) {
             if (bullet.parent) scene.remove(bullet);
@@ -737,7 +871,7 @@ function updateBullets(audioData, elapsedTime, deltaTime) {
     }
 }
 
-function executeBulletPattern(patternName, audioData, elapsedTime) {
+function executeBulletPattern(patternName, audioData, elapsedTime, difficultyFactor) {
     const intensity = audioData.overallIntensity;
     const bass = audioData.bass;
     let bulletsToSpawn = 1;
@@ -747,72 +881,86 @@ function executeBulletPattern(patternName, audioData, elapsedTime) {
 
     if (!boss || !boss.geometry.boundingSphere) return;
 
+    // Base values modified by intensity and difficulty
+    const difficultyMultiplier = 1.0 + difficultyFactor * 1.5; // Increases number/density
+    const intensityMultiplier = 1.0 + intensity * 1.0;
+
     switch (patternName) {
         case 'randomSpread':
-            bulletsToSpawn = Math.floor(1 + intensity * 6);
+             // More bullets over time and with intensity
+            bulletsToSpawn = Math.floor((1 + intensity * 6) * difficultyMultiplier);
             for (let i = 0; i < bulletsToSpawn; i++) {
                 spawnBullet(audioData, {
                     targetPlayer: false,
                     direction: new THREE.Vector3(Math.random() - 0.5, -1, 0),
-                    spread: Math.PI / 2
-                });
+                    spread: Math.PI / 2 // Spread remains wide
+                }, difficultyFactor);
             }
             break;
 
         case 'targetedStream':
-            bulletsToSpawn = Math.floor(1 + intensity * 3);
-            const streamSpread = Math.PI / (10 + (1 - intensity) * 15);
+             // More bullets, slightly faster base speed bonus
+            bulletsToSpawn = Math.floor((1 + intensity * 3) * difficultyMultiplier);
+            // Spread tightens slightly with difficulty, widens a bit with intensity
+            const streamSpread = Math.PI / (10 + (1 - intensity) * 15 + difficultyFactor * 5);
             for (let i = 0; i < bulletsToSpawn; i++) {
                 spawnBullet(audioData, {
                     targetPlayer: true,
                     spread: streamSpread,
-                    speedBonus: 0.5 + intensity * 1.0
-                });
+                    // Speed bonus increases with intensity and difficulty
+                    speedBonus: (0.5 + intensity * 1.0) * (1.0 + difficultyFactor * 0.5)
+                }, difficultyFactor);
             }
             break;
 
         case 'spiralOut':
-            const spiralSpeed = (0.15 + intensity * 0.3) * Math.PI * 2 / 60;
-            bulletsToSpawn = 2 + Math.floor(intensity * 3);
+            // Faster spiral, more arms/bullets
+            const spiralSpeed = (0.15 + intensity * 0.3 + difficultyFactor * 0.2) * Math.PI * 2 / 60;
+            bulletsToSpawn = Math.floor((2 + Math.floor(intensity * 3)) * difficultyMultiplier);
             const spiralOffsetY = -boss.geometry.boundingSphere.radius * 0.2 * boss.scale.y;
             for (let i = 0; i < bulletsToSpawn; i++) {
                 const angle = spiralAngle + (i * (Math.PI * 2 / bulletsToSpawn));
                 const direction = new THREE.Vector3(Math.cos(angle), Math.sin(angle), 0);
                 spawnBullet(audioData, {
                     direction: direction,
-                    speedBonus: -0.5,
+                    speedBonus: -0.5, // Keep base speed lower for spirals
                     offsetY: spiralOffsetY,
                     offsetX: 0
-                });
+                }, difficultyFactor);
             }
-            spiralAngle += spiralSpeed;
+            spiralAngle += spiralSpeed * (deltaTime * 60); // Ensure speed is frame-rate independent
             if (spiralAngle > Math.PI * 2) spiralAngle -= Math.PI * 2;
             break;
 
         case 'wallSweep':
-            bulletsToSpawn = 6 + Math.floor(intensity * 12);
+            // Denser walls over time/intensity
+            bulletsToSpawn = Math.floor((6 + Math.floor(intensity * 12)) * difficultyMultiplier);
             const wallWidth = frustumWidth * 0.9;
             const wallOffsetY = -0.5 * boss.scale.y;
+            const wallSpeedBonus = -1.0 + difficultyFactor * 0.5; // Wall moves slightly faster later
             for (let i = 0; i < bulletsToSpawn; i++) {
-                const fraction = (bulletsToSpawn === 1) ? 0.5 : i / (bulletsToSpawn - 1);
+                const fraction = (bulletsToSpawn <= 1) ? 0.5 : i / (bulletsToSpawn - 1);
                 const offsetX = (-wallWidth / 2 + fraction * wallWidth);
-                const direction = new THREE.Vector3(wallDirection * 0.1, -1, 0).normalize();
+                // Direction gets slightly more horizontal push with difficulty
+                const direction = new THREE.Vector3(wallDirection * (0.1 + difficultyFactor * 0.1), -1, 0).normalize();
                 spawnBullet(audioData, {
                     offsetX: offsetX,
                     offsetY: wallOffsetY,
                     direction: direction,
-                    speedBonus: -1.0
-                });
+                    speedBonus: wallSpeedBonus
+                }, difficultyFactor);
             }
-            if (Math.random() < 0.03) {
+            // Chance to switch direction increases with difficulty
+            if (Math.random() < (0.03 + difficultyFactor * 0.05)) {
                 wallDirection *= -1;
             }
             break;
 
         case 'bassPulse':
-            if (bass < 0.6) break;
-            bulletsToSpawn = 5 + Math.floor(bass * 10);
-            const pulseSpeedBonus = 1.0 + bass * 2.0;
+            if (bass < 0.6) break; // Keep threshold
+             // More bullets, significantly faster pulse
+            bulletsToSpawn = Math.floor((5 + Math.floor(bass * 10)) * difficultyMultiplier);
+            const pulseSpeedBonus = (1.0 + bass * 2.0) * (1.0 + difficultyFactor * 0.8);
             const pulseOffsetY = 0;
             for (let i = 0; i < bulletsToSpawn; i++) {
                 const angle = (i / bulletsToSpawn) * Math.PI * 2;
@@ -822,19 +970,20 @@ function executeBulletPattern(patternName, audioData, elapsedTime) {
                     speedBonus: pulseSpeedBonus,
                     offsetY: pulseOffsetY,
                     offsetX: 0
-                });
+                }, difficultyFactor);
             }
-            shakeCamera(bass * 0.15, 150);
+             // Stronger shake with bass and difficulty
+            shakeCamera((bass * 0.15 + difficultyFactor * 0.1), 150);
             break;
 
-        default:
-            bulletsToSpawn = Math.floor(1 + intensity * 6);
+        default: // Fallback (should be same as randomSpread)
+            bulletsToSpawn = Math.floor((1 + intensity * 6) * difficultyMultiplier);
             for (let i = 0; i < bulletsToSpawn; i++) {
                 spawnBullet(audioData, {
                     targetPlayer: false,
                     direction: new THREE.Vector3(Math.random() - 0.5, -1, 0),
                     spread: Math.PI / 2
-                });
+                }, difficultyFactor);
             }
             break;
     }
@@ -1001,19 +1150,31 @@ function updateHealthVisuals() {
 function updateEnvironment(audioData, elapsedTime, deltaTime) {
     const intensity = audioData.overallIntensity;
     const bass = audioData.bass;
+    const treble = audioData.treble; // Use treble too
     const time = performance.now(); 
 
-    const baseHue = 0.6; 
-    const hueShift = intensity * 0.3; 
-    const baseLightness = 0.03; 
-    const pulseLightness = bass * 0.15; 
-    const pulseCycle = Math.sin(time * 0.005 * (1 + bass * 2)); 
-    const targetLightness = baseLightness + pulseLightness * (0.5 + pulseCycle * 0.5); 
+    // Background Color Pulse
+    const baseHue = 0.6; // Blue/Purple base
+    // Shift hue based on treble vs bass balance
+    const hueShift = (bass - treble) * 0.1; // More bass -> greener, more treble -> pinker
+    const baseLightness = 0.02 + difficultyFactor * 0.02; // Slightly brighter over time
+    // Pulse brightness with overall intensity and bass
+    const pulseLightness = (intensity * 0.08 + bass * 0.1) * (1 + Math.sin(time * 0.005 * (1 + bass * 2)));
+    const targetLightness = Math.min(0.3, baseLightness + pulseLightness); // Cap max lightness
 
-    const currentColor = new THREE.Color(gameContainer.style.backgroundColor || '#000000'); 
-    const targetColor = new THREE.Color().setHSL(baseHue + hueShift, 0.7, targetLightness); 
-    currentColor.lerp(targetColor, 5 * deltaTime); 
-    gameContainer.style.backgroundColor = currentColor.getStyle(); 
+    const currentColor = new THREE.Color(gameContainer.style.backgroundColor || '#000000');
+    const targetColor = new THREE.Color().setHSL(baseHue + hueShift, 0.7, targetLightness);
+    currentColor.lerp(targetColor, 8 * deltaTime); // Faster lerp for background
+    gameContainer.style.backgroundColor = currentColor.getStyle();
+
+    // Ambient Light subtle changes
+    if (ambientLight) {
+         const targetAmbientIntensity = 0.8 + intensity * 0.4 + difficultyFactor * 0.2;
+         ambientLight.intensity = THREE.MathUtils.lerp(ambientLight.intensity, targetAmbientIntensity, 2 * deltaTime);
+         // Subtle color shift in ambient light
+         const ambientTargetColor = new THREE.Color(0x404060).lerp(new THREE.Color(0x504070), treble*0.5).lerp(new THREE.Color(0x405060), bass*0.5);
+         ambientLight.color.lerp(ambientTargetColor, 2*deltaTime);
+    }
 }
 
 init();
