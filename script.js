@@ -28,6 +28,7 @@ const keys = {};
 const PLAYER_COLOR_NORMAL = 0x00ff00;
 const PLAYER_COLOR_HIT = 0xffffff;
 const PLAYER_HIT_DURATION = 150;
+const PLAYER_BASE_SIZE = 0.2; // Smaller player size
 
 const BOSS_COLOR_BASE = new THREE.Color(0xff0000);
 const BOSS_PULSATE_SPEED = 2;
@@ -55,9 +56,9 @@ function init() {
     renderer.setSize(gameContainer.clientWidth, gameContainer.clientHeight);
 
     const playerShape = new THREE.Shape();
-    playerShape.moveTo(0, 0.3);
-    playerShape.lineTo(-0.25, -0.2);
-    playerShape.lineTo(0.25, -0.2);
+    playerShape.moveTo(0, PLAYER_BASE_SIZE * 0.8); // Top point
+    playerShape.lineTo(-PLAYER_BASE_SIZE, -PLAYER_BASE_SIZE * 0.5); // Bottom left
+    playerShape.lineTo(PLAYER_BASE_SIZE, -PLAYER_BASE_SIZE * 0.5); // Bottom right
     playerShape.closePath();
     const playerGeometry = new THREE.ShapeGeometry(playerShape);
     const playerMaterial = new THREE.MeshBasicMaterial({ color: PLAYER_COLOR_NORMAL, side: THREE.DoubleSide });
@@ -74,12 +75,31 @@ function init() {
 
     audioUpload.addEventListener('change', handleAudioUpload);
     startButton.addEventListener('click', startGame);
-    document.addEventListener('keydown', (event) => { keys[event.key.toLowerCase()] = true; });
-    document.addEventListener('keyup', (event) => { keys[event.key.toLowerCase()] = false; });
+
+    // Mouse movement listener
+    gameContainer.addEventListener('mousemove', handleMouseMove);
+    // Optional: Handle mouse leaving the game area
+    gameContainer.addEventListener('mouseleave', handleMouseLeave);
 
     overlay.style.display = 'flex';
     gameContainer.style.display = 'none';
     if (overlayMessage) overlayMessage.textContent = "Upload an audio file and press Start!";
+}
+
+// Store mouse position in normalized device coordinates (-1 to +1)
+const mousePosition = new THREE.Vector2();
+let isMouseInside = false;
+
+function handleMouseMove(event) {
+    isMouseInside = true;
+    const rect = gameContainer.getBoundingClientRect();
+    mousePosition.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+    mousePosition.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+}
+
+function handleMouseLeave() {
+    isMouseInside = false;
+    // Optionally, you could stop player movement or keep it at the last position
 }
 
 function onWindowResize() {
@@ -404,35 +424,41 @@ function gameLoop(timestamp) {
     }
 }
 
+// Target position for smooth movement
+const targetPlayerPosition = new THREE.Vector3();
+
 function updatePlayer(deltaTime) {
     if (!player) return;
 
-    const baseSpeed = 8;
-    const playerRadius = 0.25;
+    const playerRadius = PLAYER_BASE_SIZE; // Use the smaller size
 
     const aspect = renderer.domElement.width / renderer.domElement.height;
     const frustumHeight = camera.top - camera.bottom;
     const frustumWidth = frustumHeight * aspect;
     const minX = -frustumWidth / 2 + playerRadius;
     const maxX = frustumWidth / 2 - playerRadius;
-    const minY = camera.bottom + playerRadius;
+    const minY = camera.bottom + playerRadius * 1.2; // Slightly adjusted minY for visual feel
     const maxY = camera.top - playerRadius;
 
-    let dx = 0;
-    let dy = 0;
-    if (keys['arrowleft'] || keys['a']) dx -= 1;
-    if (keys['arrowright'] || keys['d']) dx += 1;
-    if (keys['arrowup'] || keys['w']) dy += 1;
-    if (keys['arrowdown'] || keys['s']) dy -= 1;
+    if (isMouseInside) {
+        // Convert mouse NDC to world coordinates
+        const vector = new THREE.Vector3(mousePosition.x, mousePosition.y, 0.5);
+        vector.unproject(camera);
+        const dir = vector.sub(camera.position).normalize();
+        const distance = -camera.position.z / dir.z;
+        targetPlayerPosition.copy(camera.position).add(dir.multiplyScalar(distance));
 
-    const moveVector = new THREE.Vector2(dx, dy);
-    if (moveVector.length() > 0) {
-        moveVector.normalize();
-    }
+        // Clamp target position to boundaries
+        targetPlayerPosition.x = Math.max(minX, Math.min(maxX, targetPlayerPosition.x));
+        targetPlayerPosition.y = Math.max(minY, Math.min(maxY, targetPlayerPosition.y));
 
-    player.position.x += moveVector.x * baseSpeed * deltaTime;
-    player.position.y += moveVector.y * baseSpeed * deltaTime;
+    } // else: player stays at the last target position if mouse leaves
 
+    // Smoothly interpolate player position towards the target
+    const lerpFactor = 1.0 - Math.exp(-15 * deltaTime); // Adjust 15 for faster/slower follow speed
+    player.position.lerp(targetPlayerPosition, lerpFactor);
+
+    // Ensure player stays strictly within bounds after interpolation
     player.position.x = Math.max(minX, Math.min(maxX, player.position.x));
     player.position.y = Math.max(minY, Math.min(maxY, player.position.y));
 }
@@ -713,7 +739,7 @@ function executeBulletPattern(patternName, audioData, elapsedTime) {
 function checkCollisions() {
     if (!player || !player.visible || playerHealth <= 0 || !boss || !boss.visible) return;
 
-    const playerRadius = 0.25;
+    const playerRadius = PLAYER_BASE_SIZE; // Use the correct, smaller radius
     const playerCenter = player.position;
 
     for (let i = bullets.length - 1; i >= 0; i--) {
