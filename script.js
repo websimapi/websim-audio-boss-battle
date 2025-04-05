@@ -261,15 +261,15 @@ function startGame() {
         boss.visible = true;
     }
 
-    lastBulletSpawnTime = 0;
-    lastPatternChangeTime = 0;
-    currentBulletPattern = 'randomSpread';
-    spiralAngle = 0;
-    wallDirection = 1;
+    let lastBulletSpawnTime = 0;
+    let lastPatternChangeTime = 0;
+    let currentBulletPattern = 'randomSpread';
+    let spiralAngle = 0;
+    let wallDirection = 1;
 
-    cameraShakeDuration = 0;
+    let cameraShakeDuration = 0;
     camera.position.z = 10;
-    originalCameraPos.set(camera.position.x, camera.position.y, camera.position.z);
+    let originalCameraPos = new THREE.Vector3();
 
     audioPlayer.currentTime = 0;
     audioPlayer.play().then(() => {
@@ -368,6 +368,10 @@ function getAudioIntensity() {
 }
 
 let lastFrameTime = 0;
+let isInvulnerableToBossCollision = false; 
+let bossCollisionCooldown = 500; 
+let lastBossCollisionTime = 0;
+
 function gameLoop(timestamp) {
     if (!gameRunning) return;
 
@@ -378,6 +382,10 @@ function gameLoop(timestamp) {
     const deltaTime = startTime ? (currentTime - (lastFrameTime || startTime)) / 1000 : 0;
     lastFrameTime = currentTime;
 
+    if (isInvulnerableToBossCollision && currentTime - lastBossCollisionTime > bossCollisionCooldown) {
+        isInvulnerableToBossCollision = false;
+    }
+
     const audioData = getAudioIntensity();
     const intensity = audioData.overallIntensity;
 
@@ -387,7 +395,7 @@ function gameLoop(timestamp) {
     updatePlayer(deltaTime);
     updateBoss(audioData, elapsedTime, deltaTime);
     updateBullets(audioData, elapsedTime, deltaTime);
-    checkCollisions();
+    checkCollisions(currentTime); 
     updateEnvironment(audioData, elapsedTime, deltaTime);
 
     renderer.render(scene, camera);
@@ -695,13 +703,13 @@ function executeBulletPattern(patternName, audioData, elapsedTime) {
     }
 }
 
-function checkCollisions() {
+function checkCollisions(currentTime) { 
     if (!player || !player.visible || playerHealth <= 0) return;
 
     if (!player.geometry.boundingSphere) {
         player.geometry.computeBoundingSphere();
     }
-    const playerRadius = player.geometry.boundingSphere.radius * player.scale.x;
+    const playerRadius = player.geometry.boundingSphere.radius * player.scale.x; 
     const playerCenter = player.position;
 
     for (let i = bullets.length - 1; i >= 0; i--) {
@@ -711,7 +719,7 @@ function checkCollisions() {
         if (!bullet.geometry.boundingSphere) {
             bullet.geometry.computeBoundingSphere();
         }
-        const bulletRadius = bullet.geometry.boundingSphere.radius * bullet.scale.x;
+        const bulletRadius = bullet.geometry.boundingSphere.radius * bullet.scale.x; 
         const bulletCenter = bullet.position;
 
         const distanceSq = playerCenter.distanceToSquared(bulletCenter);
@@ -719,38 +727,67 @@ function checkCollisions() {
 
         if (distanceSq <= radiiSumSq) {
             const damage = bullet.userData.damage || 5;
-            playerHealth -= damage;
-            playerHealth = Math.max(0, playerHealth);
-            if (playerHealthDisplay) playerHealthDisplay.textContent = playerHealth;
-
-            console.log(`Hit! Damage: ${damage}, Health Left: ${playerHealth}`);
-
-            player.material.color.set(PLAYER_COLOR_HIT);
-            setTimeout(() => {
-                if (gameRunning && player && player.material && playerHealth > 0) {
-                    player.material.color.set(PLAYER_COLOR_NORMAL);
-                }
-            }, PLAYER_HIT_DURATION);
-
-            shakeCamera(0.1, 120);
+            applyDamage(damage);
+            console.log(`Hit by bullet! Damage: ${damage}, Health Left: ${playerHealth}`);
 
             if (bullet.parent) scene.remove(bullet);
             if (bullet.geometry) bullet.geometry.dispose();
             if (bullet.material) bullet.material.dispose();
             bullets.splice(i, 1);
 
-            if (playerHealth <= 0) {
-                console.log("Player health reached zero.");
-                return;
-            }
+            if (playerHealth <= 0) return; 
         }
+    }
+
+    if (boss && boss.visible && !isInvulnerableToBossCollision) {
+        if (!boss.geometry.boundingSphere) {
+            boss.geometry.computeBoundingSphere();
+        }
+        const bossScale = (boss.scale.x + boss.scale.y + boss.scale.z) / 3;
+        const bossRadius = boss.geometry.boundingSphere.radius * bossScale;
+        const bossCenter = boss.position;
+
+        const distanceToBossSq = playerCenter.distanceToSquared(bossCenter);
+        const radiiSumBossSq = Math.pow(playerRadius + bossRadius, 2);
+
+        if (distanceToBossSq <= radiiSumBossSq) {
+            const bossDamage = 15; 
+            applyDamage(bossDamage);
+            console.log(`Hit by boss! Damage: ${bossDamage}, Health Left: ${playerHealth}`);
+
+            isInvulnerableToBossCollision = true;
+            lastBossCollisionTime = currentTime;
+
+            if (playerHealth <= 0) return; 
+        }
+    }
+}
+
+function applyDamage(damage) {
+    if (!player || !gameRunning) return;
+
+    playerHealth -= damage;
+    playerHealth = Math.max(0, playerHealth);
+    if (playerHealthDisplay) playerHealthDisplay.textContent = playerHealth;
+
+    player.material.color.set(PLAYER_COLOR_HIT);
+    setTimeout(() => {
+        if (gameRunning && player && player.material && playerHealth > 0) {
+            player.material.color.set(PLAYER_COLOR_NORMAL);
+        }
+    }, PLAYER_HIT_DURATION);
+
+    shakeCamera(0.15, 150); 
+
+    if (playerHealth <= 0) {
+        console.log("Player health reached zero.");
     }
 }
 
 let cameraShakeIntensity = 0;
 let cameraShakeDuration = 0;
 let cameraShakeStartTime = 0;
-const originalCameraPos = new THREE.Vector3();
+let originalCameraPos = new THREE.Vector3();
 
 function shakeCamera(intensity, duration) {
     if (duration > 0 && (intensity >= cameraShakeIntensity || performance.now() > cameraShakeStartTime + cameraShakeDuration)) {
