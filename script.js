@@ -262,14 +262,15 @@ function startGame() {
         boss.visible = true;
     }
 
-    lastBulletSpawnTime = 0;
-    lastPatternChangeTime = 0;
-    currentBulletPattern = 'randomSpread';
-    spiralAngle = 0;
-    wallDirection = 1;
+    let lastBulletSpawnTime = 0;
+    let lastPatternChangeTime = 0;
+    let currentBulletPattern = 'randomSpread';
+    let spiralAngle = 0;
+    let wallDirection = 1;
 
-    cameraShakeDuration = 0;
+    let cameraShakeDuration = 0;
     camera.position.z = 10;
+    let originalCameraPos = new THREE.Vector3();
     originalCameraPos.set(camera.position.x, camera.position.y, camera.position.z);
 
     audioPlayer.currentTime = 0;
@@ -478,10 +479,13 @@ function spawnBullet(audioData, spawnConfig) {
 
     const intensity = audioData.overallIntensity;
 
-    const bulletSize = Math.max(0.05, 0.1 + intensity * 0.15);
+    const minSize = 0.07;
+    const maxSize = 0.25;
+    const bulletSize = minSize + (maxSize - minSize) * Math.pow(intensity, 1.5); // Use pow for more impact at higher intensity
+
     const bulletColor = BULLET_COLOR_LOW.clone().lerp(BULLET_COLOR_HIGH, intensity);
 
-    const bulletGeometry = new THREE.CircleGeometry(bulletSize, 8);
+    const bulletGeometry = new THREE.CircleGeometry(bulletSize, 8); // Use calculated bulletSize
     const bulletMaterial = new THREE.MeshBasicMaterial({ color: bulletColor, side: THREE.DoubleSide });
     const bullet = new THREE.Mesh(bulletGeometry, bulletMaterial);
 
@@ -520,7 +524,7 @@ function spawnBullet(audioData, spawnConfig) {
     bullet.userData = {
         velocity: direction.multiplyScalar(finalSpeed),
         spawnTime: performance.now(),
-        damage: 5 + Math.floor(intensity * 10)
+        damage: 5 + Math.floor(intensity * 12 * (bulletSize / maxSize)) // More damage for bigger bullets
     };
 
     bullets.push(bullet);
