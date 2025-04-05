@@ -7,18 +7,28 @@
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
-    <div id="game-container">
-        <canvas id="game-canvas"></canvas>
+    <!-- Overlay shown initially and on game over -->
+    <div id="overlay">
+        <h2>Audio Boss Battle</h2>
+        <p>Upload an audio file and press Start!</p>
         <div id="controls">
             <label for="audio-upload" class="button">Upload Audio</label>
             <input type="file" id="audio-upload" accept="audio/*" style="display: none;">
             <button id="start-button" disabled>Start Game</button>
         </div>
+        <div id="loading-message" style="display: none;">Loading audio...</div>
+    </div>
+
+    <!-- Game container shown during gameplay -->
+    <div id="game-container" style="display: none;">
+        <canvas id="game-canvas"></canvas>
         <div id="stats">
+            <p>Health: <span id="player-health">100</span></p>
             <p>Time Survived: <span id="time-survived">0.00</span>s</p>
-            <p>Intensity: <span id="intensity">0</span></p>
+            <p>Intensity: <span id="intensity">0.00</span></p>
         </div>
     </div>
+
     <audio id="audio-player" controls style="display: none;"></audio>
 
     <script type="importmap">
