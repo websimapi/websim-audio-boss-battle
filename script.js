@@ -150,9 +150,9 @@ function startGame() {
         if (bullet.material) bullet.material.dispose();
     });
     bullets = [];
-    lastBulletSpawnTime = 0;
-    lastPatternChangeTime = 0;
-    currentBulletPattern = 'randomSpread'; // Reset pattern
+    let lastBulletSpawnTime = 0;
+    let lastPatternChangeTime = 0;
+    let currentBulletPattern = 'randomSpread'; // Reset pattern
     if (timeSurvivedDisplay) timeSurvivedDisplay.textContent = "0.00";
     if (intensityDisplay) intensityDisplay.textContent = "0.00";
 
@@ -190,7 +190,7 @@ function stopGame(reason = "Game Over") {
     startButton.disabled = !audioPlayer.src; // Re-enable start if audio is loaded
 
     // Reset camera shake effect
-    cameraShakeDuration = 0;
+    let cameraShakeDuration = 0;
     if (originalCameraPos) camera.position.copy(originalCameraPos);
 }
 
@@ -247,7 +247,6 @@ function getAudioIntensity() {
     };
 }
 
-let lastFrameTime;
 function gameLoop(timestamp) {
     if (!gameRunning) return;
 
