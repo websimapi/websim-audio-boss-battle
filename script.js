@@ -23,6 +23,7 @@ let animationFrameId;
 let playerHealth = 100;
 const MAX_HEALTH = 100;
 let mousePosition = new THREE.Vector2(); // To store normalized mouse coordinates
+let originalCameraPos = new THREE.Vector3(); // Declare camera position storage
 
 // Define Constants
 const PLAYER_RADIUS = 0.25;
@@ -44,6 +45,7 @@ function init() {
     const frustumSize = 12;
     camera = new THREE.OrthographicCamera(frustumSize * aspect / -2, frustumSize * aspect / 2, frustumSize / 2, frustumSize / -2, 0.1, 1000);
     camera.position.z = 10; // Position the camera along the Z-axis
+    originalCameraPos.copy(camera.position); // Store initial position
 
     renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true }); // Ensure alpha for potential transparency
     renderer.setClearColor(0x000000, 0); // Set clear color to black, fully transparent
@@ -51,8 +53,10 @@ function init() {
 
     // Player setup
     const playerGeometry = new THREE.CircleGeometry(PLAYER_RADIUS, 16); // Simple circle for player
-    // Ensure the material renders regardless of face direction for flat geometry
-    const playerMaterial = new THREE.MeshBasicMaterial({ color: PLAYER_COLOR_NORMAL, side: THREE.DoubleSide });
+    const playerMaterial = new THREE.MeshBasicMaterial({
+        color: PLAYER_COLOR_NORMAL,
+        side: THREE.DoubleSide // Ensure player circle is visible from both sides
+    });
     player = new THREE.Mesh(playerGeometry, playerMaterial);
     player.userData = {}; // Initialize userData for custom properties like lastBossDamageTime
     scene.add(player);
@@ -67,9 +71,7 @@ function init() {
         roughness: 0.6
      });
     boss = new THREE.Mesh(bossGeometry, bossMaterial);
-    // Ensure bounding sphere is computed *after* potential scaling or geometry changes
-    // It's better computed dynamically if scale changes, but we'll compute it initially here.
-    boss.geometry.computeBoundingSphere();
+    boss.geometry.computeBoundingSphere(); // Needed for size calculations
     scene.add(boss);
 
     // Add basic ambient light
@@ -78,7 +80,7 @@ function init() {
 
     // Add a directional light
     const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
-    directionalLight.position.set(0, 1, 1); // Pointing somewhat down and forward
+    directionalLight.position.set(0, 1, 1);
     scene.add(directionalLight);
 
     window.addEventListener('resize', onWindowResize, false);
@@ -88,8 +90,8 @@ function init() {
     startButton.addEventListener('click', startGame);
     gameContainer.addEventListener('mousemove', onMouseMove, false);
     gameContainer.addEventListener('mouseleave', () => {
-        // Optional: Decide if player should stop at edge or remain at last position
-        // Currently handled by clamping in updatePlayerPositionBasedOnMouse
+        // Optionally keep player at edge, or let mouse handler do its job
+        // updatePlayerPositionBasedOnMouse(); // May cause player to jump if mouse leaves quickly
     });
 
     overlay.style.display = 'flex';
@@ -261,17 +263,20 @@ function gameLoop(timestamp) {
     const deltaTime = startTime ? (currentTime - (lastFrameTime || startTime)) / 1000 : 0;
     lastFrameTime = currentTime;
 
+    // Prevent huge deltaTime after pause or tab switch
+    const cappedDeltaTime = Math.min(deltaTime, 0.1); // Cap delta time to 100ms (10fps equivalent)
+
     const audioData = getAudioIntensity();
     const intensity = audioData.overallIntensity;
 
     if (timeSurvivedDisplay) timeSurvivedDisplay.textContent = elapsedTime.toFixed(2);
     if (intensityDisplay) intensityDisplay.textContent = intensity.toFixed(2);
 
-    updatePlayer(deltaTime); // Player update now mainly handles hit effects, clamping if needed
-    updateBoss(audioData, elapsedTime, deltaTime);
-    updateBullets(audioData, elapsedTime, deltaTime);
+    updatePlayer(cappedDeltaTime); // Use capped delta time
+    updateBoss(audioData, elapsedTime, cappedDeltaTime); // Use capped delta time
+    updateBullets(audioData, elapsedTime, cappedDeltaTime); // Use capped delta time
     checkCollisions();
-    updateEnvironment(audioData, elapsedTime, deltaTime);
+    updateEnvironment(audioData, elapsedTime, cappedDeltaTime); // Use capped delta time
 
     renderer.render(scene, camera);
 
@@ -290,7 +295,7 @@ function onWindowResize() {
     const containerWidth = gameContainer.clientWidth;
     const containerHeight = gameContainer.clientHeight;
 
-    if (!containerWidth || !containerHeight) return;
+    if (!containerWidth || !containerHeight || !renderer || !camera) return; // Added renderer/camera check
 
     renderer.setSize(containerWidth, containerHeight);
 
@@ -301,15 +306,16 @@ function onWindowResize() {
     camera.top = frustumSize / 2;
     camera.bottom = frustumSize / -2;
     camera.updateProjectionMatrix();
+    originalCameraPos.copy(camera.position); // Update original position on resize too
 
     if (player) {
-        if (!gameRunning) {
-            player.position.y = camera.bottom + 1; // Initial position before game starts
-        }
-        // Update player position based on mouse if game is running (or potentially always)
+        // updatePlayerPositionBasedOnMouse should handle initial placement relative to camera view
         updatePlayerPositionBasedOnMouse();
     }
-    if (boss && !gameRunning) boss.position.y = camera.top - 1.5;
+    if (boss && !gameRunning) {
+         // Keep boss at top if game hasn't started yet
+         boss.position.y = camera.top - 1.5 * (boss.scale.y || 1); // Adjust for boss scale
+    }
 }
 
 function onMouseMove(event) {
@@ -352,23 +358,10 @@ function updatePlayerPositionBasedOnMouse() {
 function updatePlayer(deltaTime) {
     if (!player) return;
 
-    // Player radius defined globally
-    const playerRadius = PLAYER_RADIUS;
-
-    const aspect = renderer.domElement.width / renderer.domElement.height;
-    const frustumHeight = camera.top - camera.bottom;
-    const frustumWidth = frustumHeight * aspect;
-    const minX = -frustumWidth / 2 + playerRadius;
-    const maxX = frustumWidth / 2 + playerRadius;
-    const minY = camera.bottom + playerRadius;
-    const maxY = camera.top - playerRadius;
-
-    // Movement logic is now handled by onMouseMove and updatePlayerPositionBasedOnMouse
-    // We still keep the clamping here as a safeguard, although updatePlayerPositionBasedOnMouse also clamps.
-    player.position.x = Math.max(minX, Math.min(maxX, player.position.x));
-    player.position.y = Math.max(minY, Math.min(maxY, player.position.y));
-
-    // Player hit effect logic is handled in applyDamage
+    // Hit effect logic is handled in applyDamage
+    // Movement logic is handled by onMouseMove and updatePlayerPositionBasedOnMouse
+    // Clamping is also handled in updatePlayerPositionBasedOnMouse
+    // This function might become redundant or used for other player-specific updates later
 }
 
 function updateBoss(audioData, elapsedTime, deltaTime) {
@@ -418,76 +411,67 @@ function spawnBullet(audioData, spawnConfig) {
 
     const minBulletSize = 0.06;
     const maxBulletSize = 0.35;
-    // Ensure size is never zero or negative
-    const bulletSize = Math.max(0.01, THREE.MathUtils.lerp(minBulletSize, maxBulletSize, averageVolume * 0.8 + intensity * 0.2));
+    const bulletSize = THREE.MathUtils.lerp(minBulletSize, maxBulletSize, averageVolume * 0.8 + intensity * 0.2);
 
     const bulletColor = BULLET_COLOR_LOW.clone().lerp(BULLET_COLOR_HIGH, intensity);
 
     const bulletGeometry = new THREE.CircleGeometry(bulletSize, 8);
-    // Material is already correctly set to DoubleSide based on previous context
-    const bulletMaterial = new THREE.MeshBasicMaterial({ color: bulletColor, side: THREE.DoubleSide });
+    const bulletMaterial = new THREE.MeshBasicMaterial({
+        color: bulletColor,
+        side: THREE.DoubleSide // Ensure bullet circle is visible from both sides
+    });
     const bullet = new THREE.Mesh(bulletGeometry, bulletMaterial);
 
-    // Store radius in userData for collision detection
+    // Store radius directly in userData for easier access in collision detection
     bullet.userData.radius = bulletSize;
 
-    // --- Bullet Position ---
     bullet.position.copy(boss.position);
+    // Use bounding sphere for offset calculation, ensure it exists
+    if (!boss.geometry.boundingSphere) boss.geometry.computeBoundingSphere();
+    const bossScaledRadius = boss.geometry.boundingSphere ? boss.geometry.boundingSphere.radius * boss.scale.y : 0.5 * boss.scale.y; // Default offset if sphere fails
 
-    // Calculate offset relative to the boss's potentially dynamic size
-    let effectiveBossRadius = 1.0; // Default if no bounding sphere
-    if (boss.geometry.boundingSphere) {
-        effectiveBossRadius = boss.geometry.boundingSphere.radius;
-    }
-    const scaledOffsetY = (spawnConfig.offsetY !== undefined ? spawnConfig.offsetY : (-effectiveBossRadius * 0.9)) * boss.scale.y;
-    const scaledOffsetX = (spawnConfig.offsetX || 0) * boss.scale.x;
-
+    const scaledOffsetY = (spawnConfig.offsetY !== undefined ? spawnConfig.offsetY : (-bossScaledRadius * 0.9));
+    const scaledOffsetX = (spawnConfig.offsetX || 0); // Offset X is usually absolute or relative to width
     bullet.position.x += scaledOffsetX;
     bullet.position.y += scaledOffsetY;
-    // Ensure bullets are at z=0, same plane as player and boss faces
-    bullet.position.z = 0;
 
-    // --- Bullet Direction & Speed ---
+
     let direction;
     if (spawnConfig.targetPlayer && player) {
-        // Calculate direction vector from bullet spawn point to player position
         direction = new THREE.Vector3().subVectors(player.position, bullet.position);
-        // Only normalize if the vector is not zero length
-        if (direction.lengthSq() > 0.0001) { // Use lengthSq for efficiency
+        if (direction.lengthSq() > 0) {
             direction.normalize();
-            // Apply inaccuracy based on intensity
-            const inaccuracy = intensity * (Math.PI / 8) * (Math.random() - 0.5) * 2; // Spread up to PI/8 radians
+            // Apply inaccuracy *after* normalization
+            const inaccuracy = intensity * (Math.PI / 8) * (Math.random() - 0.5);
             direction.applyAxisAngle(new THREE.Vector3(0, 0, 1), inaccuracy);
         } else {
-            // Default direction if player is exactly at spawn point (unlikely)
-            direction = new THREE.Vector3(0, -1, 0);
+            direction = new THREE.Vector3(0, -1, 0); // Default if player is exactly at spawn point
         }
     } else {
-        // Use provided direction or default downwards
         direction = spawnConfig.direction ? spawnConfig.direction.clone().normalize() : new THREE.Vector3(0, -1, 0);
     }
 
-    // Apply spread if specified
     if (spawnConfig.spread) {
         const spreadAngle = (Math.random() - 0.5) * spawnConfig.spread * (1 + intensity * 0.5);
         direction.applyAxisAngle(new THREE.Vector3(0, 0, 1), spreadAngle);
     }
-    // Apply angle offset if specified
     if (spawnConfig.angleOffset) {
         direction.applyAxisAngle(new THREE.Vector3(0, 0, 1), spawnConfig.angleOffset);
     }
+
+    // Ensure direction is normalized before scaling for velocity
+    direction.normalize();
 
     const baseSpeed = 3.0;
     const speedVariation = intensity * 4.0;
     const finalSpeed = baseSpeed + speedVariation + (spawnConfig.speedBonus || 0);
 
-    // Set bullet velocity and other data
-    bullet.userData = {
-        ...bullet.userData, // Preserve radius if already set
-        velocity: direction.multiplyScalar(finalSpeed),
-        spawnTime: performance.now(),
-        damage: 5 + Math.floor(intensity * 10) // Example damage calculation
-    };
+    // Store velocity, spawn time, and damage in userData
+    bullet.userData.velocity = direction.multiplyScalar(finalSpeed);
+    bullet.userData.spawnTime = performance.now();
+    bullet.userData.damage = 5 + Math.floor(intensity * 10);
+    // Add radius again for safety, though already set above
+    bullet.userData.radius = bulletSize;
 
     bullets.push(bullet);
     scene.add(bullet);
@@ -761,55 +745,68 @@ function applyDamage(amount, source) {
 let cameraShakeIntensity = 0;
 let cameraShakeDuration = 0;
 let cameraShakeStartTime = 0;
-const originalCameraPos = new THREE.Vector3();
 
 function shakeCamera(intensity, duration) {
+    // Check if camera exists before accessing position
+    if (!camera) return;
+    // Update logic only if the new shake is stronger or the old one finished
     if (duration > 0 && (intensity >= cameraShakeIntensity || performance.now() > cameraShakeStartTime + cameraShakeDuration)) {
         cameraShakeIntensity = intensity;
         cameraShakeDuration = duration;
         cameraShakeStartTime = performance.now();
+        // Store the camera's *current* position before applying shake
         originalCameraPos.copy(camera.position);
     }
 }
 
 function updateEnvironment(audioData, elapsedTime, deltaTime) {
+    if (!gameContainer || !camera) return; // Add checks
+
     const intensity = audioData.overallIntensity;
     const bass = audioData.bass;
     const time = performance.now();
 
-    const baseHue = 0.6;
-    const hueShift = intensity * 0.3;
-    const baseLightness = 0.03;
-    const pulseLightness = bass * 0.15;
-    const pulseCycle = Math.sin(time * 0.005 * (1 + bass * 2));
-    const targetLightness = baseLightness + pulseLightness * (0.5 + pulseCycle * 0.5);
+    // Background color update
+    const baseHue = 0.6; // Blue/purple range
+    const hueShift = intensity * 0.3; // Shift hue based on overall intensity
+    const baseLightness = 0.03; // Very dark base
+    const pulseLightness = bass * 0.15; // Amount of lightness pulse from bass
+    const pulseCycle = Math.sin(time * 0.005 * (1 + bass * 2)); // Speed up pulse with bass
+    const targetLightness = baseLightness + pulseLightness * (0.5 + pulseCycle * 0.5); // Apply pulse
 
     const currentColor = new THREE.Color(gameContainer.style.backgroundColor || '#000000');
-    const targetColor = new THREE.Color().setHSL(baseHue + hueShift, 0.7, targetLightness);
-    currentColor.lerp(targetColor, 5 * deltaTime);
-    gameContainer.style.backgroundColor = currentColor.getStyle();
+    const targetColor = new THREE.Color().setHSL(baseHue + hueShift, 0.7, targetLightness); // Target color based on HSL
+    currentColor.lerp(targetColor, 5 * deltaTime); // Smoothly transition color
+    gameContainer.style.backgroundColor = currentColor.getStyle(); // Apply color to container
 
+    // Camera shake update
     if (cameraShakeDuration > 0) {
         const elapsedShakeTime = time - cameraShakeStartTime;
         if (elapsedShakeTime < cameraShakeDuration) {
-            const remainingRatio = 1 - (elapsedShakeTime / cameraShakeDuration);
-            const currentShakeIntensity = cameraShakeIntensity * remainingRatio;
+            const remainingRatio = 1 - (elapsedShakeTime / cameraShakeDuration); // How much shake is left
+            const currentShakeIntensity = cameraShakeIntensity * remainingRatio; // Intensity decreases over time
             const shakeOffsetX = (Math.random() - 0.5) * currentShakeIntensity * 2;
             const shakeOffsetY = (Math.random() - 0.5) * currentShakeIntensity * 2;
+            // Apply shake relative to the stored original position for this shake instance
             camera.position.x = originalCameraPos.x + shakeOffsetX;
             camera.position.y = originalCameraPos.y + shakeOffsetY;
+            camera.position.z = originalCameraPos.z; // Keep z the same
         } else {
-            cameraShakeDuration = 0;
-            camera.position.copy(originalCameraPos);
+            cameraShakeDuration = 0; // Shake ended
+            cameraShakeIntensity = 0;
+            camera.position.copy(originalCameraPos); // Reset to position before shake started
         }
-    } else {
-        if (!camera.position.equals(originalCameraPos) && cameraShakeIntensity === 0) {
-            camera.position.copy(originalCameraPos);
-        }
+    } else if (cameraShakeIntensity === 0) { // If no shake is active
+         // This ensures the camera doesn't drift if mouse isn't moving and shake just ended
+         // However, mouse movement constantly updates position anyway via updatePlayerPositionBasedOnMouse -> unproject
+         // We might not need to explicitly reset here if shakeCamera correctly stores pre-shake pos.
+         // Let's keep originalCameraPos updated unless shake is active
+         // originalCameraPos.copy(camera.position); // Maybe remove this line
     }
-    if (cameraShakeDuration <= 0) {
-        originalCameraPos.copy(camera.position);
-    }
+     // Ensure the 'original' position is kept up-to-date *unless* a shake is active.
+     // This means shakeCamera should store the position *at the start* of the shake.
+     // And when the shake finishes, it should reset *to that stored position*.
+     // No need to constantly update originalCameraPos here.
 }
 
 init();
