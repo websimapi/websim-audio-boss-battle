@@ -5,7 +5,6 @@ import * as THREE from 'three';
 const canvas = document.getElementById('game-canvas');
 const audioUpload = document.getElementById('audio-upload');
 const startButton = document.getElementById('start-button');
-const replayButton = document.getElementById('replay-button');
 const audioPlayer = document.getElementById('audio-player');
 const timeSurvivedDisplay = document.getElementById('time-survived');
 const intensityDisplay = document.getElementById('intensity');
@@ -15,48 +14,33 @@ const overlay = document.getElementById('overlay');
 const loadingMessage = document.getElementById('loading-message');
 const overlayMessage = overlay.querySelector('p');
 const controlSchemeRadios = document.querySelectorAll('input[name="control-scheme"]');
+const replayButton = document.getElementById('replay-button');
 
 let scene, camera, renderer;
 let player, boss;
 let bullets = [];
 let audioContext, analyser, source, dataArray;
 let gameRunning = false;
+let isInReplayMode = false;
 let startTime;
 let lastFrameTime = 0;
 let animationFrameId;
+let replayAnimationFrameId = null;
 let playerHealth = 100;
 const MAX_HEALTH = 100;
 let controlScheme = 'wasd';
 let mousePosition = new THREE.Vector2();
 let mouseTargetWorldPosition = new THREE.Vector3();
 let ambientLight, bossLight;
-let gameState = 'menu';
-let keys = {};
-
-// --- Game State Variables (reset in resetGameState) ---
-let lastBulletSpawnTime = 0;
-let lastPatternChangeTime = 0;
-let currentBulletPattern = 'randomSpread';
-let spiralAngle = 0;
-let wallDirection = 1;
-let cameraShakeIntensity = 0;
-let cameraShakeDuration = 0;
-let cameraShakeStartTime = 0;
-const originalCameraPos = new THREE.Vector3();
 let lastRegenTime = 0;
 let difficultyFactor = 0;
-let gameElapsedTime = 0;
 
 // --- Replay Data ---
 let replayData = [];
-let replayEvents = [];
-let replayAnimationId = null;
-let activeReplayBullets = [];
+let lastReplayData = [];
 let replayStartTime = 0;
-let replayCurrentFrameIndex = 0;
-let replayBulletSpawnIndex = 0;
-let replayDamageEventIndex = 0;
-let lastReplayFrameTime = 0;
+let replayCurrentIndex = 0;
+let replayBullets = [];
 
 // --- Constants ---
 const PLAYER_RADIUS = 0.15;
@@ -76,6 +60,9 @@ const PLAYER_REGEN_INTERVAL = 5000;
 const MAX_DIFFICULTY_TIME = 240;
 const DIFFICULTY_POWER_SCALE = 1.2;
 
+const keys = {};
+
+// --- Shader Code ---
 const bulletVertexShader = `
 varying vec2 vUv;
 void main() {
@@ -104,6 +91,7 @@ void main() {
     finalColor += vec3(pulse * 1.5);
 
     float opacity = edgeFactor * (0.7 + u_intensity * 0.3);
+
     gl_FragColor = vec4(finalColor, opacity);
 }
 `;
@@ -123,23 +111,27 @@ function init() {
         1000
     );
     camera.position.z = 10;
+    let originalCameraPos = new THREE.Vector3();
     originalCameraPos.copy(camera.position);
 
     renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true });
     renderer.setClearColor(0x000000, 0);
     renderer.setSize(gameContainer.clientWidth, gameContainer.clientHeight);
 
+    // --- Lighting Setup ---
     ambientLight = new THREE.AmbientLight(0x404060, 1);
     scene.add(ambientLight);
 
     bossLight = new THREE.PointLight(0xff8080, 0, 20, 1.5);
     scene.add(bossLight);
 
+    // --- Player Setup ---
     const playerGeometry = new THREE.CircleGeometry(PLAYER_RADIUS, 16);
     const playerMaterial = new THREE.MeshBasicMaterial({ color: PLAYER_COLOR_NORMAL, side: THREE.DoubleSide });
     player = new THREE.Mesh(playerGeometry, playerMaterial);
     scene.add(player);
 
+    // --- Boss Setup ---
     const bossGeometry = new THREE.IcosahedronGeometry(0.8, 1);
     const bossMaterial = new THREE.MeshStandardMaterial({
         color: BOSS_COLOR_BASE,
@@ -159,11 +151,11 @@ function init() {
 
     audioUpload.addEventListener('change', handleAudioUpload);
     startButton.addEventListener('click', startGame);
-    replayButton.addEventListener('click', startReplay);
     document.addEventListener('keydown', handleKeyDown);
     document.addEventListener('keyup', handleKeyUp);
     gameContainer.addEventListener('mousemove', handleMouseMove, false);
     gameContainer.addEventListener('mouseleave', handleMouseLeave, false);
+    replayButton.addEventListener('click', startReplay);
 
     controlSchemeRadios.forEach(radio => {
         radio.addEventListener('change', (event) => {
@@ -178,22 +170,23 @@ function init() {
     overlay.style.display = 'flex';
     gameContainer.style.display = 'none';
     if (overlayMessage) overlayMessage.textContent = "Upload an audio file and press Start!";
+    if (replayButton) replayButton.style.display = 'none';
 }
 
 function handleKeyDown(event) {
-    if (gameState === 'playing' && controlScheme === 'wasd') {
+    if (controlScheme === 'wasd') {
         keys[event.key.toLowerCase()] = true;
     }
 }
 
 function handleKeyUp(event) {
-    if (gameState === 'playing' && controlScheme === 'wasd') {
+    if (controlScheme === 'wasd') {
         keys[event.key.toLowerCase()] = false;
     }
 }
 
 function handleMouseMove(event) {
-    if (gameState === 'playing' && controlScheme === 'mouse') {
+    if (controlScheme === 'mouse' && gameRunning) {
         const rect = gameContainer.getBoundingClientRect();
         const mousePositionX = ((event.clientX - rect.left) / rect.width) * 2 - 1;
         const mousePositionY = -((event.clientY - rect.top) / rect.height) * 2 + 1;
@@ -218,8 +211,8 @@ function handleMouseMove(event) {
 }
 
 function handleMouseLeave() {
-    // No longer reset the target position. The player will continue towards
-    // the last known valid mouseTargetWorldPosition (which is clamped to the edge).
+    // No longer reset the target position.
+    console.log("Mouse left container, target remains:", mouseTargetWorldPosition);
 }
 
 function onWindowResize() {
@@ -248,7 +241,6 @@ function handleAudioUpload(event) {
     if (file) {
         if (loadingMessage) loadingMessage.style.display = 'block';
         startButton.disabled = true;
-        replayButton.style.display = 'none';
 
         if (audioPlayer.src && audioPlayer.src.startsWith('blob:')) {
             URL.revokeObjectURL(audioPlayer.src);
@@ -349,34 +341,27 @@ function setupAudioContext() {
 function resetGameState() {
     console.log("Resetting game state...");
 
-    if (animationFrameId) {
-        cancelAnimationFrame(animationFrameId);
-        animationFrameId = null;
-    }
-    if (replayAnimationId) {
-        cancelAnimationFrame(replayAnimationId);
-        replayAnimationId = null;
-    }
-
-    gameState = 'menu';
+    gameRunning = false;
+    isInReplayMode = false;
     playerHealth = MAX_HEALTH;
     startTime = 0;
+    lastFrameTime = 0;
     lastRegenTime = 0;
     difficultyFactor = 0;
 
     bullets.forEach(bullet => {
-        if (bullet.material.uniforms) {
-            Object.values(bullet.material.uniforms).forEach(uniform => {
-                if (uniform.value && typeof uniform.value.dispose === 'function') {
-                    uniform.value.dispose();
-                }
-            });
-        }
         if (bullet.parent) scene.remove(bullet);
-        if (bullet.geometry) bullet.geometry.dispose();
-        if (bullet.material) bullet.material.dispose();
+        cleanupBulletResources(bullet);
     });
     bullets = [];
+
+    replayBullets.forEach(bullet => {
+        if (bullet.parent) scene.remove(bullet);
+        cleanupBulletResources(bullet);
+    });
+    replayBullets = [];
+
+    replayData = [];
 
     if (player) {
         player.position.set(0, camera.bottom + PLAYER_RADIUS + 0.5, 0);
@@ -425,21 +410,6 @@ function resetGameState() {
         if (!audioPlayer.paused) audioPlayer.pause();
         audioPlayer.currentTime = 0;
     }
-
-    replayData = [];
-    replayEvents = [];
-    replayStartTime = 0;
-    replayCurrentFrameIndex = 0;
-    replayBulletSpawnIndex = 0;
-    replayDamageEventIndex = 0;
-    lastReplayFrameTime = 0;
-
-    activeReplayBullets.forEach(bullet => {
-        if (bullet.parent) scene.remove(bullet);
-        if (bullet.geometry) bullet.geometry.dispose();
-        if (bullet.material) bullet.material.dispose();
-    });
-    activeReplayBullets = [];
 }
 
 function startGame() {
@@ -476,7 +446,8 @@ function startGame() {
 
     resetGameState();
 
-    gameState = 'playing';
+    gameRunning = true;
+    isInReplayMode = false;
     startTime = performance.now();
     lastRegenTime = startTime;
 
@@ -490,80 +461,67 @@ function startGame() {
     }).catch(e => {
         console.error("Error playing audio:", e);
         alert(`Could not start audio playback: ${e.message}. Please try again.`);
-        stopGame("Audio Playback Error");
+        stopGame("Audio Playback Error", false);
     });
 }
 
-function stopGame(reason = "Game Over") {
+function stopGame(reason = "Game Over", saveReplay = true) {
     console.log(`Stopping game: ${reason}`);
-    const wasPlaying = gameState === 'playing';
-    if (!wasPlaying && gameState !== 'replaying') {
-        console.log("stopGame called but game not playing.");
+    const wasRunning = gameRunning;
+    if (!gameRunning && !isInReplayMode && !wasRunning) {
+        console.log("stopGame called but game already stopped.");
         return;
     }
 
-    gameState = 'gameOver';
+    gameRunning = false;
+    isInReplayMode = false;
 
     if (animationFrameId) {
         cancelAnimationFrame(animationFrameId);
         animationFrameId = null;
     }
-    if (replayAnimationId) {
-        cancelAnimationFrame(replayAnimationId);
-        replayAnimationId = null;
+    if (replayAnimationFrameId) {
+        cancelAnimationFrame(replayAnimationFrameId);
+        replayAnimationFrameId = null;
     }
 
     if (audioPlayer && !audioPlayer.paused) {
         audioPlayer.pause();
+        audioPlayer.currentTime = 0;
     }
 
     overlay.style.display = 'flex';
     gameContainer.style.display = 'none';
 
+    if (saveReplay && replayData.length > 0) {
+        lastReplayData = [...replayData];
+        replayButton.style.display = 'inline-block';
+        console.log(`Replay data saved: ${lastReplayData.length} frames.`);
+    } else {
+        lastReplayData = [];
+        replayButton.style.display = 'none';
+    }
+    replayData = [];
+
     if (overlayMessage) {
-        if (wasPlaying && startTime) {
+        if (wasRunning && startTime) {
             const finalTime = ((performance.now() - startTime) / 1000).toFixed(2);
-            overlayMessage.textContent = `${reason}! You survived for ${finalTime} seconds. Watch replay or try again!`;
-            replayButton.style.display = (replayData.length > 0 || replayEvents.length > 0) ? 'inline-block' : 'none';
-            startButton.textContent = "Try Again";
+            overlayMessage.textContent = `${reason}! You survived for ${finalTime} seconds. Upload new audio or try again!`;
         } else {
             overlayMessage.textContent = `${reason}. Upload audio, choose controls, and click Start.`;
-            replayButton.style.display = 'none';
-            startButton.textContent = "Start Game";
         }
     }
 
     controlSchemeRadios.forEach(radio => radio.disabled = false);
-    startButton.disabled = false;
 
-    bullets.forEach(bullet => {
-        if (bullet.parent) scene.remove(bullet);
-        if (bullet.geometry) bullet.geometry.dispose();
-        if (bullet.material) bullet.material.dispose();
-    });
-    bullets = [];
-
-    activeReplayBullets.forEach(bullet => {
-        if (bullet.parent) scene.remove(bullet);
-        if (bullet.geometry) bullet.geometry.dispose();
-        if (bullet.material) bullet.material.dispose();
-    });
-    activeReplayBullets = [];
-}
-
-function startReplay() {
-    resetGameState();
-    gameState = 'replaying';
-
-    replayStartTime = performance.now();
-    lastReplayFrameTime = replayStartTime;
-
-    if (replayAnimationId) cancelAnimationFrame(replayAnimationId);
-    replayAnimationId = requestAnimationFrame(replayLoop);
+    if (timeSurvivedDisplay) timeSurvivedDisplay.textContent = '0.00';
+    if (intensityDisplay) intensityDisplay.textContent = '0.00';
+    if (playerHealthDisplay) playerHealthDisplay.textContent = MAX_HEALTH.toString();
+    updateHealthVisuals();
 }
 
 function getAudioIntensity() {
-    if (!analyser || !dataArray || !gameRunning) return { average: 0, bass: 0, treble: 0, overallIntensity: 0 };
+    if (!analyser || !dataArray) return { average: 0, bass: 0, treble: 0, overallIntensity: 0 };
 
     analyser.getByteFrequencyData(dataArray);
 
@@ -617,12 +575,7 @@ function getAudioIntensity() {
 }
 
 function gameLoop(timestamp) {
-    if (gameState !== 'playing') {
-        console.log("gameLoop called but not in 'playing' state.");
-        if (animationFrameId) cancelAnimationFrame(animationFrameId);
-        animationFrameId = null;
-        return;
-    }
+    if (!gameRunning) return;
 
     animationFrameId = requestAnimationFrame(gameLoop);
 
@@ -630,21 +583,21 @@ function gameLoop(timestamp) {
     const deltaTime = lastFrameTime > 0 ? (currentTime - lastFrameTime) / 1000 : 0;
     lastFrameTime = currentTime;
 
-    gameElapsedTime = startTime ? (currentTime - startTime) / 1000 : 0;
+    const elapsedTime = startTime ? (currentTime - startTime) / 1000 : 0;
 
-    difficultyFactor = Math.min(1.0, Math.pow(gameElapsedTime / MAX_DIFFICULTY_TIME, DIFFICULTY_POWER_SCALE));
+    difficultyFactor = Math.min(1.0, Math.pow(elapsedTime / MAX_DIFFICULTY_TIME, DIFFICULTY_POWER_SCALE));
     difficultyFactor = Math.max(0, Math.min(1, difficultyFactor));
 
     const audioData = getAudioIntensity();
     const intensity = audioData.overallIntensity;
-    if (timeSurvivedDisplay) timeSurvivedDisplay.textContent = gameElapsedTime.toFixed(2);
+    if (timeSurvivedDisplay) timeSurvivedDisplay.textContent = elapsedTime.toFixed(2);
     if (intensityDisplay) intensityDisplay.textContent = intensity.toFixed(2);
 
     updatePlayer(deltaTime);
-    updateBoss(audioData, gameElapsedTime, deltaTime);
-    updateBullets(audioData, gameElapsedTime, deltaTime, difficultyFactor);
+    updateBoss(audioData, elapsedTime, deltaTime);
+    updateBullets(audioData, elapsedTime, deltaTime, difficultyFactor);
     checkCollisions();
-    updateEnvironment(audioData, gameElapsedTime, deltaTime);
+    updateEnvironment(audioData, elapsedTime, deltaTime);
     handleRegeneration(currentTime);
     updateHealthVisuals();
 
@@ -652,40 +605,17 @@ function gameLoop(timestamp) {
 
     renderer.render(scene, camera);
 
-    if (playerHealth <= 0) {
-        stopGame("Player defeated");
+    if (playerHealth <= 0 && gameRunning) {
+        stopGame("Player defeated", true);
         return;
     }
 
-    if (audioPlayer.ended) {
-        stopGame("Song Finished");
+    if (audioPlayer.ended && gameRunning) {
+        stopGame("Song Finished", true);
         return;
     }
 
-    recordReplayFrame(gameElapsedTime, audioData);
-}
-
-function recordReplayFrame(elapsedTime, audioData) {
-    replayData.push({
-        time: elapsedTime,
-        playerPos: player.position.clone(),
-        bossPos: boss.position.clone(),
-        bossScale: boss.scale.clone(),
-        bossRot: boss.rotation.clone(),
-        camPos: camera.position.clone(),
-        audioData: { ...audioData },
-        health: playerHealth
-    });
-}
-
-function recordReplayEvent(type, data) {
-    if (gameState !== 'playing') return;
-    const elapsedTime = gameElapsedTime;
-    replayEvents.push({
-        time: elapsedTime,
-        type: type,
-        data: data
-    });
+    recordReplayFrame(currentTime, audioData);
 }
 
 function updatePlayer(deltaTime) {
@@ -735,9 +665,6 @@ function updateBoss(audioData, elapsedTime, deltaTime) {
     const treble = audioData.treble;
 
     const swaySpeed = 0.4 + intensity * 1.0 + Math.pow(difficultyFactor, 1.5) * 0.4;
-    const aspect = renderer.domElement.width / renderer.domElement.height;
-    const frustumHeight = camera.top - camera.bottom;
-    const frustumWidth = frustumHeight * aspect;
     const maxSway = (frustumWidth / 2) * (0.35 + average * 0.4);
     boss.position.x = Math.sin(elapsedTime * swaySpeed) * maxSway;
     boss.position.y = camera.top - 1.5;
@@ -749,6 +676,8 @@ function updateBoss(audioData, elapsedTime, deltaTime) {
     const lerpedScale = THREE.MathUtils.lerp(currentScale, targetScale, 12 * deltaTime);
     boss.scale.set(lerpedScale, lerpedScale, lerpedScale);
 
+    boss.geometry.computeBoundingSphere();
+
     const targetColor = BOSS_COLOR_BASE.clone().offsetHSL(treble * 0.05, 0, intensity * 0.1);
     boss.material.color.lerp(targetColor, 5 * deltaTime);
 
@@ -756,31 +685,18 @@ function updateBoss(audioData, elapsedTime, deltaTime) {
     boss.material.emissive.lerp(targetEmissiveColor, 10 * deltaTime);
     boss.material.emissiveIntensity = 0.1 + bass * 0.6 + intensity * 0.2;
 
-    if (bossLight) {
-        bossLight.position.copy(boss.position).setZ(2);
-        const targetLightIntensity = (bass * 2.5 + intensity * 1.0) * (1.0 + difficultyFactor * 0.3);
-        bossLight.intensity = THREE.MathUtils.lerp(bossLight.intensity, targetLightIntensity, 10 * deltaTime);
-        bossLight.color.lerp(targetEmissiveColor, 5 * deltaTime);
-    }
+    bossLight.position.copy(boss.position).setZ(2);
+    const targetLightIntensity = (bass * 2.5 + intensity * 1.0) * (1.0 + difficultyFactor * 0.3);
+    bossLight.intensity = THREE.MathUtils.lerp(bossLight.intensity, targetLightIntensity, 10 * deltaTime);
+    bossLight.color.lerp(targetEmissiveColor, 5 * deltaTime);
 
     const rotSpeedFactor = 0.5 + intensity * 1.5 + difficultyFactor * 0.6;
     boss.rotation.x = (boss.rotation.x + (0.005 * rotSpeedFactor * deltaTime * 60)) % (Math.PI * 2);
     boss.rotation.y = (boss.rotation.y + (0.008 * rotSpeedFactor * deltaTime * 60)) % (Math.PI * 2);
 }
 
-function spawnBullet(audioData, spawnConfig, difficultyFactor, elapsedTime) {
-    if (!boss || gameState !== 'playing') return;
-
-    // Ensure boss has geometry for position offsets if needed
-    if ((spawnConfig.offsetX || spawnConfig.offsetY) && boss.geometry && !boss.geometry.boundingSphere) {
-        boss.geometry.computeBoundingSphere();
-    }
-    if (!boss.geometry || !boss.geometry.boundingSphere) {
-        // Fallback or warning if geometry is still missing when offsets are used
-        if (spawnConfig.offsetX || spawnConfig.offsetY) {
-            console.warn("Boss geometry unavailable for bullet offset calculation.");
-        }
-    }
+function spawnBullet(audioData, spawnConfig, difficultyFactor) {
+    if (!boss) return;
 
     const intensity = audioData.overallIntensity;
     const averageVolume = audioData.average;
@@ -816,21 +732,20 @@ function spawnBullet(audioData, spawnConfig, difficultyFactor, elapsedTime) {
     });
 
     const bullet = new THREE.Mesh(bulletGeometry, bulletMaterial);
+    bullet.userData.radius = bulletSize;
 
-    // --- Calculate Initial Position with Offset ---
-    const initialPosition = boss.position.clone();
-    if (spawnConfig.offsetX) initialPosition.x += spawnConfig.offsetX;
-    if (spawnConfig.offsetY) initialPosition.y += spawnConfig.offsetY;
-    bullet.position.copy(initialPosition);
-    // ---
+    bullet.position.copy(boss.position);
+    const scaledOffsetY = (spawnConfig.offsetY !== undefined ? spawnConfig.offsetY : (-boss.geometry.boundingSphere.radius * 0.9)) * boss.scale.y;
+    const scaledOffsetX = (spawnConfig.offsetX || 0) * boss.scale.x;
+    bullet.position.x += scaledOffsetX;
+    bullet.position.y += scaledOffsetY;
 
     let direction;
     if (spawnConfig.targetPlayer && player) {
         direction = new THREE.Vector3().subVectors(player.position, bullet.position);
         if (direction.lengthSq() > 0) {
             direction.normalize();
-            // Apply inaccuracy *after* normalization
-            const inaccuracy = (1.0 - intensity * 0.8) * Math.pow(1.0 - difficultyFactor, 1.5) * (Math.PI / 8) * (Math.random() - 0.5);
+            const inaccuracy = intensity * Math.pow(difficultyFactor, 1.5) * (Math.PI / 10) * (Math.random() - 0.5);
             direction.applyAxisAngle(new THREE.Vector3(0, 0, 1), inaccuracy);
         } else {
             direction = new THREE.Vector3(0, -1, 0);
@@ -840,8 +755,8 @@ function spawnBullet(audioData, spawnConfig, difficultyFactor, elapsedTime) {
     }
 
     if (spawnConfig.spread) {
-        const spreadFactor = Math.max(0.3, 1.0 - difficultyFactor * 0.5); // Less reduction
-        const spreadAngle = (Math.random() - 0.5) * spawnConfig.spread * spreadFactor * (1 + intensity * 0.8); // Slightly more responsive spread
+        const spreadFactor = Math.max(0.3, 1.0 - difficultyFactor * 0.3);
+        const spreadAngle = (Math.random() - 0.5) * spawnConfig.spread * spreadFactor * (1 + intensity * 0.5);
         direction.applyAxisAngle(new THREE.Vector3(0, 0, 1), spreadAngle);
     }
     if (spawnConfig.angleOffset) {
@@ -852,79 +767,106 @@ function spawnBullet(audioData, spawnConfig, difficultyFactor, elapsedTime) {
     const speedVariation = intensity * 3.0;
     const difficultySpeedBonus = difficultyFactor * 2.5;
     const finalSpeed = baseSpeed + speedVariation + difficultySpeedBonus + (spawnConfig.speedBonus || 0);
-    const finalVelocity = direction.multiplyScalar(finalSpeed);
 
-    // --- Set UserData AFTER velocity calculation ---
-    const bulletDamage = 4 + Math.floor(intensity * 8) + Math.floor(difficultyFactor * 4);
     bullet.userData = {
-        velocity: finalVelocity.clone(), // Store a clone
-        spawnTime: elapsedTime,
-        radius: bulletSize,
-        damage: bulletDamage // Include damage here
+        velocity: direction.multiplyScalar(finalSpeed),
+        spawnTime: performance.now(),
+        damage: 4 + Math.floor(intensity * 8) + Math.floor(difficultyFactor * 4)
     };
-
-    // --- Record Replay Event AFTER userData is set ---
-    recordReplayEvent('spawnBullet', {
-        initialPos: initialPosition.clone(), // Use the calculated initial position
-        velocity: finalVelocity.clone(), // Use the calculated final velocity
-        radius: bulletSize,
-        color: bulletColor.clone(),
-        damage: bulletDamage, // Record the damage
-        spawnTime: elapsedTime
-    });
-    // ---
 
     bullets.push(bullet);
     scene.add(bullet);
 }
 
 function updateBullets(audioData, elapsedTime, deltaTime, difficultyFactor) {
-    if (gameState !== 'playing') return;
-
     const intensity = audioData.overallIntensity;
     const bass = audioData.bass;
     const timeSinceLastSpawn = elapsedTime - (lastBulletSpawnTime || 0);
     const currentTime = performance.now() / 1000;
 
-    const maxSpawnIntervalBase = 0.6; // Slightly shorter max
-    const minSpawnIntervalBase = 0.06; // Slightly shorter min
-    const difficultySpawnMultiplier = 1.0 - difficultyFactor * 0.65; // Slightly stronger effect
+    const patternChangeInterval = Math.max(7, 15 - difficultyFactor * 5);
+    if (elapsedTime - (lastPatternChangeTime || 0) > patternChangeInterval) {
+        const patterns = ['randomSpread', 'targetedStream', 'spiralOut', 'wallSweep', 'bassPulse'];
+        const hardPatterns = ['spiralOut', 'wallSweep'];
+        const mediumPatterns = ['targetedStream'];
+        const easyPatterns = ['randomSpread'];
+
+        let availablePatterns = [...easyPatterns];
+        if (elapsedTime > 20 || difficultyFactor > 0.1) {
+            availablePatterns.push(...mediumPatterns);
+        }
+        if (elapsedTime > 50 || difficultyFactor > 0.3) {
+            availablePatterns.push(...hardPatterns);
+            if (bass > 0.6) availablePatterns.push('bassPulse');
+        }
+        if (elapsedTime > 90 || difficultyFactor > 0.6) {
+            availablePatterns.push(...hardPatterns);
+            availablePatterns.push(...mediumPatterns);
+            if (bass > 0.5) availablePatterns.push('bassPulse');
+        }
+
+        const intensityBias = Math.random() < (intensity * 0.4 + difficultyFactor * 0.3);
+        let nextPattern;
+
+        if (intensityBias && availablePatterns.includes('spiralOut') && difficultyFactor > 0.5) {
+            nextPattern = 'spiralOut';
+        } else if (intensityBias && availablePatterns.includes('wallSweep') && difficultyFactor > 0.4) {
+            nextPattern = 'wallSweep';
+        } else if (bass > 0.7 && availablePatterns.includes('bassPulse') && Math.random() > (0.7 - difficultyFactor * 0.3)) {
+            nextPattern = 'bassPulse';
+        } else if (availablePatterns.includes('targetedStream') && (difficultyFactor > 0.2 || intensity > 0.5) && Math.random() > 0.5) {
+            nextPattern = 'targetedStream';
+        } else {
+            if (availablePatterns.includes('randomSpread')) {
+                nextPattern = 'randomSpread';
+            } else {
+                let choicePool = availablePatterns.filter(p => p !== currentBulletPattern);
+                if (choicePool.length === 0) choicePool = availablePatterns;
+                nextPattern = choicePool[Math.floor(Math.random() * choicePool.length)];
+            }
+        }
+
+        if (nextPattern && nextPattern !== currentBulletPattern) {
+            currentBulletPattern = nextPattern;
+            console.log(`Time: ${elapsedTime.toFixed(1)}s, Difficulty: ${difficultyFactor.toFixed(2)}, Switching pattern to: ${currentBulletPattern}`);
+            lastPatternChangeTime = elapsedTime;
+            if (currentBulletPattern === 'spiralOut') spiralAngle = 0;
+            if (currentBulletPattern === 'wallSweep') wallDirection = Math.random() > 0.5 ? 1 : -1;
+        }
+    }
+
+    const maxSpawnIntervalBase = 0.7;
+    const minSpawnIntervalBase = 0.08;
+    const difficultySpawnMultiplier = 1.0 - difficultyFactor * 0.6;
     const maxSpawnInterval = maxSpawnIntervalBase * difficultySpawnMultiplier;
-    const minSpawnInterval = minSpawnIntervalBase * Math.max(0.5, difficultySpawnMultiplier); // Clamp reduction
-    const dynamicSpawnInterval = Math.max(minSpawnInterval, maxSpawnInterval - (maxSpawnInterval - minSpawnInterval) * Math.pow(intensity, 1.2)); // Slightly less sensitive to low intensity
+    const minSpawnInterval = minSpawnIntervalBase * Math.max(0.6, difficultySpawnMultiplier);
+
+    const dynamicSpawnInterval = Math.max(minSpawnInterval, maxSpawnInterval - (maxSpawnInterval - minSpawnInterval) * Math.pow(intensity, 1.5));
 
     let shouldSpawn = false;
-    // Use >= to ensure spawning even if deltaTime is large
     if (timeSinceLastSpawn >= dynamicSpawnInterval) {
         shouldSpawn = true;
     }
-    // Make bass pulse more likely if conditions are met
-    if (currentBulletPattern === 'bassPulse' && bass > 0.7 && timeSinceLastSpawn > minSpawnInterval * 0.7) {
+    if (currentBulletPattern === 'bassPulse' && bass > 0.75 && Math.random() > (0.7 - difficultyFactor * 0.4)) {
         shouldSpawn = true;
     }
 
-    if (shouldSpawn && bullets.length < (350 + difficultyFactor * 200)) { // Increase max bullets slightly
-        executeBulletPattern(currentBulletPattern, audioData, elapsedTime, difficultyFactor, deltaTime);
-        lastBulletSpawnTime = elapsedTime; // Record the time when a spawn *attempt* was made
+    if (shouldSpawn && bullets.length < 300 + difficultyFactor * 150) {
+        executeBulletPattern(currentBulletPattern, audioData, elapsedTime, difficultyFactor);
+        lastBulletSpawnTime = elapsedTime;
     }
 
-    const patternChangeInterval = 6 + (1 - intensity) * 8; // Slightly shorter interval possible
-    if (elapsedTime - lastPatternChangeTime > patternChangeInterval) {
-        changeBulletPattern(intensity, bass, difficultyFactor);
-        lastPatternChangeTime = elapsedTime;
-    }
+    const removalMargin = 2;
+    const aspect = renderer.domElement.width / renderer.domElement.height;
+    const frustumHeight = camera.top - camera.bottom;
+    const frustumWidth = frustumHeight * aspect;
+    const removeX = frustumWidth / 2 + removalMargin;
+    const removeY = camera.top + removalMargin;
+    const removeYneg = camera.bottom - removalMargin;
 
     for (let i = bullets.length - 1; i >= 0; i--) {
         const bullet = bullets[i];
-        // Add defensive check for userData and velocity
-        if (!bullet || !bullet.userData || !bullet.userData.velocity) {
-             console.warn("Removing bullet with missing data:", bullet);
-             if (bullet && bullet.parent) scene.remove(bullet);
-             if (bullet && bullet.geometry) bullet.geometry.dispose();
-             if (bullet && bullet.material) bullet.material.dispose();
-             bullets.splice(i, 1);
-             continue;
-        }
+        if (!bullet || !bullet.userData) continue;
 
         bullet.position.x += bullet.userData.velocity.x * deltaTime;
         bullet.position.y += bullet.userData.velocity.y * deltaTime;
@@ -934,126 +876,94 @@ function updateBullets(audioData, elapsedTime, deltaTime, difficultyFactor) {
             bullet.material.uniforms.u_intensity.value = intensity;
         }
 
-        const aspect = renderer.domElement.width / renderer.domElement.height || 1;
-        const frustumHeight = camera.top - camera.bottom;
-        const frustumWidth = frustumHeight * aspect;
-        const removalMargin = 2;
-        const boundX = frustumWidth / 2 + removalMargin;
-        const boundYTop = camera.top + removalMargin;
-        const boundYBottom = camera.bottom - removalMargin;
-
-        if (bullet.position.x > boundX || bullet.position.x < -boundX ||
-            bullet.position.y > boundYTop || bullet.position.y < boundYBottom)
-        {
-            if (bullet.parent) scene.remove(bullet);
-            if (bullet.geometry) bullet.geometry.dispose();
-            if (bullet.material) bullet.material.dispose();
+        if (bullet.position.x > removeX || bullet.position.x < -removeX ||
+            bullet.position.y > removeY || bullet.position.y < removeYneg) {
+            cleanupBulletResources(bullet);
             bullets.splice(i, 1);
         }
     }
 }
 
-function executeBulletPattern(patternName, audioData, elapsedTime, difficultyFactor, deltaTime) {
+function executeBulletPattern(patternName, audioData, elapsedTime, difficultyFactor) {
     const intensity = audioData.overallIntensity;
-    const bass = audioData.bass;
     let bulletsToSpawn = 1;
     const aspect = renderer.domElement.width / renderer.domElement.height;
     const frustumHeight = camera.top - camera.bottom;
     const frustumWidth = frustumHeight * aspect;
 
-    if (!boss || !boss.geometry || !boss.geometry.boundingSphere) {
-         if (boss && boss.geometry) boss.geometry.computeBoundingSphere();
-         if (!boss || !boss.geometry || !boss.geometry.boundingSphere) {
-             //console.warn("Boss geometry or bounding sphere unavailable for pattern execution.");
-             // Don't return, allow patterns without offsets to still work
-         }
-    }
-
-    // Calculate boss radius safely
-    const bossRadius = (boss && boss.geometry && boss.geometry.boundingSphere)
-        ? boss.geometry.boundingSphere.radius * boss.scale.y
-        : 0.8; // Default fallback radius
-
-    const difficultyMultiplier = 1.0 + difficultyFactor * 1.2; // Slightly higher multiplier
-    const intensityMultiplier = 1.0 + intensity * 1.0; // Stronger intensity effect
-
     switch (patternName) {
         case 'randomSpread':
-            bulletsToSpawn = Math.floor((1 + intensity * 5) * difficultyMultiplier); // More bullets
+            bulletsToSpawn = Math.floor((1 + intensity * 4) * (1.0 + difficultyFactor * 1.0));
             bulletsToSpawn = Math.max(1, bulletsToSpawn);
             for (let i = 0; i < bulletsToSpawn; i++) {
                 spawnBullet(audioData, {
                     targetPlayer: false,
                     direction: new THREE.Vector3(Math.random() - 0.5, -1, 0),
-                    spread: Math.PI / 1.2 // Wider spread
-                }, difficultyFactor, elapsedTime);
+                    spread: Math.PI / 1.5
+                }, difficultyFactor);
             }
             break;
 
         case 'targetedStream':
-            bulletsToSpawn = Math.floor((1 + intensity * 2.5) * difficultyMultiplier); // More bullets
+            bulletsToSpawn = Math.floor((1 + intensity * 2) * (1.0 + difficultyFactor * 1.0));
             bulletsToSpawn = Math.max(1, bulletsToSpawn);
-            const streamSpread = Math.PI / (5 + (1 - intensity) * 8 + difficultyFactor * 2); // Tighter base, less effect from low intensity
+            const streamSpread = Math.PI / (6 + (1 - intensity) * 10 + difficultyFactor * 3);
             for (let i = 0; i < bulletsToSpawn; i++) {
                 spawnBullet(audioData, {
                     targetPlayer: true,
                     spread: streamSpread,
-                    speedBonus: (0.4 + intensity * 1.0) * (1.0 + difficultyFactor * 0.4) // Faster
-                }, difficultyFactor, elapsedTime);
+                    speedBonus: (0.3 + intensity * 0.8) * (1.0 + difficultyFactor * 0.3)
+                }, difficultyFactor);
             }
             break;
 
         case 'spiralOut':
-            const spiralSpeed = (0.15 + intensity * 0.25 + difficultyFactor * 0.2) * Math.PI * 2; // Faster rotation
-            spiralAngle += spiralSpeed * deltaTime;
-            if (spiralAngle > Math.PI * 2) spiralAngle -= Math.PI * 2;
-
-            bulletsToSpawn = Math.floor((2 + Math.floor(intensity * 3)) * difficultyMultiplier); // More spiral bullets
-            bulletsToSpawn = Math.max(2, bulletsToSpawn);
-            const spiralOffsetY = -bossRadius * 0.3; // Use calculated radius
+            const spiralSpeed = (0.1 + intensity * 0.2 + difficultyFactor * 0.15) * Math.PI * 2 / 60;
+            bulletsToSpawn = Math.floor((1 + Math.floor(intensity * 2)) * (1.0 + difficultyFactor * 1.0));
+            bulletsToSpawn = Math.max(1, bulletsToSpawn);
+            const spiralOffsetY = -boss.geometry.boundingSphere.radius * 0.2 * boss.scale.y;
             for (let i = 0; i < bulletsToSpawn; i++) {
                 const angle = spiralAngle + (i * (Math.PI * 2 / bulletsToSpawn));
                 const direction = new THREE.Vector3(Math.cos(angle), Math.sin(angle), 0);
                 spawnBullet(audioData, {
                     direction: direction,
-                    speedBonus: -0.8, // Slightly faster base speed for spiral
+                    speedBonus: -1.0,
                     offsetY: spiralOffsetY,
                     offsetX: 0
-                }, difficultyFactor, elapsedTime);
+                }, difficultyFactor);
             }
+            spiralAngle += spiralSpeed * (deltaTime * 60);
+            if (spiralAngle > Math.PI * 2) spiralAngle -= Math.PI * 2;
             break;
 
         case 'wallSweep':
-            bulletsToSpawn = Math.floor((5 + Math.floor(intensity * 10)) * difficultyMultiplier); // Denser wall
-            bulletsToSpawn = Math.max(4, bulletsToSpawn);
-            const wallWidth = frustumWidth * 0.90; // Wider wall
-            const wallOffsetY = -bossRadius * 0.4; // Use calculated radius
-            const wallSpeedBonus = -1.0 + difficultyFactor * 0.4; // Slightly faster wall
+            bulletsToSpawn = Math.floor((4 + Math.floor(intensity * 8)) * (1.0 + difficultyFactor * 1.0));
+            bulletsToSpawn = Math.max(3, bulletsToSpawn);
+            const wallWidth = frustumWidth * 0.85;
+            const wallOffsetY = -0.5 * boss.scale.y;
+            const wallSpeedBonus = -1.2 + difficultyFactor * 0.3;
             for (let i = 0; i < bulletsToSpawn; i++) {
                 const fraction = (bulletsToSpawn <= 1) ? 0.5 : i / (bulletsToSpawn - 1);
                 const offsetX = (-wallWidth / 2 + fraction * wallWidth);
-                // Slightly angle the sweep direction based on wallDirection
-                const sweepAngle = wallDirection * (0.1 + difficultyFactor * 0.15);
-                const direction = new THREE.Vector3(Math.sin(sweepAngle), -Math.cos(sweepAngle), 0).normalize();
+                const direction = new THREE.Vector3(wallDirection * (0.05 + difficultyFactor * 0.1), -1, 0).normalize();
                 spawnBullet(audioData, {
                     offsetX: offsetX,
                     offsetY: wallOffsetY,
                     direction: direction,
                     speedBonus: wallSpeedBonus
-                }, difficultyFactor, elapsedTime);
+                }, difficultyFactor);
             }
-            // Increase chance of direction change based on difficulty
-            if (Math.random() < (0.03 + difficultyFactor * 0.06)) {
+            if (Math.random() < (0.02 + difficultyFactor * 0.04)) {
                 wallDirection *= -1;
             }
             break;
 
         case 'bassPulse':
-            if (bass < 0.6) break; // Slightly lower threshold
-            bulletsToSpawn = Math.floor((4 + Math.floor(bass * 8)) * difficultyMultiplier); // More pulse bullets
-            bulletsToSpawn = Math.max(4, bulletsToSpawn);
-            const pulseSpeedBonus = (0.6 + bass * 1.8) * (1.0 + difficultyFactor * 0.6); // Faster pulse
-            const pulseOffsetY = 0; // Spawn from center
+            if (bass < 0.65) break;
+            bulletsToSpawn = Math.floor((3 + Math.floor(bass * 7)) * (1.0 + difficultyFactor * 1.0));
+            bulletsToSpawn = Math.max(3, bulletsToSpawn);
+            const pulseSpeedBonus = (0.5 + bass * 1.5) * (1.0 + difficultyFactor * 0.5);
+            const pulseOffsetY = 0;
             for (let i = 0; i < bulletsToSpawn; i++) {
                 const angle = (i / bulletsToSpawn) * Math.PI * 2;
                 const direction = new THREE.Vector3(Math.cos(angle), Math.sin(angle), 0);
@@ -1062,87 +972,50 @@ function executeBulletPattern(patternName, audioData, elapsedTime, difficultyFac
                     speedBonus: pulseSpeedBonus,
                     offsetY: pulseOffsetY,
                     offsetX: 0
-                }, difficultyFactor, elapsedTime);
+                }, difficultyFactor);
             }
-            shakeCamera((bass * 0.12 + difficultyFactor * 0.06), 130); // Slightly stronger shake
+            shakeCamera((bass * 0.1 + difficultyFactor * 0.05), 120);
             break;
 
         default:
-            // Fallback pattern if name is unknown
-            console.warn("Unknown bullet pattern:", patternName);
-            bulletsToSpawn = Math.floor((1 + intensity * 4) * difficultyMultiplier);
+            bulletsToSpawn = Math.floor((1 + intensity * 4) * (1.0 + difficultyFactor * 1.0));
             bulletsToSpawn = Math.max(1, bulletsToSpawn);
             for (let i = 0; i < bulletsToSpawn; i++) {
                 spawnBullet(audioData, {
                     targetPlayer: false,
                     direction: new THREE.Vector3(Math.random() - 0.5, -1, 0),
                     spread: Math.PI / 1.5
-                }, difficultyFactor, elapsedTime);
+                }, difficultyFactor);
             }
             break;
     }
 }
 
-function changeBulletPattern(intensity, bass, difficultyFactor) {
-    const patterns = ['randomSpread', 'targetedStream'];
-    if (difficultyFactor > 0.15) patterns.push('spiralOut'); // Introduce earlier
-    if (difficultyFactor > 0.35) patterns.push('wallSweep'); // Introduce earlier
-    if (difficultyFactor > 0.1) patterns.push('bassPulse'); // Keep this one early too
-
-    let chosenPattern = patterns[Math.floor(Math.random() * patterns.length)];
-
-    // Prioritize bass pulse more strongly if conditions met
-    if (bass > 0.7 && Math.random() < 0.7 && patterns.includes('bassPulse')) {
-        chosenPattern = 'bassPulse';
-    } else if (intensity < 0.25 && chosenPattern === 'targetedStream' && patterns.length > 1) {
-        // Avoid targeted stream if intensity is very low, pick something else
-        chosenPattern = patterns.filter(p => p !== 'targetedStream')[Math.floor(Math.random() * (patterns.length - 1))];
-    } else if (chosenPattern === currentBulletPattern && patterns.length > 1) {
-        // Avoid repeating the same pattern if others are available
-         chosenPattern = patterns.filter(p => p !== currentBulletPattern)[Math.floor(Math.random() * (patterns.length - 1))];
-    }
-
-
-    console.log(`Changing pattern to: ${chosenPattern} (Intensity: ${intensity.toFixed(2)}, Bass: ${bass.toFixed(2)}, Difficulty: ${difficultyFactor.toFixed(2)})`);
-    currentBulletPattern = chosenPattern;
-}
-
 function checkCollisions() {
     if (!player || !player.visible || playerHealth <= 0 || !boss || !boss.visible) return;
 
-    const playerRadiusSq = PLAYER_RADIUS * PLAYER_RADIUS; // Use squared radius
+    const playerRadius = PLAYER_RADIUS;
     const playerCenter = player.position;
 
     for (let i = bullets.length - 1; i >= 0; i--) {
         const bullet = bullets[i];
-        // Defensive checks
-        if (!bullet || !bullet.userData || typeof bullet.userData.radius !== 'number') {
-             console.warn("Collision check skipped for invalid bullet:", bullet);
-             continue;
-        }
-
-        const bulletRadius = bullet.userData.radius;
+        const bulletRadius = (bullet.userData && typeof bullet.userData.radius === 'number') ? bullet.userData.radius : 0.1;
         const bulletCenter = bullet.position;
 
         const distanceSq = playerCenter.distanceToSquared(bulletCenter);
-        const radiiSumSq = Math.pow(PLAYER_RADIUS + bulletRadius, 2);
+        const radiiSumSq = Math.pow(playerRadius + bulletRadius, 2);
 
         if (distanceSq <= radiiSumSq) {
-            // Use damage stored in userData, fallback if missing
-            const damage = (typeof bullet.userData.damage === 'number') ? bullet.userData.damage : 5;
+            const damage = (bullet.userData && typeof bullet.userData.damage === 'number') ? bullet.userData.damage : 5;
             applyDamage(damage, 'bullet');
 
-            // Clean up bullet
             if (bullet.parent) scene.remove(bullet);
-            if (bullet.geometry) bullet.geometry.dispose();
-            if (bullet.material) bullet.material.dispose();
+            cleanupBulletResources(bullet);
             bullets.splice(i, 1);
 
-            // Check if player died immediately after hit
             if (playerHealth <= 0) {
-                console.log("Player health reached zero from bullet collision check.");
-                // No need to return immediately, let applyDamage handle the stopGame call
-                // return; // Removed this immediate return
+                console.log("Player health reached zero from bullet.");
+                return;
             }
         }
     }
@@ -1156,7 +1029,7 @@ function checkCollisions() {
 
         const playerBossDistanceSq = playerCenter.distanceToSquared(bossCenter);
         const bossCollisionRadius = bossRadius * 0.8;
-        const playerBossRadiiSumSq = Math.pow(PLAYER_RADIUS + bossCollisionRadius, 2);
+        const playerBossRadiiSumSq = Math.pow(playerRadius + bossCollisionRadius, 2);
 
         if (playerBossDistanceSq <= playerBossRadiiSumSq) {
             const bossDamageCooldown = 250;
@@ -1180,7 +1053,7 @@ function checkCollisions() {
 }
 
 function applyDamage(amount, source) {
-    if (!player || playerHealth <= 0 || gameState !== 'playing') return;
+    if (!player || playerHealth <= 0) return;
 
     playerHealth -= amount;
     playerHealth = Math.max(0, playerHealth);
@@ -1191,7 +1064,7 @@ function applyDamage(amount, source) {
 
     player.material.color.set(PLAYER_COLOR_HIT);
     setTimeout(() => {
-        if (gameState === 'playing' && player && player.material && playerHealth > 0) {
+        if (gameRunning && player && player.material && playerHealth > 0) {
             player.material.color.set(PLAYER_COLOR_NORMAL);
         }
     }, PLAYER_HIT_DURATION);
@@ -1200,17 +1073,8 @@ function applyDamage(amount, source) {
     const shakeDuration = (source === 'boss') ? 150 : 120;
     shakeCamera(shakeIntensity, shakeDuration);
 
-    recordReplayEvent('damage', {
-        amount: amount,
-        source: source
-    });
-
-    if (playerHealth <= 0) {
-        setTimeout(() => {
-             if (gameState === 'playing') {
-                stopGame("Player defeated");
-             }
-        }, 50);
+    if (playerHealth <= 0 && gameRunning) {
+        setTimeout(() => stopGame("Player defeated"), 50);
     }
 }
 
@@ -1248,7 +1112,7 @@ function applyCameraShake(currentTime) {
 }
 
 function handleRegeneration(currentTime) {
-    if (gameState !== 'playing' || playerHealth <= 0 || playerHealth >= MAX_HEALTH) {
+    if (!gameRunning || playerHealth <= 0 || playerHealth >= MAX_HEALTH) {
         return;
     }
 
@@ -1262,8 +1126,6 @@ function handleRegeneration(currentTime) {
 }
 
 function updateHealthVisuals() {
-    if (!gameContainer) return;
-
     const healthRatio = Math.max(0, Math.min(1, playerHealth / MAX_HEALTH));
     const effectIntensity = 1 - healthRatio;
 
@@ -1289,243 +1151,241 @@ function updateEnvironment(audioData, elapsedTime, deltaTime) {
     const baseHue = 0.6;
     const hueShift = (bass - treble) * 0.1;
     const baseLightness = 0.02 + difficultyFactor * 0.02;
-    const pulseLightness = (intensity * 0.08 + bass * 0.1) * (1 + Math.sin(time * 0.005 * (1 + bass)) * 0.5);
+    const pulseLightness = (intensity * 0.08 + bass * 0.1) * (1 + Math.sin(time * 0.005 * (1 + bass * 2)));
     const targetLightness = Math.min(0.3, baseLightness + pulseLightness);
 
     const currentColor = new THREE.Color(gameContainer.style.backgroundColor || '#000000');
     const targetColor = new THREE.Color().setHSL(baseHue + hueShift, 0.7, targetLightness);
     currentColor.lerp(targetColor, 8 * deltaTime);
-
     gameContainer.style.backgroundColor = currentColor.getStyle();
 
     if (ambientLight) {
         const targetAmbientIntensity = 0.8 + intensity * 0.4 + difficultyFactor * 0.2;
         ambientLight.intensity = THREE.MathUtils.lerp(ambientLight.intensity, targetAmbientIntensity, 2 * deltaTime);
-        const ambientTargetColor = new THREE.Color(0x404060).lerp(new THREE.Color(0x504070), treble*0.5).lerp(new THREE.Color(0x405060), bass*0.5);
-        ambientLight.color.lerp(ambientTargetColor, 2*deltaTime);
+        const ambientTargetColor = new THREE.Color(0x404060).lerp(new THREE.Color(0x504070), treble * 0.5).lerp(new THREE.Color(0x405060), bass * 0.5);
+        ambientLight.color.lerp(ambientTargetColor, 2 * deltaTime);
     }
+}
+
+function cleanupBulletResources(bullet) {
+    if (!bullet) return;
+    if (bullet.material instanceof THREE.ShaderMaterial && bullet.material.uniforms) {
+        Object.values(bullet.material.uniforms).forEach(uniform => {
+            if (uniform.value && typeof uniform.value.dispose === 'function') {
+                uniform.value.dispose();
+            }
+        });
+    }
+    if (bullet.geometry) bullet.geometry.dispose();
+    if (bullet.material) bullet.material.dispose();
+}
+
+function recordReplayFrame(timestamp, audioData) {
+    if (!gameRunning || !player || !boss) return;
+
+    const frameState = {
+        timestamp: timestamp,
+        player: {
+            position: player.position.clone(),
+        },
+        boss: {
+            position: boss.position.clone(),
+            scale: boss.scale.clone(),
+            rotation: boss.rotation.clone(),
+            emissiveIntensity: boss.material.emissiveIntensity,
+            color: boss.material.color.clone(),
+            emissive: boss.material.emissive.clone()
+        },
+        bullets: bullets.map(b => ({
+            position: b.position.clone(),
+            radius: b.userData.radius,
+            color: b.material.uniforms.u_color.value.clone(),
+            intensity: b.material.uniforms.u_intensity.value,
+        })),
+        audio: {
+            overallIntensity: audioData.overallIntensity,
+            bass: audioData.bass,
+            treble: audioData.treble,
+            average: audioData.average
+        },
+        cameraPosition: camera.position.clone(),
+        vignette: {
+            blur: gameContainer.style.getPropertyValue('--vignette-blur'),
+            spread: gameContainer.style.getPropertyValue('--vignette-spread'),
+            alpha: gameContainer.style.getPropertyValue('--vignette-alpha'),
+        },
+        bgColor: gameContainer.style.backgroundColor
+    };
+    replayData.push(frameState);
+}
+
+function startReplay() {
+    if (lastReplayData.length === 0) {
+        console.warn("No replay data available.");
+        return;
+    }
+    if (isInReplayMode) {
+        console.log("Replay already running.");
+        return;
+    }
+    if (gameRunning) {
+        console.log("Game is running, cannot start replay.");
+        return;
+    }
+
+    console.log("Starting replay...");
+    isInReplayMode = true;
+    gameRunning = false;
+
+    overlay.style.display = 'none';
+    gameContainer.style.display = 'block';
+    onWindowResize();
+
+    bullets.forEach(b => {
+        if (b.parent) scene.remove(b);
+        cleanupBulletResources(b);
+    });
+    bullets = [];
+
+    replayBullets.forEach(b => {
+        if (b.parent) scene.remove(b);
+        cleanupBulletResources(b);
+    });
+    replayBullets = [];
+
+    if (player) player.visible = true;
+    if (boss) boss.visible = true;
+
+    if (timeSurvivedDisplay) timeSurvivedDisplay.textContent = 'Replay';
+    if (intensityDisplay) intensityDisplay.textContent = 'N/A';
+    if (playerHealthDisplay) playerHealthDisplay.textContent = 'N/A';
+
+    if (audioPlayer.src && audioPlayer.readyState >= audioPlayer.HAVE_METADATA) {
+        audioPlayer.currentTime = 0;
+        audioPlayer.play().catch(e => console.error("Error playing audio for replay:", e));
+    } else {
+        console.warn("Audio not ready for replay playback.");
+    }
+
+    replayCurrentIndex = 0;
+    replayStartTime = performance.now();
+    lastFrameTime = replayStartTime;
+
+    if (replayAnimationFrameId) cancelAnimationFrame(replayAnimationFrameId);
+    replayAnimationFrameId = requestAnimationFrame(replayLoop);
 }
 
 function replayLoop(timestamp) {
-    if (gameState !== 'replaying') {
-        console.log("replayLoop called but not in 'replaying' state.");
-        if (replayAnimationId) cancelAnimationFrame(replayAnimationId);
-        replayAnimationId = null;
+    if (!isInReplayMode || replayCurrentIndex >= lastReplayData.length) {
+        console.log("Replay finished or stopped.");
+        isInReplayMode = false;
+        replayAnimationFrameId = null;
+        stopGame("Replay Finished", false);
         return;
     }
 
-    replayAnimationId = requestAnimationFrame(replayLoop);
+    replayAnimationFrameId = requestAnimationFrame(replayLoop);
 
-    const currentTime = performance.now();
-    const replayDeltaTime = (currentTime - lastReplayFrameTime) / 1000.0;
-    const elapsedReplayTime = (currentTime - replayStartTime) / 1000.0;
-    lastReplayFrameTime = currentTime;
+    const replayElapsedTime = timestamp - replayStartTime;
+    const targetTimestamp = (lastReplayData[0]?.timestamp || 0) + replayElapsedTime;
 
-    let currentFrame, nextFrame, interpolationFactor;
-    if (replayCurrentFrameIndex < replayData.length - 1 && replayData[replayCurrentFrameIndex + 1].time <= elapsedReplayTime) {
-        replayCurrentFrameIndex++;
+    while (replayCurrentIndex < lastReplayData.length - 1 && lastReplayData[replayCurrentIndex + 1].timestamp < targetTimestamp) {
+        replayCurrentIndex++;
     }
 
-    if (replayCurrentFrameIndex < replayData.length - 1) {
-        currentFrame = replayData[replayCurrentFrameIndex];
-        nextFrame = replayData[replayCurrentFrameIndex + 1];
-        const timeDiff = nextFrame.time - currentFrame.time;
-        interpolationFactor = timeDiff > 0 ? (elapsedReplayTime - currentFrame.time) / timeDiff : 0;
-        interpolationFactor = Math.max(0, Math.min(1, interpolationFactor));
-    } else {
-        currentFrame = replayData[replayData.length - 1];
-        nextFrame = currentFrame;
-        interpolationFactor = 1;
-    }
-
-    if (!currentFrame) {
-        stopReplay("No current frame in replay");
+    const currentFrameData = lastReplayData[replayCurrentIndex];
+    if (!currentFrameData) {
+        console.warn("No current frame data found in replay loop.");
         return;
     }
 
-    player.position.lerpVectors(currentFrame.playerPos, nextFrame.playerPos, interpolationFactor);
-    boss.position.lerpVectors(currentFrame.bossPos, nextFrame.bossPos, interpolationFactor);
-    boss.scale.lerpVectors(currentFrame.bossScale, nextFrame.bossScale, interpolationFactor);
-    boss.rotation.x = THREE.MathUtils.lerp(currentFrame.bossRot.x, nextFrame.bossRot.x, interpolationFactor);
-    boss.rotation.y = THREE.MathUtils.lerp(currentFrame.bossRot.y, nextFrame.bossRot.y, interpolationFactor);
-    boss.rotation.z = THREE.MathUtils.lerp(currentFrame.bossRot.z, nextFrame.bossRot.z, interpolationFactor);
-    camera.position.copy(currentFrame.camPos);
-
-    playerHealth = currentFrame.health;
-    playerHealthDisplay.textContent = playerHealth;
-    timeSurvivedDisplay.textContent = currentFrame.time.toFixed(2);
-    intensityDisplay.textContent = currentFrame.audioData.overallIntensity.toFixed(2);
-
-    updateHealthVisuals();
-    updateEnvironment(currentFrame.audioData, currentFrame.time, replayDeltaTime);
-    updateBossMaterialAndLightFromData(currentFrame.audioData, currentFrame.time, replayDeltaTime);
-
-    while (replayBulletSpawnIndex < replayEvents.length &&
-           replayEvents[replayBulletSpawnIndex].type === 'spawnBullet' &&
-           replayEvents[replayBulletSpawnIndex].time <= elapsedReplayTime) {
-        const eventData = replayEvents[replayBulletSpawnIndex].data;
-        createReplayBullet(eventData, elapsedReplayTime);
-        replayBulletSpawnIndex++;
-    }
-
-    while (replayDamageEventIndex < replayEvents.length &&
-           replayEvents[replayDamageEventIndex].type === 'damage' &&
-           replayEvents[replayDamageEventIndex].time <= elapsedReplayTime) {
-        const eventData = replayEvents[replayDamageEventIndex].data;
-        triggerReplayDamageEffect(eventData);
-        replayDamageEventIndex++;
-    }
-
-    updateActiveReplayBullets(replayDeltaTime, currentFrame.audioData.overallIntensity, elapsedReplayTime);
+    setStateFromReplayFrame(currentFrameData);
 
     renderer.render(scene, camera);
-
-    if (replayData.length > 0 && elapsedReplayTime >= (replayData[replayData.length - 1]?.time || 0) + 0.1) {
-        stopReplay("Replay finished");
-    }
 }
 
-function updateBossMaterialAndLightFromData(audioData, elapsedTime, deltaTime) {
-    if (!boss) return;
+function setStateFromReplayFrame(frameData) {
+    if (!frameData) return;
 
-    const intensity = audioData.overallIntensity;
-    const bass = audioData.bass;
-    const treble = audioData.treble;
-
-    const targetColor = BOSS_COLOR_BASE.clone().offsetHSL(treble * 0.05, 0, intensity * 0.1);
-    boss.material.color.lerp(targetColor, 5 * deltaTime);
-
-    const targetEmissiveColor = new THREE.Color(0xff0000).lerp(new THREE.Color(0xff8800), bass);
-    boss.material.emissive.lerp(targetEmissiveColor, 10 * deltaTime);
-    boss.material.emissiveIntensity = 0.1 + bass * 0.6 + intensity * 0.2;
-
-    if (bossLight) {
-        bossLight.position.copy(boss.position).setZ(2);
-        const difficultyFactorEstimate = Math.min(1.0, Math.pow(elapsedTime / MAX_DIFFICULTY_TIME, DIFFICULTY_POWER_SCALE));
-        const targetLightIntensity = (bass * 2.5 + intensity * 1.0) * (1.0 + difficultyFactorEstimate * 0.3);
-        bossLight.intensity = THREE.MathUtils.lerp(bossLight.intensity, targetLightIntensity, 10 * deltaTime);
-        bossLight.color.lerp(targetEmissiveColor, 5 * deltaTime);
-    }
-}
-
-function createReplayBullet(eventData, currentTime) {
-    const { initialPos, velocity, radius, color, spawnTime } = eventData;
-
-    if (!initialPos || !velocity || typeof radius !== 'number' || !color || typeof spawnTime !== 'number') {
-        console.error("Invalid spawnBullet event data for replay:", eventData);
-        return;
+    if (player && frameData.player) {
+        player.position.copy(frameData.player.position);
     }
 
-    const bulletGeometry = new THREE.CircleGeometry(radius, 16);
-    const bulletMaterial = new THREE.ShaderMaterial({
-        uniforms: {
-            u_color: { value: color.clone() }, // Use clone
-            u_time: { value: currentTime },
-            u_intensity: { value: 0.5 } // Initial intensity placeholder
-        },
-        vertexShader: bulletVertexShader,
-        fragmentShader: bulletFragmentShader,
-        transparent: true,
-        side: THREE.DoubleSide
-    });
+    if (boss && frameData.boss) {
+        boss.position.copy(frameData.boss.position);
+        boss.scale.copy(frameData.boss.scale);
+        boss.rotation.copy(frameData.boss.rotation);
+        boss.material.color.copy(frameData.boss.color);
+        boss.material.emissive.copy(frameData.boss.emissive);
+        boss.material.emissiveIntensity = frameData.boss.emissiveIntensity;
+    }
 
-    const bullet = new THREE.Mesh(bulletGeometry, bulletMaterial);
+    const bulletsInFrame = frameData.bullets || [];
+    const currentReplayBulletPositions = new Set(bulletsInFrame.map(b => `${b.position.x.toFixed(3)},${b.position.y.toFixed(3)}`));
 
-    // Calculate the bullet's position based on how long it *should* have been traveling
-    const timeSinceSpawn = Math.max(0, currentTime - spawnTime);
-    const currentPosition = initialPos.clone().addScaledVector(velocity, timeSinceSpawn);
-    bullet.position.copy(currentPosition);
-
-    bullet.userData = {
-        velocity: velocity.clone(), // Store clone
-        spawnTime: spawnTime,
-        radius: radius
-        // No need to store damage for replay visuals
-    };
-
-    activeReplayBullets.push(bullet);
-    scene.add(bullet);
-}
-
-function updateActiveReplayBullets(deltaTime, currentIntensity, currentTime) {
-    const removalMargin = 2;
-    const aspect = renderer.domElement.width / renderer.domElement.height || 1;
-    const frustumHeight = camera.top - camera.bottom;
-    const frustumWidth = frustumHeight * aspect;
-    const removeX = frustumWidth / 2 + removalMargin;
-    const removeY = camera.top + removalMargin;
-    const removeYneg = camera.bottom - removalMargin;
-
-    for (let i = activeReplayBullets.length - 1; i >= 0; i--) {
-        const bullet = activeReplayBullets[i];
-        // Add defensive check
-        if (!bullet || !bullet.userData || !bullet.userData.velocity) {
-             console.warn("Updating invalid replay bullet:", bullet);
-             if (bullet && bullet.parent) scene.remove(bullet);
-             if (bullet && bullet.geometry) bullet.geometry.dispose();
-             if (bullet && bullet.material) bullet.material.dispose();
-             activeReplayBullets.splice(i, 1);
-             continue;
-        }
-
-        bullet.position.x += bullet.userData.velocity.x * deltaTime;
-        bullet.position.y += bullet.userData.velocity.y * deltaTime;
-
-        if (bullet.material instanceof THREE.ShaderMaterial) {
-            bullet.material.uniforms.u_time.value = currentTime; // Use the accurate replay time
-            bullet.material.uniforms.u_intensity.value = currentIntensity; // Use intensity from replay frame data
-        }
-
-        // Check bounds for removal
-        if (bullet.position.x > removeX || bullet.position.x < -removeX ||
-            bullet.position.y > removeY || bullet.position.y < removeYneg)
-        {
+    for (let i = replayBullets.length - 1; i >= 0; i--) {
+        const bullet = replayBullets[i];
+        const posKey = `${bullet.position.x.toFixed(3)},${bullet.position.y.toFixed(3)}`;
+        if (!currentReplayBulletPositions.has(posKey)) {
             if (bullet.parent) scene.remove(bullet);
-            if (bullet.geometry) bullet.geometry.dispose();
-            if (bullet.material) bullet.material.dispose();
-            activeReplayBullets.splice(i, 1);
+            cleanupBulletResources(bullet);
+            replayBullets.splice(i, 1);
         }
     }
-}
 
-function triggerReplayDamageEffect(eventData) {
-    const { amount, source } = eventData;
-    console.log(`Replay Damage: ${amount} from ${source}`);
-
-    if (player && player.material) {
-        player.material.color.set(PLAYER_COLOR_HIT);
-        setTimeout(() => {
-            if (gameState === 'replaying' && player && player.material) {
-                player.material.color.set(PLAYER_COLOR_NORMAL);
+    bulletsInFrame.forEach(bulletData => {
+        const posKey = `${bulletData.position.x.toFixed(3)},${bulletData.position.y.toFixed(3)}`;
+        if (!currentReplayBulletPositions.has(posKey)) {
+            const bulletGeometry = new THREE.CircleGeometry(bulletData.radius || 0.1, 16);
+            const bulletMaterial = new THREE.ShaderMaterial({
+                uniforms: {
+                    u_color: { value: bulletData.color ? bulletData.color.clone() : new THREE.Color(0xffffff) },
+                    u_time: { value: performance.now() / 1000 },
+                    u_intensity: { value: bulletData.intensity !== undefined ? bulletData.intensity : 0.5 }
+                },
+                vertexShader: bulletVertexShader,
+                fragmentShader: bulletFragmentShader,
+                transparent: true,
+                side: THREE.DoubleSide
+            });
+            const newBullet = new THREE.Mesh(bulletGeometry, bulletMaterial);
+            newBullet.position.copy(bulletData.position);
+            newBullet.userData.radius = bulletData.radius;
+            replayBullets.push(newBullet);
+            scene.add(newBullet);
+        } else {
+            const existingBullet = replayBullets.find(b => `${b.position.x.toFixed(3)},${b.position.y.toFixed(3)}` === posKey);
+            if (existingBullet && existingBullet.material instanceof THREE.ShaderMaterial) {
+                existingBullet.position.copy(bulletData.position);
+                if (bulletData.color) existingBullet.material.uniforms.u_color.value.copy(bulletData.color);
+                if (bulletData.intensity !== undefined) existingBullet.material.uniforms.u_intensity.value = bulletData.intensity;
+                existingBullet.material.uniforms.u_time.value = performance.now() / 1000;
             }
-        }, PLAYER_HIT_DURATION);
-    }
-}
-
-function stopReplay(reason = "Replay Stopped") {
-    console.log(`Stopping replay: ${reason}`);
-    if (replayAnimationId) {
-        cancelAnimationFrame(replayAnimationId);
-        replayAnimationId = null;
-    }
-    gameState = 'gameOver';
-
-    activeReplayBullets.forEach(bullet => {
-        if (bullet.parent) scene.remove(bullet);
-        if (bullet.geometry) bullet.geometry.dispose();
-        if (bullet.material) bullet.material.dispose();
+        }
     });
-    activeReplayBullets = [];
 
-    overlay.style.display = 'flex';
-    gameContainer.style.display = 'none';
-
-    if (overlayMessage) {
-        overlayMessage.textContent = "Replay finished. Watch again or start a new game!";
+    if (frameData.cameraPosition) {
+        camera.position.copy(frameData.cameraPosition);
+        originalCameraPos.copy(frameData.cameraPosition);
     }
-    replayButton.style.display = (replayData.length > 0 || replayEvents.length > 0) ? 'inline-block' : 'none';
-    startButton.disabled = false;
-    controlSchemeRadios.forEach(radio => radio.disabled = false);
+    if (frameData.vignette) {
+        gameContainer.style.setProperty('--vignette-blur', frameData.vignette.blur || '0px');
+        gameContainer.style.setProperty('--vignette-spread', frameData.vignette.spread || '0px');
+        gameContainer.style.setProperty('--vignette-alpha', frameData.vignette.alpha || '0');
+    }
+    if (frameData.bgColor) {
+        gameContainer.style.backgroundColor = frameData.bgColor;
+    }
+    if (bossLight && frameData.boss) {
+        bossLight.position.copy(frameData.boss.position).setZ(2);
+        const targetEmissiveColor = frameData.boss.emissive || BOSS_COLOR_BASE;
+        bossLight.intensity = (frameData.boss.emissiveIntensity || 0.2) * 5;
+        bossLight.color.copy(targetEmissiveColor);
+    }
+    if (ambientLight && frameData.audio) {
+        const targetAmbientIntensity = 0.8 + frameData.audio.overallIntensity * 0.4 + difficultyFactor * 0.2;
+        ambientLight.intensity = THREE.MathUtils.lerp(ambientLight.intensity, targetAmbientIntensity, 0.1);
+    }
 }
 
 init();
