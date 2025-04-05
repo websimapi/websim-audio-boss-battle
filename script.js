@@ -672,6 +672,10 @@ function updateBoss(audioData, elapsedTime, deltaTime) {
     const average = audioData.average;
     const treble = audioData.treble;
 
+    const aspect = renderer.domElement.width / renderer.domElement.height || 1;
+    const frustumHeight = camera.top - camera.bottom;
+    const frustumWidth = frustumHeight * aspect;
+
     const swaySpeed = 0.4 + intensity * 1.0 + Math.pow(difficultyFactor, 1.5) * 0.4;
     const maxSway = (frustumWidth / 2) * (0.35 + average * 0.4);
     boss.position.x = Math.sin(elapsedTime * swaySpeed) * maxSway;
@@ -684,7 +688,11 @@ function updateBoss(audioData, elapsedTime, deltaTime) {
     const lerpedScale = THREE.MathUtils.lerp(currentScale, targetScale, 12 * deltaTime);
     boss.scale.set(lerpedScale, lerpedScale, lerpedScale);
 
-    boss.geometry.computeBoundingSphere();
+    if (boss.geometry && typeof boss.geometry.computeBoundingSphere === 'function') {
+        boss.geometry.computeBoundingSphere();
+    } else {
+        console.warn("Boss geometry or computeBoundingSphere missing.");
+    }
 
     const targetColor = BOSS_COLOR_BASE.clone().offsetHSL(treble * 0.05, 0, intensity * 0.1);
     boss.material.color.lerp(targetColor, 5 * deltaTime);
@@ -864,13 +872,12 @@ function updateBullets(audioData, elapsedTime, deltaTime, difficultyFactor) {
         lastBulletSpawnTime = elapsedTime;
     }
 
-    const removalMargin = 2;
     const aspect = renderer.domElement.width / renderer.domElement.height;
     const frustumHeight = camera.top - camera.bottom;
     const frustumWidth = frustumHeight * aspect;
-    const removeX = frustumWidth / 2 + removalMargin;
-    const removeY = camera.top + removalMargin;
-    const removeYneg = camera.bottom - removalMargin;
+    const removeX = frustumWidth / 2 + 2;
+    const removeY = camera.top + 2;
+    const removeYneg = camera.bottom - 2;
 
     for (let i = bullets.length - 1; i >= 0; i--) {
         const bullet = bullets[i];
@@ -898,6 +905,9 @@ function executeBulletPattern(patternName, audioData, elapsedTime, difficultyFac
     const aspect = renderer.domElement.width / renderer.domElement.height;
     const frustumHeight = camera.top - camera.bottom;
     const frustumWidth = frustumHeight * aspect;
+
+    if (patternName === 'spiralOut' && typeof spiralAngle === 'undefined') spiralAngle = 0;
+    if (patternName === 'wallSweep' && typeof wallDirection === 'undefined') wallDirection = Math.random() > 0.5 ? 1 : -1;
 
     switch (patternName) {
         case 'randomSpread':
@@ -1322,27 +1332,54 @@ function setStateFromReplayFrame(frameData) {
         boss.position.copy(frameData.boss.position);
         boss.scale.copy(frameData.boss.scale);
         boss.rotation.copy(frameData.boss.rotation);
-        boss.material.color.copy(frameData.boss.color);
-        boss.material.emissive.copy(frameData.boss.emissive);
+        if (frameData.boss.color) boss.material.color.copy(frameData.boss.color); 
+        if (frameData.boss.emissive) boss.material.emissive.copy(frameData.boss.emissive); 
         boss.material.emissiveIntensity = frameData.boss.emissiveIntensity;
     }
 
     const bulletsInFrame = frameData.bullets || [];
-    const currentReplayBulletPositions = new Set(bulletsInFrame.map(b => `${b.position.x.toFixed(3)},${b.position.y.toFixed(3)}`));
+    const frameBulletIds = new Set(bulletsInFrame.map((b, index) => `${b.position.x.toFixed(3)},${b.position.y.toFixed(3)},${(b.radius || 0).toFixed(3)}_${index}`));
+    const currentReplayBulletIds = new Map(); 
 
-    for (let i = replayBullets.length - 1; i >= 0; i--) {
-        const bullet = replayBullets[i];
-        const posKey = `${bullet.position.x.toFixed(3)},${bullet.position.y.toFixed(3)}`;
-        if (!currentReplayBulletPositions.has(posKey)) {
-            if (bullet.parent) scene.remove(bullet);
-            cleanupBulletResources(bullet);
-            replayBullets.splice(i, 1);
+    replayBullets.forEach((bullet, index) => {
+        const id = `${bullet.position.x.toFixed(3)},${bullet.position.y.toFixed(3)},${(bullet.userData.radius || 0).toFixed(3)}_${index}`; 
+        currentReplayBulletIds.set(id, bullet);
+    });
+
+    const bulletsToRemove = [];
+    currentReplayBulletIds.forEach((bullet, id) => {
+        let foundMatch = false;
+        for (const frameBulletId of frameBulletIds) {
+             const posKeyFrame = frameBulletId.split(',').slice(0, 2).join(',');
+             const posKeyCurrent = id.split(',').slice(0, 2).join(',');
+             if (posKeyFrame === posKeyCurrent) {
+                 foundMatch = true;
+                 break;
+             }
         }
-    }
 
-    bulletsInFrame.forEach(bulletData => {
-        const posKey = `${bulletData.position.x.toFixed(3)},${bulletData.position.y.toFixed(3)}`;
-        if (!currentReplayBulletPositions.has(posKey)) {
+        if (!foundMatch) {
+            bulletsToRemove.push(bullet);
+            const indexToRemove = replayBullets.indexOf(bullet);
+            if (indexToRemove > -1) {
+                replayBullets.splice(indexToRemove, 1); 
+            }
+        }
+    });
+
+    bulletsToRemove.forEach(bullet => {
+        if (bullet.parent) scene.remove(bullet);
+        cleanupBulletResources(bullet);
+    });
+
+    bulletsInFrame.forEach((bulletData, index) => {
+         const posKey = `${bulletData.position.x.toFixed(3)},${bulletData.position.y.toFixed(3)}`;
+         let existingBullet = replayBullets.find(b =>
+             Math.abs(b.position.x - bulletData.position.x) < 0.01 &&
+             Math.abs(b.position.y - bulletData.position.y) < 0.01
+         );
+
+        if (!existingBullet) {
             const bulletGeometry = new THREE.CircleGeometry(bulletData.radius || 0.1, 16);
             const bulletMaterial = new THREE.ShaderMaterial({
                 uniforms: {
@@ -1357,13 +1394,15 @@ function setStateFromReplayFrame(frameData) {
             });
             const newBullet = new THREE.Mesh(bulletGeometry, bulletMaterial);
             newBullet.position.copy(bulletData.position);
-            newBullet.userData.radius = bulletData.radius;
+            newBullet.userData = { radius: bulletData.radius }; 
             replayBullets.push(newBullet);
             scene.add(newBullet);
         } else {
-            const existingBullet = replayBullets.find(b => `${b.position.x.toFixed(3)},${b.position.y.toFixed(3)}` === posKey);
-            if (existingBullet && existingBullet.material instanceof THREE.ShaderMaterial) {
-                existingBullet.position.copy(bulletData.position);
+            existingBullet.position.copy(bulletData.position);
+            if (existingBullet.geometry instanceof THREE.CircleGeometry && existingBullet.userData.radius !== bulletData.radius) {
+                existingBullet.userData.radius = bulletData.radius; 
+            }
+            if (existingBullet.material instanceof THREE.ShaderMaterial) {
                 if (bulletData.color) existingBullet.material.uniforms.u_color.value.copy(bulletData.color);
                 if (bulletData.intensity !== undefined) existingBullet.material.uniforms.u_intensity.value = bulletData.intensity;
                 existingBullet.material.uniforms.u_time.value = performance.now() / 1000;
