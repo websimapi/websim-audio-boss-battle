@@ -27,6 +27,7 @@ let playerHealth = 100;
 const MAX_HEALTH = 100;
 let controlScheme = 'wasd'; // Default control scheme
 let mousePosition = new THREE.Vector2(); // Store mouse position relative to canvas
+let mouseTargetWorldPosition = new THREE.Vector3(); // Store target world position for mouse control
 
 const keys = {};
 
@@ -85,7 +86,10 @@ function init() {
     scene.add(boss);
 
     window.addEventListener('resize', onWindowResize, false);
-    onWindowResize();
+    onWindowResize(); // Call once initially
+
+    // Set initial target position for mouse control
+    mouseTargetWorldPosition.set(0, camera.bottom + PLAYER_RADIUS + 0.5, 0);
 
     audioUpload.addEventListener('change', handleAudioUpload);
     startButton.addEventListener('click', startGame);
@@ -126,15 +130,33 @@ function handleMouseMove(event) {
         const rect = gameContainer.getBoundingClientRect();
         const mousePositionX = ((event.clientX - rect.left) / rect.width) * 2 - 1;
         const mousePositionY = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+        // Store NDC for potential future use, but don't directly use for movement target
         mousePosition.x = mousePositionX;
         mousePosition.y = mousePositionY;
+
+        // Calculate world position target
+        const targetPosNDC = new THREE.Vector3(mousePosition.x, mousePosition.y, 0.5); // Use 0.5 for z when unprojecting
+        targetPosNDC.unproject(camera);
+
+        // Clamp the target position to playable bounds
+        const aspect = renderer.domElement.width / renderer.domElement.height;
+        const frustumHeight = camera.top - camera.bottom;
+        const frustumWidth = frustumHeight * aspect;
+        const minX = -frustumWidth / 2 + PLAYER_RADIUS;
+        const maxX = frustumWidth / 2 - PLAYER_RADIUS;
+        const minY = camera.bottom + PLAYER_RADIUS;
+        const maxY = camera.top - PLAYER_RADIUS;
+
+        mouseTargetWorldPosition.x = Math.max(minX, Math.min(maxX, targetPosNDC.x));
+        mouseTargetWorldPosition.y = Math.max(minY, Math.min(maxY, targetPosNDC.y));
+        mouseTargetWorldPosition.z = player.position.z; // Keep player's z
     }
 }
 
 function handleMouseLeave() {
-    if (controlScheme === 'mouse') {
-        mousePosition.set(0, 0); 
-    }
+    // No longer reset the target position. The player will continue towards
+    // the last known valid mouseTargetWorldPosition (which is clamped to the edge).
+    // console.log("Mouse left container, target remains:", mouseTargetWorldPosition);
 }
 
 function onWindowResize() {
@@ -281,6 +303,8 @@ function resetGameState() {
         player.material.color.set(PLAYER_COLOR_NORMAL);
         player.visible = true;
         player.userData = {}; 
+        // Reset mouse target position to player start
+        mouseTargetWorldPosition.copy(player.position);
     }
 
     if (boss) {
@@ -502,6 +526,7 @@ function updatePlayer(deltaTime) {
     const baseSpeed = 8;
     const playerRadius = PLAYER_RADIUS; 
 
+    // Calculate boundaries (needed for both modes, keep calculation here)
     const aspect = renderer.domElement.width / renderer.domElement.height;
     const frustumHeight = camera.top - camera.bottom;
     const frustumWidth = frustumHeight * aspect;
@@ -527,14 +552,12 @@ function updatePlayer(deltaTime) {
         player.position.y += moveVector.y * baseSpeed * deltaTime;
 
     } else if (controlScheme === 'mouse') {
-        const targetPos = new THREE.Vector3(mousePosition.x, mousePosition.y, 0);
-        targetPos.unproject(camera); 
-
+        // Lerp towards the pre-calculated and clamped mouseTargetWorldPosition
         const lerpFactor = Math.min(1, deltaTime * 15); 
-        player.position.lerp(new THREE.Vector3(targetPos.x, targetPos.y, player.position.z), lerpFactor);
-
+        player.position.lerp(mouseTargetWorldPosition, lerpFactor);
     }
 
+    // Final clamp to ensure player stays within bounds, regardless of control scheme or lerping artifacts
     player.position.x = Math.max(minX, Math.min(maxX, player.position.x));
     player.position.y = Math.max(minY, Math.min(maxY, player.position.y));
 }
