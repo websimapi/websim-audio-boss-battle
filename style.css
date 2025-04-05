@@ -32,8 +32,26 @@ body {
 #controls {
     display: flex;
     gap: 1em;
-    margin-bottom: 1em;
     align-items: center; /* Align items vertically */
+}
+
+#control-scheme-select {
+    display: flex;
+    gap: 1em;
+    margin-top: 1em; /* Add margin above */
+    margin-bottom: 1em; /* Add margin below */
+    color: #ccc;
+}
+
+#control-scheme-select label {
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 0.3em;
+}
+
+#control-scheme-select input[type="radio"] {
+    cursor: pointer;
 }
 
 .button {
