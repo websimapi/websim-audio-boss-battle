@@ -1,3 +1,4 @@
+// --- Imports ---
 import * as THREE from 'three';
 
 // --- Game Setup ---
@@ -28,6 +29,8 @@ let mousePosition = new THREE.Vector2(); // Store mouse position relative to can
 
 const keys = {};
 
+// --- Constants ---
+const PLAYER_RADIUS = 0.15; // NEW: Define player radius constant
 const PLAYER_COLOR_NORMAL = 0x00ff00;
 const PLAYER_COLOR_HIT = 0xffffff;
 const PLAYER_HIT_DURATION = 150;
@@ -57,16 +60,13 @@ function init() {
     renderer.setClearColor(0x000000, 0);
     renderer.setSize(gameContainer.clientWidth, gameContainer.clientHeight);
 
-    const playerShape = new THREE.Shape();
-    playerShape.moveTo(0, 0.3);
-    playerShape.lineTo(-0.25, -0.2);
-    playerShape.lineTo(0.25, -0.2);
-    playerShape.closePath();
-    const playerGeometry = new THREE.ShapeGeometry(playerShape);
+    // --- Player Setup ---
+    const playerGeometry = new THREE.CircleGeometry(PLAYER_RADIUS, 16); // Use constant
     const playerMaterial = new THREE.MeshBasicMaterial({ color: PLAYER_COLOR_NORMAL, side: THREE.DoubleSide });
     player = new THREE.Mesh(playerGeometry, playerMaterial);
     scene.add(player);
 
+    // --- Boss Setup ---
     const bossGeometry = new THREE.IcosahedronGeometry(0.8, 1);
     const bossMaterial = new THREE.MeshBasicMaterial({ color: BOSS_COLOR_BASE, wireframe: true });
     boss = new THREE.Mesh(bossGeometry, bossMaterial);
@@ -93,7 +93,6 @@ function init() {
             }
         });
     });
-
 
     overlay.style.display = 'flex';
     gameContainer.style.display = 'none';
@@ -143,7 +142,8 @@ function onWindowResize() {
     camera.bottom = frustumSize / -2;
     camera.updateProjectionMatrix();
 
-    if (player && !gameRunning) player.position.y = camera.bottom + 1;
+    // Adjust starting positions slightly if needed due to new size/shape
+    if (player && !gameRunning) player.position.y = camera.bottom + PLAYER_RADIUS + 0.5; // Use radius
     if (boss && !gameRunning) boss.position.y = camera.top - 1.5;
 }
 
@@ -293,7 +293,7 @@ function startGame() {
     bullets = [];
 
     if (player) {
-        player.position.set(0, camera.bottom + 1, 0);
+        player.position.set(0, camera.bottom + PLAYER_RADIUS + 0.5, 0);
         player.rotation.set(0, 0, 0);
         player.material.color.set(PLAYER_COLOR_NORMAL);
         player.visible = true;
@@ -465,7 +465,7 @@ function updatePlayer(deltaTime) {
     if (!player) return;
 
     const baseSpeed = 8;
-    const playerRadius = 0.25; // Approximate visual radius
+    const playerRadius = PLAYER_RADIUS; // NEW: Use constant
 
     // Calculate boundaries based on current camera view
     const aspect = renderer.domElement.width / renderer.domElement.height;
@@ -788,21 +788,24 @@ function executeBulletPattern(patternName, audioData, elapsedTime) {
 function checkCollisions() {
     if (!player || !player.visible || playerHealth <= 0 || !boss || !boss.visible) return;
 
-    const playerRadius = 0.25;
+    const playerRadius = PLAYER_RADIUS; // NEW: Use constant
     const playerCenter = player.position;
 
+    // Bullet collision check
     for (let i = bullets.length - 1; i >= 0; i--) {
         const bullet = bullets[i];
-        const bulletRadius = bullet.userData.radius || 0.1;
+        // Ensure bullet radius exists, default if not (shouldn't happen ideally)
+        const bulletRadius = (bullet.userData && typeof bullet.userData.radius === 'number') ? bullet.userData.radius : 0.1;
         const bulletCenter = bullet.position;
 
         const distanceSq = playerCenter.distanceToSquared(bulletCenter);
         const radiiSumSq = Math.pow(playerRadius + bulletRadius, 2);
 
         if (distanceSq <= radiiSumSq) {
-            const damage = bullet.userData.damage || 5;
+            const damage = (bullet.userData && typeof bullet.userData.damage === 'number') ? bullet.userData.damage : 5;
             applyDamage(damage, 'bullet');
 
+            // Remove bullet
             if (bullet.parent) scene.remove(bullet);
             if (bullet.geometry) bullet.geometry.dispose();
             if (bullet.material) bullet.material.dispose();
@@ -810,35 +813,42 @@ function checkCollisions() {
 
             if (playerHealth <= 0) {
                 console.log("Player health reached zero from bullet.");
-                return;
+                return; // Exit early if player is defeated
             }
         }
     }
 
-    if (!boss.geometry.boundingSphere) {
+    // Boss collision check
+    if (boss.geometry && !boss.geometry.boundingSphere) { // Check if geometry exists before computing sphere
         boss.geometry.computeBoundingSphere();
     }
-    const bossRadius = boss.geometry.boundingSphere.radius * boss.scale.x;
-    const bossCenter = boss.position;
+    if (boss.geometry && boss.geometry.boundingSphere) { // Proceed only if bounding sphere is available
+        const bossRadius = boss.geometry.boundingSphere.radius * boss.scale.x; // Use current scale
+        const bossCenter = boss.position;
 
-    const playerBossDistanceSq = playerCenter.distanceToSquared(bossCenter);
-    const bossCollisionRadius = bossRadius * 0.8;
-    const playerBossRadiiSumSq = Math.pow(playerRadius + bossCollisionRadius, 2);
+        const playerBossDistanceSq = playerCenter.distanceToSquared(bossCenter);
+        const bossCollisionRadius = bossRadius * 0.8; // Make collision zone slightly smaller than visual
+        const playerBossRadiiSumSq = Math.pow(playerRadius + bossCollisionRadius, 2);
 
-    if (playerBossDistanceSq <= playerBossRadiiSumSq) {
-        const bossDamageCooldown = 250;
-        const now = performance.now();
-        if (!player.userData.lastBossDamageTime || (now - player.userData.lastBossDamageTime > bossDamageCooldown)) {
-            const bass = getAudioIntensity().bass;
-            const bossDamage = 10 + Math.floor(bass * 15);
-            applyDamage(bossDamage, 'boss');
-            player.userData.lastBossDamageTime = now;
+        if (playerBossDistanceSq <= playerBossRadiiSumSq) {
+            const bossDamageCooldown = 250; // ms
+            const now = performance.now();
+            // Initialize lastBossDamageTime if it doesn't exist
+            if (!player.userData) player.userData = {};
+            if (!player.userData.lastBossDamageTime || (now - player.userData.lastBossDamageTime > bossDamageCooldown)) {
+                const bass = getAudioIntensity().bass; // Get current bass level
+                const bossDamage = 10 + Math.floor(bass * 15);
+                applyDamage(bossDamage, 'boss');
+                player.userData.lastBossDamageTime = now;
 
-            if (playerHealth <= 0) {
-                console.log("Player health reached zero from boss collision.");
-                return;
+                if (playerHealth <= 0) {
+                     console.log("Player health reached zero from boss collision.");
+                     return; // Exit early
+                }
             }
         }
+    } else {
+        console.warn("Boss geometry or bounding sphere not available for collision check.");
     }
 }
 
