@@ -268,9 +268,8 @@ function startGame() {
     let spiralAngle = 0;
     let wallDirection = 1;
 
-    let cameraShakeDuration = 0;
+    cameraShakeDuration = 0;
     camera.position.z = 10;
-    let originalCameraPos = new THREE.Vector3();
     originalCameraPos.set(camera.position.x, camera.position.y, camera.position.z);
 
     audioPlayer.currentTime = 0;
@@ -409,15 +408,15 @@ function updatePlayer(deltaTime) {
     if (!player) return;
 
     const baseSpeed = 8;
-    const playerSize = 0.3;
+    const playerRadius = 0.25;
 
     const aspect = renderer.domElement.width / renderer.domElement.height;
     const frustumHeight = camera.top - camera.bottom;
     const frustumWidth = frustumHeight * aspect;
-    const minX = -frustumWidth / 2 + playerSize;
-    const maxX = frustumWidth / 2 - playerSize;
-    const minY = camera.bottom + playerSize;
-    const maxY = camera.top - playerSize;
+    const minX = -frustumWidth / 2 + playerRadius;
+    const maxX = frustumWidth / 2 - playerRadius;
+    const minY = camera.bottom + playerRadius;
+    const maxY = camera.top - playerRadius;
 
     let dx = 0;
     let dy = 0;
@@ -444,6 +443,7 @@ function updateBoss(audioData, elapsedTime, deltaTime) {
     const intensity = audioData.overallIntensity;
     const bass = audioData.bass;
     const average = audioData.average;
+    const treble = audioData.treble;
 
     const swaySpeed = 0.4 + intensity * 1.0;
     const aspect = renderer.domElement.width / renderer.domElement.height;
@@ -459,12 +459,14 @@ function updateBoss(audioData, elapsedTime, deltaTime) {
     const lerpedScale = THREE.MathUtils.lerp(currentScale, targetScale, 10 * deltaTime);
     boss.scale.set(lerpedScale, lerpedScale, lerpedScale);
 
-    const targetColor = BOSS_COLOR_BASE.clone().offsetHSL(audioData.treble * 0.1, 0, intensity * 0.2);
+    if (!boss.geometry.boundingSphere) boss.geometry.computeBoundingSphere();
+
+    const targetColor = BOSS_COLOR_BASE.clone().offsetHSL(treble * 0.1, 0, intensity * 0.2);
     boss.material.color.lerp(targetColor, 5 * deltaTime);
 
     const rotSpeedFactor = 0.5 + intensity * 1.5;
-    boss.rotation.x += (0.005 * rotSpeedFactor) % (Math.PI * 2);
-    boss.rotation.y += (0.008 * rotSpeedFactor) % (Math.PI * 2);
+    boss.rotation.x = (boss.rotation.x + (0.005 * rotSpeedFactor * deltaTime * 60)) % (Math.PI * 2);
+    boss.rotation.y = (boss.rotation.y + (0.008 * rotSpeedFactor * deltaTime * 60)) % (Math.PI * 2);
 }
 
 let lastBulletSpawnTime = 0;
@@ -478,19 +480,21 @@ function spawnBullet(audioData, spawnConfig) {
     if (!boss) return;
 
     const intensity = audioData.overallIntensity;
+    const averageVolume = audioData.average;
 
-    const minSize = 0.07;
-    const maxSize = 0.25;
-    const bulletSize = minSize + (maxSize - minSize) * Math.pow(intensity, 1.5); // Use pow for more impact at higher intensity
+    const minBulletSize = 0.06;
+    const maxBulletSize = 0.35;
+    const bulletSize = THREE.MathUtils.lerp(minBulletSize, maxBulletSize, averageVolume * 0.8 + intensity * 0.2);
 
     const bulletColor = BULLET_COLOR_LOW.clone().lerp(BULLET_COLOR_HIGH, intensity);
 
-    const bulletGeometry = new THREE.CircleGeometry(bulletSize, 8); // Use calculated bulletSize
+    const bulletGeometry = new THREE.CircleGeometry(bulletSize, 8);
     const bulletMaterial = new THREE.MeshBasicMaterial({ color: bulletColor, side: THREE.DoubleSide });
     const bullet = new THREE.Mesh(bulletGeometry, bulletMaterial);
+    bullet.userData.radius = bulletSize;
 
     bullet.position.copy(boss.position);
-    const scaledOffsetY = (spawnConfig.offsetY !== undefined ? spawnConfig.offsetY : (-boss.geometry.parameters.radius * 0.9)) * boss.scale.y;
+    const scaledOffsetY = (spawnConfig.offsetY !== undefined ? spawnConfig.offsetY : (-boss.geometry.boundingSphere.radius * 0.9)) * boss.scale.y;
     const scaledOffsetX = (spawnConfig.offsetX || 0) * boss.scale.x;
     bullet.position.x += scaledOffsetX;
     bullet.position.y += scaledOffsetY;
@@ -524,7 +528,7 @@ function spawnBullet(audioData, spawnConfig) {
     bullet.userData = {
         velocity: direction.multiplyScalar(finalSpeed),
         spawnTime: performance.now(),
-        damage: 5 + Math.floor(intensity * 12 * (bulletSize / maxSize)) // More damage for bigger bullets
+        damage: 5 + Math.floor(intensity * 10)
     };
 
     bullets.push(bullet);
@@ -611,6 +615,8 @@ function executeBulletPattern(patternName, audioData, elapsedTime) {
     const frustumHeight = camera.top - camera.bottom;
     const frustumWidth = frustumHeight * aspect;
 
+    if (!boss || !boss.geometry.boundingSphere) return;
+
     switch (patternName) {
         case 'randomSpread':
             bulletsToSpawn = Math.floor(1 + intensity * 6);
@@ -636,9 +642,9 @@ function executeBulletPattern(patternName, audioData, elapsedTime) {
             break;
 
         case 'spiralOut':
-            const spiralSpeed = 0.15 + intensity * 0.3;
+            const spiralSpeed = (0.15 + intensity * 0.3) * Math.PI * 2 / 60;
             bulletsToSpawn = 2 + Math.floor(intensity * 3);
-            const spiralOffsetY = -boss.geometry.parameters.radius * 0.2 * boss.scale.y;
+            const spiralOffsetY = -boss.geometry.boundingSphere.radius * 0.2 * boss.scale.y;
             for (let i = 0; i < bulletsToSpawn; i++) {
                 const angle = spiralAngle + (i * (Math.PI * 2 / bulletsToSpawn));
                 const direction = new THREE.Vector3(Math.cos(angle), Math.sin(angle), 0);
@@ -694,7 +700,11 @@ function executeBulletPattern(patternName, audioData, elapsedTime) {
         default:
             bulletsToSpawn = Math.floor(1 + intensity * 6);
             for (let i = 0; i < bulletsToSpawn; i++) {
-                spawnBullet(audioData, { targetPlayer: false, direction: new THREE.Vector3(Math.random() - 0.5, -1, 0), spread: Math.PI / 2 });
+                spawnBullet(audioData, {
+                    targetPlayer: false,
+                    direction: new THREE.Vector3(Math.random() - 0.5, -1, 0),
+                    spread: Math.PI / 2
+                });
             }
             break;
     }
@@ -703,21 +713,12 @@ function executeBulletPattern(patternName, audioData, elapsedTime) {
 function checkCollisions() {
     if (!player || !player.visible || playerHealth <= 0 || !boss || !boss.visible) return;
 
-    // --- Player-Bullet Collision ---
-    if (!player.geometry.boundingSphere) {
-        player.geometry.computeBoundingSphere();
-    }
-    const playerRadius = player.geometry.boundingSphere.radius * player.scale.x;
+    const playerRadius = 0.25;
     const playerCenter = player.position;
 
     for (let i = bullets.length - 1; i >= 0; i--) {
         const bullet = bullets[i];
-        if (!bullet || !bullet.geometry) continue;
-
-        if (!bullet.geometry.boundingSphere) {
-            bullet.geometry.computeBoundingSphere();
-        }
-        const bulletRadius = bullet.geometry.boundingSphere.radius * bullet.scale.x;
+        const bulletRadius = bullet.userData.radius || 0.1;
         const bulletCenter = bullet.position;
 
         const distanceSq = playerCenter.distanceToSquared(bulletCenter);
@@ -734,41 +735,38 @@ function checkCollisions() {
 
             if (playerHealth <= 0) {
                 console.log("Player health reached zero from bullet.");
-                return; // Exit early if player defeated
+                return;
             }
         }
     }
 
-    // --- Player-Boss Collision ---
     if (!boss.geometry.boundingSphere) {
         boss.geometry.computeBoundingSphere();
     }
-    const bossRadius = boss.geometry.boundingSphere.radius * boss.scale.x; // Use current scale
+    const bossRadius = boss.geometry.boundingSphere.radius * boss.scale.x;
     const bossCenter = boss.position;
 
     const playerBossDistanceSq = playerCenter.distanceToSquared(bossCenter);
-    // Use a slightly smaller collision radius to avoid constant damage if barely touching
     const bossCollisionRadius = bossRadius * 0.8;
     const playerBossRadiiSumSq = Math.pow(playerRadius + bossCollisionRadius, 2);
 
     if (playerBossDistanceSq <= playerBossRadiiSumSq) {
-        // Apply damage only if not recently damaged by the boss to prevent rapid ticks
-        const bossDamageCooldown = 250; // milliseconds
+        const bossDamageCooldown = 250;
         const now = performance.now();
         if (!player.userData.lastBossDamageTime || (now - player.userData.lastBossDamageTime > bossDamageCooldown)) {
-            const bossDamage = 15; // Or base it on intensity/bass
+            const bass = getAudioIntensity().bass;
+            const bossDamage = 10 + Math.floor(bass * 15);
             applyDamage(bossDamage, 'boss');
-            player.userData.lastBossDamageTime = now; // Track last damage time
+            player.userData.lastBossDamageTime = now;
 
             if (playerHealth <= 0) {
                 console.log("Player health reached zero from boss collision.");
-                return; // Exit early if player defeated
+                return;
             }
         }
     }
 }
 
-// Helper function to apply damage and effects
 function applyDamage(amount, source) {
     if (!player || playerHealth <= 0) return;
 
@@ -778,23 +776,18 @@ function applyDamage(amount, source) {
 
     console.log(`Hit! Source: ${source}, Damage: ${amount}, Health Left: ${playerHealth}`);
 
-    // Player hit visual feedback
     player.material.color.set(PLAYER_COLOR_HIT);
     setTimeout(() => {
-        // Check if still running and player exists before resetting color
         if (gameRunning && player && player.material && playerHealth > 0) {
             player.material.color.set(PLAYER_COLOR_NORMAL);
         }
     }, PLAYER_HIT_DURATION);
 
-    // Camera shake based on damage source/amount
     const shakeIntensity = (source === 'boss') ? 0.15 : 0.1;
     const shakeDuration = (source === 'boss') ? 150 : 120;
     shakeCamera(shakeIntensity, shakeDuration);
 
-    // Check for game over immediately after applying damage
     if (playerHealth <= 0 && gameRunning) {
-        // Delay slightly to allow hit effect to be visible
         setTimeout(() => stopGame("Player defeated"), 50);
     }
 }
