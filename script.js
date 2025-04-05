@@ -51,7 +51,8 @@ function init() {
 
     // Player setup
     const playerGeometry = new THREE.CircleGeometry(PLAYER_RADIUS, 16); // Simple circle for player
-    const playerMaterial = new THREE.MeshBasicMaterial({ color: PLAYER_COLOR_NORMAL });
+    // Ensure the material renders regardless of face direction for flat geometry
+    const playerMaterial = new THREE.MeshBasicMaterial({ color: PLAYER_COLOR_NORMAL, side: THREE.DoubleSide });
     player = new THREE.Mesh(playerGeometry, playerMaterial);
     player.userData = {}; // Initialize userData for custom properties like lastBossDamageTime
     scene.add(player);
@@ -66,7 +67,9 @@ function init() {
         roughness: 0.6
      });
     boss = new THREE.Mesh(bossGeometry, bossMaterial);
-    boss.geometry.computeBoundingSphere(); // Needed for size calculations
+    // Ensure bounding sphere is computed *after* potential scaling or geometry changes
+    // It's better computed dynamically if scale changes, but we'll compute it initially here.
+    boss.geometry.computeBoundingSphere();
     scene.add(boss);
 
     // Add basic ambient light
@@ -75,7 +78,7 @@ function init() {
 
     // Add a directional light
     const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
-    directionalLight.position.set(0, 1, 1);
+    directionalLight.position.set(0, 1, 1); // Pointing somewhat down and forward
     scene.add(directionalLight);
 
     window.addEventListener('resize', onWindowResize, false);
@@ -85,7 +88,8 @@ function init() {
     startButton.addEventListener('click', startGame);
     gameContainer.addEventListener('mousemove', onMouseMove, false);
     gameContainer.addEventListener('mouseleave', () => {
-        // Handle mouse leaving the container - player stops at the edge
+        // Optional: Decide if player should stop at edge or remain at last position
+        // Currently handled by clamping in updatePlayerPositionBasedOnMouse
     });
 
     overlay.style.display = 'flex';
@@ -414,39 +418,61 @@ function spawnBullet(audioData, spawnConfig) {
 
     const minBulletSize = 0.06;
     const maxBulletSize = 0.35;
-    const bulletSize = THREE.MathUtils.lerp(minBulletSize, maxBulletSize, averageVolume * 0.8 + intensity * 0.2);
+    // Ensure size is never zero or negative
+    const bulletSize = Math.max(0.01, THREE.MathUtils.lerp(minBulletSize, maxBulletSize, averageVolume * 0.8 + intensity * 0.2));
 
     const bulletColor = BULLET_COLOR_LOW.clone().lerp(BULLET_COLOR_HIGH, intensity);
 
     const bulletGeometry = new THREE.CircleGeometry(bulletSize, 8);
+    // Material is already correctly set to DoubleSide based on previous context
     const bulletMaterial = new THREE.MeshBasicMaterial({ color: bulletColor, side: THREE.DoubleSide });
     const bullet = new THREE.Mesh(bulletGeometry, bulletMaterial);
+
+    // Store radius in userData for collision detection
     bullet.userData.radius = bulletSize;
 
+    // --- Bullet Position ---
     bullet.position.copy(boss.position);
-    const scaledOffsetY = (spawnConfig.offsetY !== undefined ? spawnConfig.offsetY : (-boss.geometry.boundingSphere.radius * 0.9)) * boss.scale.y;
+
+    // Calculate offset relative to the boss's potentially dynamic size
+    let effectiveBossRadius = 1.0; // Default if no bounding sphere
+    if (boss.geometry.boundingSphere) {
+        effectiveBossRadius = boss.geometry.boundingSphere.radius;
+    }
+    const scaledOffsetY = (spawnConfig.offsetY !== undefined ? spawnConfig.offsetY : (-effectiveBossRadius * 0.9)) * boss.scale.y;
     const scaledOffsetX = (spawnConfig.offsetX || 0) * boss.scale.x;
+
     bullet.position.x += scaledOffsetX;
     bullet.position.y += scaledOffsetY;
+    // Ensure bullets are at z=0, same plane as player and boss faces
+    bullet.position.z = 0;
 
+    // --- Bullet Direction & Speed ---
     let direction;
     if (spawnConfig.targetPlayer && player) {
+        // Calculate direction vector from bullet spawn point to player position
         direction = new THREE.Vector3().subVectors(player.position, bullet.position);
-        if (direction.lengthSq() > 0) {
+        // Only normalize if the vector is not zero length
+        if (direction.lengthSq() > 0.0001) { // Use lengthSq for efficiency
             direction.normalize();
-            const inaccuracy = intensity * (Math.PI / 8) * (Math.random() - 0.5);
+            // Apply inaccuracy based on intensity
+            const inaccuracy = intensity * (Math.PI / 8) * (Math.random() - 0.5) * 2; // Spread up to PI/8 radians
             direction.applyAxisAngle(new THREE.Vector3(0, 0, 1), inaccuracy);
         } else {
+            // Default direction if player is exactly at spawn point (unlikely)
             direction = new THREE.Vector3(0, -1, 0);
         }
     } else {
+        // Use provided direction or default downwards
         direction = spawnConfig.direction ? spawnConfig.direction.clone().normalize() : new THREE.Vector3(0, -1, 0);
     }
 
+    // Apply spread if specified
     if (spawnConfig.spread) {
         const spreadAngle = (Math.random() - 0.5) * spawnConfig.spread * (1 + intensity * 0.5);
         direction.applyAxisAngle(new THREE.Vector3(0, 0, 1), spreadAngle);
     }
+    // Apply angle offset if specified
     if (spawnConfig.angleOffset) {
         direction.applyAxisAngle(new THREE.Vector3(0, 0, 1), spawnConfig.angleOffset);
     }
@@ -455,10 +481,12 @@ function spawnBullet(audioData, spawnConfig) {
     const speedVariation = intensity * 4.0;
     const finalSpeed = baseSpeed + speedVariation + (spawnConfig.speedBonus || 0);
 
+    // Set bullet velocity and other data
     bullet.userData = {
+        ...bullet.userData, // Preserve radius if already set
         velocity: direction.multiplyScalar(finalSpeed),
         spawnTime: performance.now(),
-        damage: 5 + Math.floor(intensity * 10)
+        damage: 5 + Math.floor(intensity * 10) // Example damage calculation
     };
 
     bullets.push(bullet);
