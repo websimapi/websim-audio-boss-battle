@@ -111,3 +111,9 @@ button:disabled {
 #stats p {
     margin: 2px 0;
 }
+
+/* Style for the jump status indicator */
+#jump-status {
+    font-weight: bold;
+    /* Add more specific styling if desired */
+}
