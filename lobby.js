@@ -300,7 +300,7 @@ function setPlayerReady(isReady) {
         console.warn("Cannot set ready state: Not in a match.");
         return;
     }
-    console.log(`Updating presence: isReady = ${isReady}`);
+    console.log(`Setting ready state to: ${isReady}`);
     room.updatePresence({ isReady: isReady });
 }
 
@@ -312,7 +312,6 @@ function hostStartMatch() {
 
     const matchId = state.currentMatchId;
     const currentMatch = room.roomState?.matches?.[matchId];
-    const hostPresence = room.presence[room.clientId];
 
     if (!currentMatch || currentMatch.status !== 'lobby') {
         console.error("Cannot start match: Invalid state (not lobby?).");
@@ -329,56 +328,41 @@ function hostStartMatch() {
     if (!patternsValid) {
         console.error("Cannot start match: No patterns selected in match settings.");
         alert("Cannot start match: Select at least one bullet pattern.");
-        UI.validatePatternSelection(true);
+        UI.validatePatternSelection(true); 
         return;
     }
 
     const presenceData = room.presence;
     const playerSlots = currentMatch.playerSlots || {};
-    const playerIds = Object.keys(playerSlots);
     let allReady = true;
-
-    if (playerIds.length === 0) {
-         console.error("Cannot start match: No players in slots.");
-         alert("Cannot start match: No players found.");
-         return;
-    }
-
-    for (const pId of playerIds) {
+    let playersNotReadyNames = [];
+    for (const pId in playerSlots) {
+        // Check presence data for readiness. Player must exist in presence and be marked ready.
         if (!presenceData[pId]?.isReady) {
             allReady = false;
-            console.error(`Cannot start match: Player ${pId} (${playerSlots[pId]?.username}) is not ready.`);
-            alert(`Cannot start match: Player ${playerSlots[pId]?.username || pId.substring(0,4)} is not ready.`);
-            break; 
+            playersNotReadyNames.push(playerSlots[pId]?.username || pId.substring(0,4));
         }
     }
 
+    console.log(`Host Start Check: All Players Ready? ${allReady}. Waiting on: ${playersNotReadyNames.join(', ')}`);
+
     if (!allReady) {
+        console.error("Cannot start match: Not all players are ready.");
+        alert(`Cannot start match: Waiting for ${playersNotReadyNames.join(', ')} to be ready.`);
         return;
     }
 
     console.log(`Host starting match: ${matchId}`);
+
     const seed = Date.now();
 
     const matchUpdate = {
         status: 'playing',
         seed: seed,
         currentSongTime: 0,
-        settings: { ...currentMatch.settings }
     };
 
-    const playerIdsToUpdate = Object.keys(currentMatch.playerSlots);
-    playerIdsToUpdate.forEach(pId => {
-        room.updatePresenceFor(pId, { isPlaying: true });
-        if (pId === room.clientId) {
-             room.updatePresence({isPlaying: true});
-        }
-    });
-
     room.updateRoomState({ matches: { [matchId]: matchUpdate } });
-
-    const updatedMatchData = { ...currentMatch, ...matchUpdate };
-    prepareMultiplayerGame(updatedMatchData, room);
 }
 
 function handleMatchUpdate(matchData) {
@@ -430,12 +414,14 @@ function handleMatchUpdate(matchData) {
     if (matchData.settings) {
         if (JSON.stringify(state.settings) !== JSON.stringify(matchData.settings)) {
             console.log("Match settings updated:", matchData.settings);
+            // Merge incoming settings with defaults, then assign to state
             const newEffectiveSettings = { ...defaultSettings, ...matchData.settings };
             state.settings = newEffectiveSettings;
             state.maxHealth = state.settings.startHealth;
             if (!state.gameRunning) state.playerHealth = state.maxHealth;
             if (UI.uiElements.matchRoomOverlay?.style.display === 'flex') {
-                UI.syncMatchSettingsUI(newEffectiveSettings, true); 
+                // Use the merged settings to sync UI
+                UI.syncMatchSettingsUI(newEffectiveSettings, true); // Force update for MP settings
                 if (state.isHost) UI.checkHostCanStart();
             }
         }
@@ -448,15 +434,24 @@ function handlePotentialHostDisconnect(disconnectedClientId) {
     const currentMatch = room.roomState?.matches?.[state.currentMatchId];
     if (currentMatch && currentMatch.hostId === disconnectedClientId) {
         console.warn(`Host (${disconnectedClientId}) of match ${state.currentMatchId} disconnected.`);
-        alert("The match host disconnected. The match has ended.");
 
+        // Store message before potential state changes from stopGame
+        const message = "The match host disconnected. The match has ended.";
+        const targetOverlay = 'multiplayer-lobby';
+
+        // Leave the match first (updates presence, cleans up state)
         leaveCurrentMatch("Host disconnected");
 
+        // Stop the game if it was running
         if (state.gameRunning) {
-            stopGame("Host Disconnected");
-        } else {
-            UI.showOverlay('multiplayer-lobby', "Match host disconnected.");
+            stopGame("Host Disconnected"); // This might change overlay state
         }
+
+        // Show alert *after* stopping game and leaving match
+        alert(message);
+        // Ensure the correct overlay is shown
+        UI.showOverlay(targetOverlay, message);
+
     }
 }
 

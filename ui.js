@@ -1,6 +1,7 @@
 // --- UI Interactions and Element Management ---
 import * as THREE from 'three';
 import { availablePatterns, setPatternEnabled, getEnabledPatternNames, defaultSettings } from './config.js';
+import { setupAudioContext as initializeAudio, closeAudioContext } from './audio.js';
 import { state, startSinglePlayerGame, stopGame, resetGameState, startReplay, loadAudio } from './game.js';
 
 // --- DOM Element References ---
@@ -99,38 +100,6 @@ export function cacheUIElements() {
     if (!uiElements.canvas || !uiElements.modeSelectOverlay || !uiElements.gameContainer) {
         console.error("Essential UI elements (canvas, modeSelectOverlay, gameContainer) not found! Check HTML IDs.");
     }
-    // Add check for replay controls container
-    if (!uiElements.replayControlsContainer) {
-        console.warn("Replay controls container not found (ID: replay-controls). Replay functionality might be affected.");
-    }
-}
-
-// --- UI Visibility Toggles ---
-
-// Show replay controls overlay
-export function showReplayControls() {
-    if (uiElements.replayControlsContainer) {
-        uiElements.replayControlsContainer.style.display = 'flex';
-    } else {
-        console.warn("Attempted to show replay controls, but container not found.");
-    }
-}
-
-// Hide replay controls overlay
-export function hideReplayControls() {
-    if (uiElements.replayControlsContainer) {
-        uiElements.replayControlsContainer.style.display = 'none';
-    } else {
-        // Warning not needed here if container doesn't exist, as hiding is the default.
-    }
-}
-
-// TODO: Implement spectator indicator if needed
-export function showSpectatorIndicator() {
-    console.log("Show Spectator Indicator - Not Implemented");
-}
-export function hideSpectatorIndicator() {
-    console.log("Hide Spectator Indicator - Not Implemented");
 }
 
 export function setupUIEventListeners() {
@@ -557,100 +526,6 @@ export function setMatchLoadingMessage(visible, message = "Processing...") {
     }
 }
 
-// --- Single Player UI Update Functions ---
-
-// Enable/disable SP start button
-export function enableStartButton(enabled) {
-    if (uiElements.startButton) {
-        uiElements.startButton.disabled = !enabled;
-        if (!enabled) {
-            // Provide context why it's disabled
-            if (!state.audioLoaded) {
-                uiElements.startButton.title = "Upload an audio file first";
-            } else if (getEnabledPatternNames().length === 0) {
-                uiElements.startButton.title = "Select at least one bullet pattern";
-            } else {
-                uiElements.startButton.title = "Cannot start game";
-            }
-        } else {
-            uiElements.startButton.title = "Start Game";
-        }
-    }
-}
-
-// Update Game Stats Display (Health, Time, Intensity)
-export function updateGameStatsUI() {
-    if (uiElements.playerHealthDisplay) {
-        uiElements.playerHealthDisplay.textContent = Math.round(state.playerHealth);
-    }
-    if (uiElements.timeSurvivedDisplay) {
-        uiElements.timeSurvivedDisplay.textContent = state.elapsedTime.toFixed(2);
-    }
-    if (uiElements.intensityDisplay) {
-        uiElements.intensityDisplay.textContent = (state.audioData?.smoothedIntensity ?? 0).toFixed(2);
-    }
-}
-
-// Update health vignette effect
-export function updateHealthVisuals() {
-    if (uiElements.gameContainer) {
-        const healthRatio = state.playerHealth / state.maxHealth;
-        const invHealthRatio = 1 - healthRatio; // 0 = full health, 1 = zero health
-
-        // Calculate vignette properties based on inverse health ratio
-        const blur = (invHealthRatio * CONFIG.VIGNETTE_MAX_BLUR).toFixed(1);
-        const spread = (invHealthRatio * CONFIG.VIGNETTE_MAX_SPREAD).toFixed(1);
-        const alpha = (invHealthRatio * CONFIG.VIGNETTE_MAX_ALPHA).toFixed(2);
-
-        // Apply as CSS variables
-        uiElements.gameContainer.style.setProperty('--vignette-blur', `${blur}px`);
-        uiElements.gameContainer.style.setProperty('--vignette-spread', `${spread}px`);
-        uiElements.gameContainer.style.setProperty('--vignette-alpha', alpha);
-    }
-}
-
-// Update background color and ambient light based on audio/difficulty
-export function updateEnvironmentVisuals(deltaTime) {
-    const { audioData, difficultyFactor, ambientLight, gameContainer } = state;
-    if (!audioData || !gameContainer) return;
-
-    // Calculate base lightness based on difficulty and smoothed overall intensity
-    let targetLightness = CONFIG.BACKGROUND_LIGHTNESS_BASE + difficultyFactor * CONFIG.BACKGROUND_LIGHTNESS_DIFFICULTY_FACTOR + audioData.smoothedIntensity * CONFIG.BACKGROUND_LIGHTNESS_PULSE_INTENSITY;
-
-    // Add pulsations from different frequency bands
-    const pulseSpeedBase = CONFIG.BACKGROUND_LIGHTNESS_PULSE_SPEED_FACTOR_BASE * state.elapsedTime * 60; // ~60fps based speed
-    targetLightness += (Math.sin(pulseSpeedBase * CONFIG.BACKGROUND_LIGHTNESS_PULSE_SPEED_FACTOR_BASS) * 0.5 + 0.5) * audioData.smoothedBass * CONFIG.BACKGROUND_LIGHTNESS_PULSE_BASS;
-    targetLightness += (Math.sin(pulseSpeedBase * CONFIG.BACKGROUND_LIGHTNESS_PULSE_SPEED_FACTOR_LOWMID) * 0.5 + 0.5) * audioData.smoothedLowMid * CONFIG.BACKGROUND_LIGHTNESS_PULSE_LOWMID;
-    targetLightness += (Math.sin(pulseSpeedBase * CONFIG.BACKGROUND_LIGHTNESS_PULSE_SPEED_FACTOR_HIGHMID) * 0.5 + 0.5) * audioData.smoothedHighMid * CONFIG.BACKGROUND_LIGHTNESS_PULSE_HIGHMID;
-
-    targetLightness = Math.min(CONFIG.BACKGROUND_LIGHTNESS_MAX, targetLightness); // Clamp max lightness
-
-    // Calculate hue shift based on treble vs bass balance
-    const hueShift = (audioData.smoothedTreble - audioData.smoothedBass) * CONFIG.BACKGROUND_HUE_SHIFT_FACTOR;
-    const targetHue = (CONFIG.BACKGROUND_HUE_BASE + hueShift + 1.0) % 1.0; // Ensure hue wraps
-
-    const targetColor = new THREE.Color().setHSL(targetHue, 0.6, targetLightness); // Fixed saturation
-
-    // Lerp background color
-    const currentColor = new THREE.Color(gameContainer.style.backgroundColor);
-    const lerpedColor = currentColor.lerp(targetColor, Math.min(1, deltaTime * CONFIG.BACKGROUND_LERP_FACTOR));
-    gameContainer.style.backgroundColor = `#${lerpedColor.getHexString()}`;
-
-    // Update Ambient Light
-    if (ambientLight) {
-        const targetLightIntensity = CONFIG.AMBIENT_LIGHT_INTENSITY_BASE + audioData.smoothedIntensity * CONFIG.AMBIENT_LIGHT_INTENSITY_FACTOR + difficultyFactor * CONFIG.AMBIENT_LIGHT_DIFFICULTY_FACTOR;
-        ambientLight.intensity = THREE.MathUtils.lerp(ambientLight.intensity, targetLightIntensity, Math.min(1, deltaTime * CONFIG.AMBIENT_LIGHT_LERP_FACTOR));
-
-        // Lerp color towards a target influenced by frequencies
-        const targetLightColor = new THREE.Color(0.6, 0.6, 0.8); // Base cool ambient color
-        const trebleColorInfluence = new THREE.Color(0.9, 0.9, 1.0).multiplyScalar(audioData.smoothedTreble * CONFIG.AMBIENT_LIGHT_COLOR_TREBLE_FACTOR);
-        const lowMidColorInfluence = new THREE.Color(0.6, 1.0, 0.6).multiplyScalar(audioData.smoothedLowMid * CONFIG.AMBIENT_LIGHT_COLOR_LOWMID_FACTOR);
-        const bassColorInfluence = new THREE.Color(1.0, 0.5, 0.5).multiplyScalar(audioData.smoothedBass * CONFIG.AMBIENT_LIGHT_COLOR_BASS_FACTOR);
-        targetLightColor.add(trebleColorInfluence).add(lowMidColorInfluence).add(bassColorInfluence);
-        ambientLight.color.lerp(targetLightColor, Math.min(1, deltaTime * CONFIG.AMBIENT_LIGHT_LERP_FACTOR * 0.8));
-    }
-}
-
 // --- Multiplayer UI Update Functions ---
 
 export function updateConnectionStatus(status, isError = false) {
@@ -1006,28 +881,26 @@ function syncMatchSettingsUI(settings, isMp) {
     if (elements.regenRateValueSpan) elements.regenRateValueSpan.textContent = (effectiveSettings.regenMultiplier ?? defaultSettings.regenMultiplier).toFixed(1);
 }
 
-// Checks if the host can start the match (song loaded, players ready?)
+// Checks if the host can start the match based on current room and presence state.
+// Updates the start match button's enabled state and title accordingly.
+// @returns {boolean} True if all conditions are met, false otherwise.
 export function checkHostCanStart() {
     console.log("Checking if host can start...");
     if (!state.isHost || !state.currentMatchId || !uiElements.startMatchButton || !state.room) {
-        console.log("-> Cannot start: Not host, no match ID, no button, or no room.");
-        enableStartMatchButton(false); // Cannot start if not host or button doesn't exist
+        enableStartMatchButton(false, "Internal error or not host"); // Cannot start if not host or button doesn't exist
         return false; // Indicate check failed preconditions
     }
 
-    const matchId = state.currentMatchId;
-    const matchData = state.room.roomState?.matches?.[matchId];
+    const matchData = state.room.roomState?.matches?.[state.currentMatchId];
     const presenceData = state.room.presence; // Get full presence
 
     if (!matchData || !presenceData) {
-        console.log("-> Cannot start: No match data or presence data.");
         enableStartMatchButton(false, "Waiting for match data...");
         return false;
     }
 
     // Condition 0: Match must be in lobby state
     if (matchData.status !== 'lobby') {
-        console.log(`-> Cannot start: Match status is ${matchData.status}, not 'lobby'.`);
         enableStartMatchButton(false, "Match already started or finished.");
         return false;
     }
@@ -1035,17 +908,14 @@ export function checkHostCanStart() {
     // Condition 1: Song must be loaded
     const songReady = !!matchData.songUrl;
     if (!songReady) {
-        console.log("-> Cannot start: No song URL found in match data.");
-        enableStartMatchButton(false, "Upload a song first");
+        enableStartMatchButton(false, "Host must upload a song first");
         return false;
     }
 
     // Condition 2: At least one pattern selected (check match state settings)
-    // Use validation function which reads from roomState for MP
-    const patternsValid = validatePatternSelection(true);
+    const patternsValid = validatePatternSelection(true); // Use validation function
     if (!patternsValid) {
-        console.log("-> Cannot start: Pattern selection is invalid.");
-        enableStartMatchButton(false, "Select at least one pattern");
+        enableStartMatchButton(false, "Host must select at least one bullet pattern");
         return false;
     }
 
@@ -1055,157 +925,181 @@ export function checkHostCanStart() {
     let allReady = true;
     let playersNotReady = []; // Keep track of who isn't ready
 
-    if (playerIds.length === 0) {
-        console.log("-> Cannot start: No players in playerSlots.");
-        allReady = false; // Can't start with no players (even host must be in slots)
-    } else {
-        console.log(`-> Checking readiness for players: ${playerIds.join(', ')}`);
-        for (const pId of playerIds) {
-            // Check the presence data for the player's ready state
-            const playerReadyState = presenceData[pId]?.isReady || false;
-            console.log(`   - Player ${pId}: Ready = ${playerReadyState}`);
-            if (!playerReadyState) {
-                allReady = false;
-                playersNotReady.push(playerSlots[pId]?.username || pId.substring(0, 4));
-            }
+    // Iterate through all players *expected* to be in the match (from playerSlots)
+    for (const pId of playerIds) {
+        const playerInfo = playerSlots[pId];
+        const playerPresence = presenceData[pId];
+
+        // A player is considered "not ready" if:
+        // - They are not found in the current presence data OR
+        // - Their presence data does not explicitly state isReady: true
+        if (!playerPresence || !playerPresence.isReady) {
+            allReady = false;
+            playersNotReady.push(playerInfo?.username || pId.substring(0, 4));
         }
     }
 
-
     if (!allReady) {
-        const waitingOn = playersNotReady.length > 0 ? `Waiting for: ${playersNotReady.slice(0, 3).join(', ')}${playersNotReady.length > 3 ? '...' : ''}` : "Waiting for players to be ready";
-        console.log(`-> Cannot start: Not all players ready. ${waitingOn}`);
+        const waitingOn = playersNotReady.length > 0
+            ? `Waiting for: ${playersNotReady.slice(0, 3).join(', ')}${playersNotReady.length > 3 ? '...' : ''}`
+            : "Waiting for players to be ready";
         enableStartMatchButton(false, waitingOn);
         return false;
     }
 
     // All conditions met
-    console.log("-> All conditions met. Host can start!");
+    console.log("All conditions met for host start.");
     enableStartMatchButton(true, "Start the match!");
     return true; // Indicate all checks passed
 }
 
-// Validates SP or MP pattern selection
-export function validatePatternSelection(isMp) {
-    const noteElement = isMp ? uiElements.mpPatternNoteElement : uiElements.patternNoteElement;
-    const startButton = isMp ? uiElements.startMatchButton : uiElements.startButton;
-    let enabledCount = 0;
-    let isValid = false;
-    const isHostOrSp = !isMp || state.isHost; // Only host or SP UI needs validation effect
+// Sets the visual state and text of the local player's ready button.
+// @param {boolean} isReady - The desired ready state to display.
+function setPlayerReadyButtonState(isReady) {
+    const button = uiElements.playerReadyButton;
+    if (!button) return;
 
-    if (isMp) {
-        // MP: Check match state settings for enabled patterns as the source of truth
-        const currentMatchSettings = state.room?.roomState?.matches?.[state.currentMatchId]?.settings;
-        // Ensure enabledPatterns is an array before checking length
-        enabledCount = Array.isArray(currentMatchSettings?.enabledPatterns)
-            ? currentMatchSettings.enabledPatterns.length
-            : 0;
-        console.log(`MP Pattern Validation: Found ${enabledCount} enabled patterns in match settings.`);
-    } else {
-        // SP: Check global config state (updated directly by UI)
-        enabledCount = getEnabledPatternNames().length;
-        console.log(`SP Pattern Validation: Found ${enabledCount} enabled patterns in config state.`);
-    }
+    button.classList.toggle('ready', isReady);
+    button.classList.toggle('not-ready', !isReady);
 
-    isValid = enabledCount > 0;
+    const buttonText = isReady ? 'Ready!' : 'Click when Ready';
+    const buttonTitle = isReady ? "Click to mark yourself as Not Ready" : "Click to mark yourself as Ready";
 
-    if (noteElement) {
-        const showError = isHostOrSp && !isValid;
-        if (showError) {
-            noteElement.style.color = 'var(--danger-color)';
-            noteElement.style.fontWeight = 'bold';
-            noteElement.style.textShadow = '0 0 3px var(--danger-color)';
-            noteElement.textContent = "Select at least one pattern."; // Explicit message
-        } else {
-            // Clear styles if valid or not relevant player
-            noteElement.removeAttribute('style');
-            noteElement.textContent = isHostOrSp ? "Select at least one pattern." : ""; // Show default text only if host/sp can edit
-        }
-    }
+    // Update innerHTML to include SVG icon and text
+    button.innerHTML = isReady
+        ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M9.9997 15.1709L19.1921 5.97852L20.6063 7.39273L9.9997 17.9993L3.63574 11.6354L5.04996 10.2212L9.9997 15.1709Z"></path></svg> ${buttonText}`
+        : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M11.9997 10.8284L16.9495 5.87866L18.3637 7.29287L13.4139 12.2426L18.3637 17.1924L16.9495 18.6066L11.9997 13.6569L7.04996 18.6066L5.63574 17.1924L10.5855 12.2426L5.63574 7.29287L7.04996 5.87866L11.9997 10.8284Z"></path></svg> ${buttonText}`;
 
-    // SP Start button validation
-    if (!isMp && startButton) {
-        const audioReady = state.audioLoaded;
-        const isLoading = uiElements.loadingMessage?.style.display !== 'none';
-        startButton.disabled = !isValid || !audioReady || isLoading;
-        if (!isValid) startButton.title = "Select at least one pattern";
-        else if (!audioReady) startButton.title = "Upload an audio file";
-        else startButton.title = "Start Game";
-    }
-    // MP Start button state is handled by checkHostCanStart()
-
-    return isValid; // Return validation result
+    button.title = buttonTitle; // Update tooltip
 }
 
-// Enables/disables settings controls (SP or MP container)
-export function setSettingsEnabled(enabled, isMp) {
-    const container = isMp ? uiElements.matchGameSettingsContainer : uiElements.gameSettingsContainer;
-    if (!container) return;
-
-    const sliders = container.querySelectorAll('input[type="range"]');
-    const checkboxes = container.querySelectorAll('input[type="checkbox"]'); // Patterns
-    const radios = isMp ? null : uiElements.controlSchemeRadios; // Only SP has control scheme radio for now
-    const uploadInput = isMp ? uiElements.matchAudioUpload : uiElements.audioUpload;
-    const uploadLabel = isMp ? uiElements.matchAudioUploadLabel : uiElements.audioUploadLabel;
-
-    sliders?.forEach(el => el.disabled = !enabled);
-    // Checkboxes are handled within the pattern list update logic below
-    // checkboxes?.forEach(el => el.disabled = !enabled);
-    radios?.forEach(el => el.disabled = !enabled);
-
-    // File upload needs special handling for label style
-    if (uploadInput) uploadInput.disabled = !enabled;
-    if (uploadLabel) {
-        const isCurrentlyVisible = uploadLabel.style.display !== 'none';
-        if (isCurrentlyVisible) { // Only modify if the label should be visible
-            uploadLabel.style.opacity = enabled ? '1' : '0.6';
-            uploadLabel.style.cursor = enabled ? 'pointer' : 'not-allowed';
-            // Add/remove disabled class for potential extra styling
-            uploadLabel.classList.toggle('disabled', !enabled);
-            // Don't set pointerEvents none on label, otherwise tooltip/title won't show
-            // uploadLabel.style.pointerEvents = enabled ? 'auto' : 'none';
-        }
+// Functions to control replay UI visibility
+export function showReplayControls() {
+    if (uiElements.replayControlsContainer) {
+        uiElements.replayControlsContainer.style.display = 'flex';
     }
+    hideSpectatorIndicator();
+}
 
-    // Adjust container opacity for visual feedback
-    container.style.opacity = enabled ? '1' : '0.6';
-    container.style.pointerEvents = enabled ? 'auto' : 'none';
-
-    // Also disable pattern list items visually if not enabled (MP non-host or match not in lobby)
-    const patternList = isMp ? uiElements.mpPatternListElement : uiElements.patternListElement;
-    if (patternList) {
-        const listItems = patternList.querySelectorAll('li');
-        listItems?.forEach(li => {
-            const checkbox = li.querySelector('input[type="checkbox"]');
-            const label = li.querySelector('label');
-            // Disable list item interaction if the checkbox itself is disabled OR if the whole container is disabled
-            const isDisabled = !enabled || checkbox?.disabled;
-            if (isDisabled) {
-                li.style.cursor = 'default';
-                li.style.pointerEvents = 'none'; // Prevent clicks on LI itself
-                li.style.opacity = '0.7';
-                if (label) label.style.cursor = 'default';
-                if (checkbox) checkbox.style.cursor = 'default'; // Ensure checkbox cursor matches
-            } else {
-                li.style.cursor = 'pointer';
-                li.style.pointerEvents = 'auto';
-                li.style.opacity = '1';
-                if (label) label.style.cursor = 'pointer';
-                if (checkbox) checkbox.style.cursor = 'pointer';
-            }
-        });
+export function hideReplayControls() {
+    if (uiElements.replayControlsContainer) {
+        uiElements.replayControlsContainer.style.display = 'none';
     }
 }
 
-function enableStartMatchButton(enabled, title = "") {
-    if (uiElements.startMatchButton) {
-        uiElements.startMatchButton.disabled = !enabled;
-        if (title) {
-            uiElements.startMatchButton.title = title;
-        } else {
-            // Default titles based on enabled state
-            uiElements.startMatchButton.title = enabled ? "Start the match for all players" : "Cannot start yet (check song, patterns, and player readiness)";
-        }
+// Functions for Spectator Indicator (placeholder)
+export function showSpectatorIndicator() {
+    console.log("Spectator Mode Active");
+    // If a dedicated element exists:
+    // if (uiElements.spectatorIndicator) {
+    //     uiElements.spectatorIndicator.style.display = 'block';
+    // }
+    hideReplayControls(); // Ensure replay controls are hidden
+}
+export function hideSpectatorIndicator() {
+    // if (uiElements.spectatorIndicator) {
+    //     uiElements.spectatorIndicator.style.display = 'none';
+    // }
+}
+
+export function updateHealthVisuals() {
+    const { gameContainer } = uiElements;
+    // Use state.maxHealth which should be updated from settings
+    const maxHealth = state.maxHealth || defaultSettings.startHealth;
+    const currentHealth = state.playerHealth ?? maxHealth; // Default to max if undefined
+
+    // Use defaults from config if not found in state.settings
+    const VIGNETTE_MAX_BLUR = state.settings?.VIGNETTE_MAX_BLUR ?? 60;
+    const VIGNETTE_MAX_SPREAD = state.settings?.VIGNETTE_MAX_SPREAD ?? 50;
+    const VIGNETTE_MAX_ALPHA = state.settings?.VIGNETTE_MAX_ALPHA ?? 0.6;
+
+    if (!gameContainer) return;
+
+    // Prevent division by zero if maxHealth is 0 or less
+    const healthRatio = (maxHealth > 0) ? Math.max(0, Math.min(1, currentHealth / maxHealth)) : 1;
+
+    // Use a non-linear curve (e.g., power) for a more noticeable effect at lower health
+    const effectIntensity = Math.pow(1 - healthRatio, 1.5);
+
+    // Calculate current effect values based on health ratio
+    const blur = effectIntensity * VIGNETTE_MAX_BLUR;
+    const spread = effectIntensity * VIGNETTE_MAX_SPREAD;
+    const alpha = effectIntensity * VIGNETTE_MAX_ALPHA;
+
+    // Apply styles using CSS variables
+    gameContainer.style.setProperty('--vignette-blur', `${blur.toFixed(1)}px`);
+    gameContainer.style.setProperty('--vignette-spread', `${spread.toFixed(1)}px`);
+    gameContainer.style.setProperty('--vignette-alpha', alpha.toFixed(2));
+}
+
+export function updateEnvironmentVisuals(deltaTime) {
+    const { gameContainer } = uiElements;
+    // Use current game settings (could be from SP state or MP match state)
+    const currentSettings = state.settings || defaultSettings;
+    const { audioData, difficultyFactor } = state;
+
+    if (!audioData || !gameContainer) return;
+
+    const { smoothedIntensity, smoothedBass, smoothedLowMid, smoothedHighMid, smoothedTreble } = audioData;
+    const time = performance.now();
+
+    // --- Background Color ---
+    const baseHue = currentSettings.BACKGROUND_HUE_BASE ?? 0.6;
+    const hueShiftFactor = currentSettings.BACKGROUND_HUE_SHIFT_FACTOR ?? 0.1;
+    const hueShift = (smoothedTreble - smoothedBass) * hueShiftFactor;
+
+    const baseLightness = (currentSettings.BACKGROUND_LIGHTNESS_BASE ?? 0.02) + difficultyFactor * (currentSettings.BACKGROUND_LIGHTNESS_DIFFICULTY_FACTOR ?? 0.03);
+    const pulseIntensity = currentSettings.BACKGROUND_LIGHTNESS_PULSE_INTENSITY ?? 0.06;
+    const pulseBass = currentSettings.BACKGROUND_LIGHTNESS_PULSE_BASS ?? 0.08;
+    const pulseLowMid = currentSettings.BACKGROUND_LIGHTNESS_PULSE_LOWMID ?? 0.03;
+    const pulseHighMid = currentSettings.BACKGROUND_LIGHTNESS_PULSE_HIGHMID ?? 0.02;
+    const speedBase = currentSettings.BACKGROUND_LIGHTNESS_PULSE_SPEED_FACTOR_BASE ?? 0.006;
+    const speedBass = currentSettings.BACKGROUND_LIGHTNESS_PULSE_SPEED_FACTOR_BASS ?? 1.5;
+    const speedLowMid = currentSettings.BACKGROUND_LIGHTNESS_PULSE_SPEED_FACTOR_LOWMID ?? 0.5;
+
+    const pulseLightness = (smoothedIntensity * pulseIntensity + smoothedBass * pulseBass + smoothedLowMid * pulseLowMid + smoothedHighMid * pulseHighMid)
+        * (1 + Math.sin(time * speedBase * (1 + smoothedBass * speedBass + smoothedLowMid * speedLowMid))) / 2;
+    const targetLightness = Math.min(currentSettings.BACKGROUND_LIGHTNESS_MAX ?? 0.35, baseLightness + pulseLightness);
+
+    const currentColorStr = gameContainer.style.backgroundColor;
+    let currentColor;
+    try {
+        // Ensure the string is a valid color before passing to THREE.Color
+        currentColor = new THREE.Color(currentColorStr && CSS.supports('color', currentColorStr) ? currentColorStr : '#020204');
+    } catch (e) {
+        // console.warn("Failed to parse background color:", currentColorStr, "Falling back to default.");
+        currentColor = new THREE.Color('#020204');
+    }
+
+    const targetColor = new THREE.Color().setHSL(
+        (baseHue + hueShift + 1.0) % 1.0,
+        0.75, // Fixed saturation
+        targetLightness
+    );
+
+    const lerpFactor = currentSettings.BACKGROUND_LERP_FACTOR ?? 10;
+    currentColor.lerp(targetColor, Math.min(1, lerpFactor * deltaTime));
+    gameContainer.style.backgroundColor = currentColor.getStyle();
+
+    // --- Ambient Light ---
+    if (state.ambientLight) {
+        const intensityBase = currentSettings.AMBIENT_LIGHT_INTENSITY_BASE ?? 0.7;
+        const intensityFactor = currentSettings.AMBIENT_LIGHT_INTENSITY_FACTOR ?? 0.5;
+        const difficultyFactorLight = currentSettings.AMBIENT_LIGHT_DIFFICULTY_FACTOR ?? 0.25;
+        const targetAmbientIntensity = intensityBase + smoothedIntensity * intensityFactor + difficultyFactor * difficultyFactorLight;
+        const lerpFactorLight = currentSettings.AMBIENT_LIGHT_LERP_FACTOR ?? 3;
+
+        state.ambientLight.intensity = THREE.MathUtils.lerp(state.ambientLight.intensity, targetAmbientIntensity, Math.min(1, lerpFactorLight * deltaTime));
+
+        const trebleFactor = currentSettings.AMBIENT_LIGHT_COLOR_TREBLE_FACTOR ?? 0.6;
+        const lowMidFactor = currentSettings.AMBIENT_LIGHT_COLOR_LOWMID_FACTOR ?? 0.4;
+        const bassFactor = currentSettings.AMBIENT_LIGHT_COLOR_BASS_FACTOR ?? 0.3;
+        const ambientTargetColor = new THREE.Color(0x404060)
+            .lerp(new THREE.Color(0x554070), smoothedTreble * trebleFactor)
+            .lerp(new THREE.Color(0x405560), smoothedLowMid * lowMidFactor)
+            .lerp(new THREE.Color(0x604050), smoothedBass * bassFactor);
+
+        state.ambientLight.color.lerp(ambientTargetColor, Math.min(1, lerpFactorLight * deltaTime));
     }
 }
 
@@ -1270,95 +1164,115 @@ export function populatePatternList(isMp) {
     validatePatternSelection(isMp); // Validate after populating
 }
 
-// --- Helper for MP Ready Button ---
-function setPlayerReadyButtonState(isReady) {
-    const button = uiElements.playerReadyButton;
-    if (!button) return;
+// Validates SP or MP pattern selection
+export function validatePatternSelection(isMp) {
+    const noteElement = isMp ? uiElements.mpPatternNoteElement : uiElements.patternNoteElement;
+    const startButton = isMp ? uiElements.startMatchButton : uiElements.startButton;
+    // const audioInput = isMp ? uiElements.matchAudioUpload : uiElements.audioUpload; // Not directly needed for validation logic
 
-    const iconSvg = button.querySelector('svg path');
-    const textNode = button.childNodes[button.childNodes.length - 1]; // Get the text node
+    let enabledCount = 0;
+    let isValid = false;
 
-    if (isReady) {
-        button.classList.remove('not-ready');
-        button.classList.add('ready');
-        // Checkmark icon
-        if (iconSvg) iconSvg.setAttribute('d', 'M9.9997 15.1709L19.1921 5.97852L20.6063 7.39273L9.9997 17.9993L3.63574 11.6354L5.04996 10.2212L9.9997 15.1709Z');
-        if (textNode) textNode.nodeValue = ' Ready';
-        button.title = "Click to mark yourself as Not Ready";
+    if (isMp) {
+        // MP: Check match state settings for enabled patterns
+        const currentMatchSettings = state.room?.roomState?.matches?.[state.currentMatchId]?.settings;
+        enabledCount = currentMatchSettings?.enabledPatterns?.length ?? 0;
+        // If host, the UI checkboxes *could* be momentarily different if changes are pending
+        // But rely on roomState as the source of truth for validation logic.
+        // If host is modifying, the dispatchEvent should trigger a roomState update.
+
     } else {
-        button.classList.remove('ready');
-        button.classList.add('not-ready');
-        // 'X' or similar icon for not ready? Or keep checkmark? Keeping checkmark for simplicity.
-        if (iconSvg) iconSvg.setAttribute('d', 'M9.9997 15.1709L19.1921 5.97852L20.6063 7.39273L9.9997 17.9993L3.63574 11.6354L5.04996 10.2212L9.9997 15.1709Z');
-        if (textNode) textNode.nodeValue = ' Ready'; // Text remains "Ready"
-        button.title = "Click to mark yourself as Ready";
+        // SP: Check global config state (updated directly by UI)
+        enabledCount = getEnabledPatternNames().length;
     }
+
+    isValid = enabledCount > 0;
+
+    if (noteElement) {
+        const isHostOrSp = !isMp || state.isHost; // Only show warning to host or SP
+        const showError = isHostOrSp && !isValid;
+        noteElement.style.color = showError ? 'var(--danger-color)' : '';
+        noteElement.style.fontWeight = showError ? 'bold' : '';
+        noteElement.style.textShadow = showError ? '0 0 3px var(--danger-color)' : '';
+        if (isValid || !isHostOrSp) {
+            noteElement.removeAttribute('style'); // Remove styles if valid or not relevant player
+        }
+    }
+
+    // SP Start button validation
+    if (!isMp && startButton) {
+        const audioReady = state.audioLoaded; // Check state flag
+        const isLoading = uiElements.loadingMessage?.style.display !== 'none';
+        startButton.disabled = !isValid || !audioReady || isLoading;
+         if (!isValid) startButton.title = "Select at least one pattern";
+         else if (!audioReady) startButton.title = "Upload an audio file";
+         else startButton.title = "Start Game";
+    }
+    // MP Start button state is handled by checkHostCanStart()
+
+    return isValid; // Return validation result for use in checkHostCanStart()
 }
 
-// --- Update Player Visuals (in-game) ---
-export function updateMultiplayerAvatars(presence, selfId, camera, container) {
-    if (!uiElements.multiplayerAvatarsContainer) return;
-    const containerRect = container.getBoundingClientRect();
-    if (!containerRect.width || !containerRect.height) return; // Avoid NaN
+// Enables/disables settings controls (SP or MP container)
+export function setSettingsEnabled(enabled, isMp) {
+    const container = isMp ? uiElements.matchGameSettingsContainer : uiElements.gameSettingsContainer;
+    if (!container) return;
 
-    // Calculate camera bounds in world units
-    const cameraWidth = camera.right - camera.left;
-    const cameraHeight = camera.top - camera.bottom;
+    const sliders = container.querySelectorAll('input[type="range"]');
+    const checkboxes = container.querySelectorAll('input[type="checkbox"]'); // Patterns
+    const radios = isMp ? null : uiElements.controlSchemeRadios; // Only SP has control scheme radio for now
+    const uploadInput = isMp ? uiElements.matchAudioUpload : uiElements.audioUpload;
+    const uploadLabel = isMp ? uiElements.matchAudioUploadLabel : uiElements.audioUploadLabel;
 
-    let currentAvatars = {}; // Keep track of rendered avatars
+    sliders?.forEach(el => el.disabled = !enabled);
+    checkboxes?.forEach(el => el.disabled = !enabled);
+    radios?.forEach(el => el.disabled = !enabled);
 
-    for (const clientId in presence) {
-        if (clientId === selfId) continue; // Skip self
+    // File upload needs special handling for label style
+    if (uploadInput) uploadInput.disabled = !enabled;
+    if (uploadLabel) {
+        uploadLabel.style.opacity = enabled ? '1' : '0.6';
+        uploadLabel.style.cursor = enabled ? 'pointer' : 'not-allowed';
+        uploadLabel.style.pointerEvents = enabled ? 'auto' : 'none';
+        // Add/remove disabled class for potential extra styling
+        uploadLabel.classList.toggle('disabled', !enabled);
+    }
 
-        const playerData = presence[clientId];
-        // Only show players who are in the same match and currently playing
-        if (playerData.currentMatchId === state.currentMatchId && playerData.isPlaying && playerData.x !== undefined && playerData.y !== undefined) {
-            currentAvatars[clientId] = true;
-            let avatarDiv = document.getElementById(`player-avatar-${clientId}`);
+    // Adjust container opacity for visual feedback
+    container.style.opacity = enabled ? '1' : '0.6';
+    container.style.pointerEvents = enabled ? 'auto' : 'none';
 
-            if (!avatarDiv) {
-                avatarDiv = document.createElement('div');
-                avatarDiv.id = `player-avatar-${clientId}`;
-                avatarDiv.classList.add('player-avatar-mp');
-                uiElements.multiplayerAvatarsContainer.appendChild(avatarDiv);
-            }
-
-            // Convert player world position to screen percentage
-            const screenX = ((playerData.x - camera.left) / cameraWidth) * 100;
-            const screenY = (1 - (playerData.y - camera.bottom) / cameraHeight) * 100; // Invert Y
-
-            avatarDiv.style.left = `${screenX}%`;
-            avatarDiv.style.top = `${screenY}%`;
-
-            // Update visual state (e.g., dead)
-            avatarDiv.classList.toggle('dead', !!playerData.isDead);
-            avatarDiv.style.display = 'block'; // Ensure visible
-
-        } else {
-            // Hide avatar if player is not in this match/playing
-             let avatarDiv = document.getElementById(`player-avatar-${clientId}`);
-             if (avatarDiv) {
-                 avatarDiv.style.display = 'none';
+     // Also disable pattern list items visually if not enabled (MP non-host or match not in lobby)
+     const patternList = isMp ? uiElements.mpPatternListElement : uiElements.patternListElement;
+     if (patternList) {
+         const listItems = patternList.querySelectorAll('li');
+         listItems?.forEach(li => {
+             const checkbox = li.querySelector('input[type="checkbox"]');
+             const label = li.querySelector('label');
+             // Disable list item interaction if the checkbox itself is disabled
+             if (checkbox?.disabled) {
+                li.style.cursor = 'default';
+                li.style.pointerEvents = 'none';
+                li.style.opacity = '0.7';
+                if (label) label.style.cursor = 'default';
+             } else {
+                li.style.cursor = 'pointer';
+                li.style.pointerEvents = 'auto';
+                li.style.opacity = '1';
+                if (label) label.style.cursor = 'pointer';
              }
-        }
-    }
+         });
+     }
+}
 
-    // Remove avatars for players no longer present
-    const existingAvatars = uiElements.multiplayerAvatarsContainer.children;
-    for (let i = existingAvatars.length - 1; i >= 0; i--) {
-        const avatar = existingAvatars[i];
-        const avatarClientId = avatar.id.replace('player-avatar-', '');
-        if (!currentAvatars[avatarClientId]) {
-            uiElements.multiplayerAvatarsContainer.removeChild(avatar);
+function enableStartMatchButton(enabled, title = "") {
+    if (uiElements.startMatchButton) {
+        uiElements.startMatchButton.disabled = !enabled;
+        if (title) {
+            uiElements.startMatchButton.title = title;
+        } else {
+            // Default titles based on enabled state
+            uiElements.startMatchButton.title = enabled ? "Start the match for all players" : "Cannot start yet (check song, patterns, and player readiness)";
         }
     }
 }
-
-// --- Initialize ---
-// Ensure DOM is ready before caching elements
-document.addEventListener('DOMContentLoaded', () => {
-    cacheUIElements();
-    setupUIEventListeners();
-    // Initial overlay state (handled by HTML/CSS or game.js init)
-    showOverlay('mode-select'); // Start with mode select
-});
