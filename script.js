@@ -475,12 +475,12 @@ function validatePatternSelection() {
 function resetGameState() {
     console.log("Resetting game state...");
 
-    gameRunning = false; 
-    playerHealth = MAX_HEALTH; 
+    gameRunning = false;
+    playerHealth = MAX_HEALTH;
     startTime = 0;
     lastFrameTime = 0;
-    lastRegenTime = 0; 
-    difficultyFactor = 0; 
+    lastRegenTime = 0;
+    difficultyFactor = 0;
 
     bullets.forEach(bullet => {
         if (bullet.material.uniforms) {
@@ -516,28 +516,36 @@ function resetGameState() {
     }
 
     if (bossLight) {
-        bossLight.intensity = 0; 
-        if (boss) bossLight.position.copy(boss.position).setZ(2); 
+        bossLight.intensity = 0;
+        if (boss) bossLight.position.copy(boss.position).setZ(2);
     }
 
     lastBulletSpawnTime = 0;
     lastPatternChangeTime = 0;
-    currentBulletPattern = enabledPatternNames.length > 0 ? enabledPatternNames[0] : 'randomSpread'; 
+    currentBulletPattern = enabledPatternNames.length > 0 ? enabledPatternNames[0] : 'randomSpread';
     spiralAngle = 0;
-    wallDirection = Math.random() > 0.5 ? 1 : -1; 
+    wallDirection = Math.random() > 0.5 ? 1 : -1;
 
     cameraShakeDuration = 0;
     cameraShakeIntensity = 0;
     cameraShakeStartTime = 0;
-    camera.position.copy(originalCameraPos); 
+    camera.position.copy(originalCameraPos);
 
-    Object.keys(keys).forEach(key => keys[key] = false); 
-    mousePosition.set(0, 0); 
+    Object.keys(keys).forEach(key => keys[key] = false);
+    mousePosition.set(0, 0);
+
+    // Reset audio player position
+    if (audioPlayer) {
+        audioPlayer.currentTime = 0;
+        console.log("Audio player time reset to 0 in resetGameState.");
+    } else {
+        console.warn("Audio player not found during resetGameState.");
+    }
 
     if (timeSurvivedDisplay) timeSurvivedDisplay.textContent = '0.00';
     if (intensityDisplay) intensityDisplay.textContent = '0.00';
-    if (playerHealthDisplay) playerHealthDisplay.textContent = MAX_HEALTH.toString(); 
-    updateHealthVisuals(); 
+    if (playerHealthDisplay) playerHealthDisplay.textContent = MAX_HEALTH.toString();
+    updateHealthVisuals();
 }
 
 function startGame() {
@@ -555,7 +563,7 @@ function startGame() {
         }
         console.log("Audio context initialized, try starting again.");
         if (overlayMessage) overlayMessage.textContent = "Audio ready, press Start again.";
-        startButton.disabled = false; 
+        startButton.disabled = false;
         return;
     }
 
@@ -563,34 +571,40 @@ function startGame() {
         audioContext.resume().catch(e => {
             console.error("Error resuming AudioContext:", e);
             alert("Could not resume audio playback. Browser interaction might be required.");
-            return; 
+            return;
         });
     }
 
     readAndApplySettings();
-    setSettingsEnabled(false); 
+    setSettingsEnabled(false);
 
     if (enabledPatternNames.length === 0) {
          console.error("Cannot start game: No bullet patterns selected.");
          if (overlayMessage) overlayMessage.textContent = "Please enable at least one bullet pattern in the settings.";
-         setSettingsEnabled(true); 
+         setSettingsEnabled(true);
          return;
     }
 
     console.log("Starting game with control scheme:", controlScheme);
     overlay.style.display = 'none';
     gameContainer.style.display = 'block';
-    onWindowResize(); 
+    onWindowResize();
 
-    resetGameState(); 
+    resetGameState(); // This already sets currentTime = 0
 
-    gameRunning = true; 
-    startTime = performance.now(); 
-    lastRegenTime = startTime; 
+    gameRunning = true;
+    startTime = performance.now();
+    lastRegenTime = startTime;
+
+    // Ensure audio starts from the beginning (redundant due to resetGameState, but safe)
+    if (audioPlayer) {
+        audioPlayer.currentTime = 0;
+        console.log("Ensuring audio starts from 0 before play().");
+    }
 
     audioPlayer.play().then(() => {
         console.log("Audio playback started.");
-        lastFrameTime = performance.now(); 
+        lastFrameTime = performance.now();
         if (animationFrameId) cancelAnimationFrame(animationFrameId);
         animationFrameId = requestAnimationFrame(gameLoop);
     }).catch(e => {
@@ -602,29 +616,37 @@ function startGame() {
 
 function stopGame(reason = "Game Over") {
     console.log(`Stopping game: ${reason}`);
-    const wasRunning = gameRunning; 
+    const wasRunning = gameRunning;
     if (!gameRunning && !wasRunning) {
         console.log("stopGame called but game already stopped.");
-        return; 
+        return;
     }
 
-    gameRunning = false; 
+    gameRunning = false;
 
     if (animationFrameId) {
         cancelAnimationFrame(animationFrameId);
         animationFrameId = null;
     }
 
-    if (audioPlayer && !audioPlayer.paused) {
-        audioPlayer.pause();
+    if (audioPlayer) {
+        if (!audioPlayer.paused) {
+            audioPlayer.pause();
+            console.log("Audio paused in stopGame.");
+        }
+        // Reset audio to the beginning
+        audioPlayer.currentTime = 0;
+        console.log("Audio player time reset to 0 in stopGame.");
+    } else {
+        console.warn("Audio player not found during stopGame.");
     }
 
     overlay.style.display = 'flex';
     gameContainer.style.display = 'none';
-    setSettingsEnabled(true); 
+    setSettingsEnabled(true);
 
     if (overlayMessage) {
-        if (wasRunning && startTime) { 
+        if (wasRunning && startTime) {
             const finalTime = ((performance.now() - startTime) / 1000).toFixed(2);
             overlayMessage.textContent = `${reason}! You survived for ${finalTime} seconds. Upload new audio or try again!`;
         } else {
@@ -632,11 +654,14 @@ function stopGame(reason = "Game Over") {
         }
     }
 
+    // Reset visual stats (health will be reset on restart by resetGameState)
     if (timeSurvivedDisplay) timeSurvivedDisplay.textContent = '0.00';
     if (intensityDisplay) intensityDisplay.textContent = '0.00';
-    if (playerHealthDisplay) playerHealthDisplay.textContent = MAX_HEALTH.toString();
-    updateHealthVisuals(); 
+    // Don't reset playerHealthDisplay here, let resetGameState handle it on next start
+    updateHealthVisuals(); // Reset vignette
 }
+
+// ... rest of your code ...
 
 function getAudioIntensity() {
     if (!analyser || !dataArray || !gameRunning || !audioContext) {
@@ -874,10 +899,11 @@ function updateBoss(audioData, elapsedTime, deltaTime) {
     boss.rotation.y = (boss.rotation.y + (0.009 * rotSpeedFactor * deltaTime * 60)) % (Math.PI * 2);
 }
 
-function spawnBullet(audioData, spawnConfig, difficultyFactor) { 
+function spawnBullet(audioData, spawnConfig, difficultyFactor) {
     if (!boss) return;
 
-    const { intensity, bass, lowMid, highMid, treble, average } = audioData;
+    // Destructure audio data properties, including 'average'
+    const { overallIntensity: intensity, bass, lowMid, highMid, treble, average } = audioData; // Add 'average' here
     let bulletsToSpawn = 1;
     const aspect = renderer.domElement.width / renderer.domElement.height;
     const frustumHeight = camera.top - camera.bottom;
@@ -888,24 +914,24 @@ function spawnBullet(audioData, spawnConfig, difficultyFactor) {
     const difficultyMultiplier = 1.0 + difficultyFactor * 1.2;
     const intensityMultiplier = 1.0 + intensity * 1.0;
     const densitySpawnMultiplier = setting_bulletDensity;
-    const complexityMultiplier = setting_patternComplexity; 
 
-    const minBulletSizeBase = 0.06; 
+    const minBulletSizeBase = 0.06;
     const maxBulletSizeBase = 0.32;
     const sizeDifficultyBonus = difficultyFactor * 0.03;
     const minBulletSize = (minBulletSizeBase + sizeDifficultyBonus) * densitySpawnMultiplier;
     const maxBulletSize = (maxBulletSizeBase + sizeDifficultyBonus * 1.5) * densitySpawnMultiplier;
 
     const bulletSize = THREE.MathUtils.lerp(minBulletSize, maxBulletSize,
-        bass * 0.4 + lowMid * 0.4 + intensity * 0.2 
+        bass * 0.4 + lowMid * 0.4 + intensity * 0.2
     );
 
-    const hueVariance = 0.18; 
+    const hueVariance = 0.18;
     const hue = 0.0 + (treble - bass) * hueVariance;
     const saturation = 0.75 + (lowMid + highMid) * 0.25;
+    // 'average' is now defined through destructuring
     const lightness = 0.5 + average * 0.15 + intensity * 0.1;
     const bulletColor = new THREE.Color().setHSL(
-        (hue + 1.0) % 1.0, 
+        (hue + 1.0) % 1.0,
         Math.min(1.0, saturation),
         Math.min(1.0, lightness)
     );
@@ -983,7 +1009,7 @@ function spawnBullet(audioData, spawnConfig, difficultyFactor) {
     });
 
     const bullet = new THREE.Mesh(bulletGeometry, bulletMaterial);
-    bullet.userData.radius = bulletSize; 
+    bullet.userData.radius = bulletSize;
 
     bullet.position.copy(boss.position);
     if (!boss.geometry.boundingSphere) boss.geometry.computeBoundingSphere();
