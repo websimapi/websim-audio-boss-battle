@@ -117,8 +117,8 @@ function init() {
     window.addEventListener('resize', onWindowResize, false);
     document.addEventListener('keydown', handleKeyDown);
     document.addEventListener('keyup', handleKeyUp);
-    UI.uiElements.gameContainer?.addEventListener('mousemove', handleMouseMove, false);
-    UI.uiElements.gameContainer?.addEventListener('mouseleave', handleMouseLeave, false);
+    UI.uiElements.gameContainer.addEventListener('mousemove', handleMouseMove, false);
+    UI.uiElements.gameContainer.addEventListener('mouseleave', handleMouseLeave, false);
     UI.setupUIEventListeners(); // Setup listeners for UI elements (buttons, sliders, etc.)
 
     // Initial state update
@@ -422,14 +422,11 @@ function checkCollisions() {
     const bulletDamage = BULLET.checkBulletCollisions(); // Returns damage amount or 0
     if (bulletDamage > 0) {
         applyDamage(bulletDamage, 'bullet');
-        // Check for game over immediately after applying damage from bullets
-        if (state.playerHealth <= 0) return; // Stop further checks if player died
+        if (state.playerHealth <= 0) return; // Stop checking if player died
     }
 
-    // Check Boss -> Player Collisions (only if player still alive)
-    if (state.playerHealth > 0) {
-        PLAYER.checkBossCollision(state.player, state.boss); // Handles damage internally via applyDamage
-    }
+    // Check Boss -> Player Collisions
+    PLAYER.checkBossCollision(state.player, state.boss); // Handles damage internally via applyDamage
 }
 
 // Centralized damage application to modify state
@@ -446,7 +443,7 @@ export function applyDamage(amount, source) {
     UI.updateHealthVisuals(); // Update vignette immediately
     UI.updateGameStatsUI(); // Update health display
 
-    // Apply camera shake using UTILS import
+    // Apply camera shake
     const shakeIntensity = (source === 'boss') ? CONFIG.CAMERA_SHAKE_BOSS_INTENSITY : CONFIG.CAMERA_SHAKE_BULLET_INTENSITY;
     const shakeDuration = (source === 'boss') ? CONFIG.CAMERA_SHAKE_BOSS_DURATION : CONFIG.CAMERA_SHAKE_BULLET_DURATION;
     UTILS.shakeCamera(shakeIntensity, shakeDuration);
@@ -459,52 +456,112 @@ export function applyDamage(amount, source) {
 
 // --- Event Handlers ---
 function handleKeyDown(event) {
-    state.keys[event.key.toLowerCase()] = true;
+    if (state.settings.controlScheme === 'wasd') {
+        state.keys[event.key.toLowerCase()] = true;
+    }
 }
 
 function handleKeyUp(event) {
-     state.keys[event.key.toLowerCase()] = false;
+     if (state.settings.controlScheme === 'wasd') {
+        state.keys[event.key.toLowerCase()] = false;
+    }
 }
 
 function handleMouseMove(event) {
-    // Check if using mouse control and essential objects exist
-    if (state.settings.controlScheme !== 'mouse' || !state.gameRunning || !state.camera || !state.player || !UI.uiElements.gameContainer) {
-        return;
+    if (state.settings.controlScheme === 'mouse' && state.gameRunning && state.camera && state.player) {
+        const rect = UI.uiElements.gameContainer.getBoundingClientRect();
+        // Avoid calculations if rect is invalid
+        if (!rect.width || !rect.height) return;
+
+        // Convert mouse coordinates from screen space to NDC (-1 to +1)
+        state.mousePosition.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+        state.mousePosition.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+
+        // Convert NDC to World Coordinates
+        // We need to unproject from the camera's perspective
+        const targetPosNDC = new THREE.Vector3(state.mousePosition.x, state.mousePosition.y, 0.5); // z=0.5 is mid-way in clip space
+        targetPosNDC.unproject(state.camera);
+
+        // Clamp target position within game boundaries (similar to player clamping)
+        const aspect = state.renderer.domElement.width / state.renderer.domElement.height;
+        // Use camera properties directly for boundaries
+        const playerRadius = CONFIG.PLAYER_RADIUS;
+        const minX = state.camera.left + playerRadius;
+        const maxX = state.camera.right - playerRadius;
+        const minY = state.camera.bottom + playerRadius;
+        const maxY = state.camera.top - playerRadius;
+
+        state.mouseTargetWorldPosition.x = Math.max(minX, Math.min(maxX, targetPosNDC.x));
+        state.mouseTargetWorldPosition.y = Math.max(minY, Math.min(maxY, targetPosNDC.y));
+        // Check if player exists before accessing its position
+        if (state.player) {
+            state.mouseTargetWorldPosition.z = state.player.position.z; // Keep player's z-depth
+        } else {
+            state.mouseTargetWorldPosition.z = 0; // Default z if player doesn't exist yet
+        }
     }
-
-    const rect = UI.uiElements.gameContainer.getBoundingClientRect();
-    if (!rect.width || !rect.height) return; // Avoid calculations if rect is invalid
-
-    // Convert mouse coordinates from screen space to NDC (-1 to +1)
-    state.mousePosition.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-    state.mousePosition.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
-
-    // Convert NDC to World Coordinates
-    const targetPosNDC = new THREE.Vector3(state.mousePosition.x, state.mousePosition.y, 0.5);
-    targetPosNDC.unproject(state.camera);
-
-    // Clamp target position within game boundaries using utility
-    // Use PLAYER_RADIUS for clamping the target to keep player centered
-    const bounds = UTILS.getCameraViewBounds(state.camera, state.renderer);
-    // Create a temporary vector for clamping, then copy to state
-    const clampedTarget = targetPosNDC.clone(); // Use clone to avoid modifying original unprojected vector directly
-    UTILS.clampPositionToView(clampedTarget, CONFIG.PLAYER_RADIUS, bounds);
-
-    // Update the state's target position
-    state.mouseTargetWorldPosition.x = clampedTarget.x;
-    state.mouseTargetWorldPosition.y = clampedTarget.y;
-    state.mouseTargetWorldPosition.z = state.player.position.z; // Keep player's z-depth
-
 }
 
 function handleMouseLeave() {
-    // ... existing handleMouseLeave code (currently commented out) ...
+    // When mouse leaves, set the target to the player's current position
+    // This prevents the player from snapping back if using mouse controls
+     // Temporarily commented out to test if this interferes with lerp movement
+    /*
+     if (state.settings.controlScheme === 'mouse' && state.player) {
+        state.mouseTargetWorldPosition.copy(state.player.position);
+    }
+    */
 }
 
+// ...rest of file...
 
-// ... onWindowResize ...
 
-// ... resetObjectPositions ...
+function onWindowResize() {
+    const container = UI.uiElements.gameContainer;
+    if (!container || !state.renderer || !state.camera) return;
+
+    const containerWidth = container.clientWidth;
+    const containerHeight = container.clientHeight;
+
+    if (!containerWidth || !containerHeight) return; // Avoid resizing if container has no dimensions
+
+    state.renderer.setSize(containerWidth, containerHeight);
+
+    // Update Orthographic Camera parameters
+    const aspect = containerWidth / containerHeight;
+    const frustumSize = 12; // Keep consistent frustum size
+    state.camera.left = frustumSize * aspect / -2;
+    state.camera.right = frustumSize * aspect / 2;
+    state.camera.top = frustumSize / 2;
+    state.camera.bottom = frustumSize / -2;
+    state.camera.updateProjectionMatrix(); // Apply changes
+
+    // Reposition objects relative to the new camera view boundaries
+    resetObjectPositions();
+
+    // Update original camera pos used for shake reset
+    originalCameraPos.set(state.camera.position.x, state.camera.position.y, state.camera.position.z);
+    console.log("Window resized, camera updated.");
+}
+
+function resetObjectPositions() {
+    if (!state.camera) return;
+     // Place player near the bottom
+    if (state.player) {
+        state.player.position.y = state.camera.bottom + CONFIG.PLAYER_RADIUS + 0.5;
+        state.player.position.x = 0; // Center horizontally initially
+    }
+    // Place boss near the top
+    if (state.boss) {
+        state.boss.position.y = state.camera.top - 1.5;
+        state.boss.position.x = 0; // Center horizontally initially
+    }
+    // Update boss light position
+    if (state.bossLight && state.boss) {
+         state.bossLight.position.copy(state.boss.position).setZ(2);
+    }
+}
+
 
 // --- Start the application ---
 init();

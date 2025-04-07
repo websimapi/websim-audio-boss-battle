@@ -16,8 +16,7 @@ import {
 } from './config.js';
 import { availablePatterns, getEnabledPatternNames } from './config.js';
 import { state } from './game.js'; // Access game state
-import { shakeCamera, getCameraViewBounds, disposeMesh } from './utils.js'; // Import utilities
-
+import { shakeCamera } from './utils.js'; // For pattern effects
 
 // --- Shader Definitions ---
 const bulletVertexShader = `
@@ -207,7 +206,7 @@ export function spawnBullet(spawnConfig) {
 // --- Bullet Updating and Pattern Logic ---
 export function updateBullets(deltaTime, elapsedTime) {
     const { renderer, camera, scene, bullets, settings, audioData, difficultyFactor } = state;
-    if (!audioData || !camera || !renderer) return;
+    if (!audioData) return;
 
     const intensity = audioData.overallIntensity;
     const bass = audioData.bass;
@@ -307,16 +306,18 @@ export function updateBullets(deltaTime, elapsedTime) {
 
     // --- Update Existing Bullets ---
     const removalMargin = 2; // Extra margin outside the screen to remove bullets
-    const bounds = getCameraViewBounds(camera, renderer, removalMargin); // Use utility
-
+    const aspect = renderer.domElement.width / renderer.domElement.height;
+    const frustumHeight = camera.top - camera.bottom;
+    const frustumWidth = frustumHeight * aspect;
+    const removeX = camera.right + removalMargin;
+    const removeXneg = camera.left - removalMargin;
+    const removeY = camera.top + removalMargin;
+    const removeYneg = camera.bottom - removalMargin;
 
     for (let i = bullets.length - 1; i >= 0; i--) {
         const bullet = bullets[i];
-        // Check material existence and basic validity
-        if (!bullet || !bullet.userData || !bullet.material) {
-            console.warn("Removing invalid bullet entry from array.");
-            if (bullet && bullet.parent) disposeMesh(bullet, scene); // Try cleanup if possible
-            bullets.splice(i, 1);
+        if (!bullet || !bullet.userData || !bullet.material) { // Check material existence
+            bullets.splice(i, 1); // Remove invalid bullet entries
             continue;
         }
 
@@ -326,19 +327,28 @@ export function updateBullets(deltaTime, elapsedTime) {
 
         // Update shader uniforms if it's a ShaderMaterial
         if (bullet.material instanceof THREE.ShaderMaterial && bullet.material.uniforms) {
-             const currentTime = performance.now() / 1000; // Get current time once for all bullets
              bullet.material.uniforms.u_time.value = currentTime;
-             bullet.material.uniforms.u_intensity.value = audioData.overallIntensity;
-             bullet.material.uniforms.u_bass.value = audioData.bass; // Use raw bass for shader
-             bullet.material.uniforms.u_treble.value = audioData.treble; // Use raw treble for shader
+             bullet.material.uniforms.u_intensity.value = intensity;
+             bullet.material.uniforms.u_bass.value = bass;
+             bullet.material.uniforms.u_treble.value = treble;
         }
 
-        // Remove bullet if it's off-screen using bounds from utility
-        if (bullet.position.x > bounds.maxX || bullet.position.x < bounds.minX ||
-            bullet.position.y > bounds.maxY || bullet.position.y < bounds.minY)
+        // Remove bullet if it's off-screen
+        if (bullet.position.x > removeX || bullet.position.x < removeXneg ||
+            bullet.position.y > removeY || bullet.position.y < removeYneg)
         {
-            // Dispose of resources using utility function
-            disposeMesh(bullet, scene);
+            // Dispose of resources
+             if (bullet.material.uniforms) {
+                 Object.values(bullet.material.uniforms).forEach(uniform => {
+                     // Check if uniform value has a dispose method (like textures)
+                     if (uniform.value && typeof uniform.value.dispose === 'function') {
+                         uniform.value.dispose();
+                     }
+                 });
+             }
+            if (bullet.parent) scene.remove(bullet);
+            if (bullet.geometry) bullet.geometry.dispose();
+            if (bullet.material) bullet.material.dispose();
             bullets.splice(i, 1); // Remove from array
         }
     }
@@ -347,34 +357,8 @@ export function updateBullets(deltaTime, elapsedTime) {
 // --- Pattern Execution Logic ---
 function executeBulletPattern(patternName, elapsedTime) {
     const { boss, renderer, camera, settings, difficultyFactor, audioData } = state;
-    if (!boss || !audioData || !camera || !renderer) return;
+    if (!boss || !audioData) return;
 
-    // ... existing audio data extraction ...
-
-    // Get screen dimensions using utility
-    const bounds = getCameraViewBounds(camera, renderer);
-    const frustumWidth = bounds.maxX - bounds.minX;
-    const frustumHeight = bounds.maxY - bounds.minY; // Though often just use camera top/bottom directly
-
-    // ... rest of existing pattern logic using frustumWidth etc...
-    // (Ensure calculations needing aspect ratio use it correctly)
-    // Example for wallSweep:
-    // case 'wallSweep':
-    //     ...
-    //     const wallWidth = frustumWidth * (0.8 + intensity * 0.15);
-    //     ...
-    // Example for crossfire:
-    // case 'crossfire':
-    //      ...
-    //      const crossWidth = frustumWidth * (0.4 + lowMid * 0.3);
-    //      ...
-    // Example for wave:
-    // case 'wave':
-    //     ...
-    //     const waveWidth = frustumWidth * (0.6 + bass * 0.3);
-    //     ...
-
-    // --- The rest of the switch statement remains the same ---
     const intensity = audioData.overallIntensity;
     const bass = audioData.bass;
     const lowMid = audioData.lowMid;
@@ -382,10 +366,20 @@ function executeBulletPattern(patternName, elapsedTime) {
     const treble = audioData.treble;
     let bulletsToSpawn = 1;
 
+    // Get screen dimensions
+    const aspect = renderer.domElement.width / renderer.domElement.height;
+    const frustumHeight = camera.top - camera.bottom;
+    const frustumWidth = frustumHeight * aspect;
+
+    // Modifiers based on settings and game state
+    const difficultyMultiplier = 1.0 + difficultyFactor * 1.3;
+    const densitySpawnMultiplier = settings.bulletDensity;
+    const complexityMultiplier = settings.patternComplexity; // Use complexity setting
+
     switch (patternName) {
         case 'randomSpread':
             // Spawn more bullets based on intensity, treble, difficulty, density, complexity
-            bulletsToSpawn = Math.floor((1 + intensity * 3 + treble * 2) * (1.0 + difficultyFactor * 1.3) * settings.bulletDensity * settings.patternComplexity);
+            bulletsToSpawn = Math.floor((1 + intensity * 3 + treble * 2) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
             bulletsToSpawn = Math.max(1, bulletsToSpawn); // Ensure at least one
             for (let i = 0; i < bulletsToSpawn; i++) {
                 spawnBullet({
@@ -397,10 +391,10 @@ function executeBulletPattern(patternName, elapsedTime) {
             break;
 
         case 'targetedStream':
-             bulletsToSpawn = Math.floor((1 + intensity * 1.5) * (1.0 + difficultyFactor * 1.3) * settings.bulletDensity * settings.patternComplexity);
+             bulletsToSpawn = Math.floor((1 + intensity * 1.5) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
              bulletsToSpawn = Math.max(1, bulletsToSpawn);
              // Narrower spread influenced by intensity, difficulty, complexity
-             const streamSpread = Math.PI / (6 + intensity * 7 + difficultyFactor * 4 * settings.patternComplexity);
+             const streamSpread = Math.PI / (6 + intensity * 7 + difficultyFactor * 4 * complexityMultiplier);
              const streamSpeedBonus = (0.4 + intensity * 0.6 + highMid * 0.5) * (1.0 + difficultyFactor * 0.4);
              for (let i = 0; i < bulletsToSpawn; i++) {
                  spawnBullet({
@@ -413,8 +407,8 @@ function executeBulletPattern(patternName, elapsedTime) {
 
         case 'spiralOut':
             // Spiral speed influenced by audio, difficulty, complexity
-            const spiralSpeed = (0.1 + intensity * 0.25 + highMid * 0.1 + treble * 0.1 + difficultyFactor * 0.15 * settings.patternComplexity) * Math.PI * 2 / 60; // Radians per frame (assuming 60fps target for speed)
-            bulletsToSpawn = Math.floor((1 + Math.floor(intensity * 2.5)) * (1.0 + difficultyFactor * 1.3) * settings.bulletDensity * settings.patternComplexity);
+            const spiralSpeed = (0.1 + intensity * 0.25 + highMid * 0.1 + treble * 0.1 + difficultyFactor * 0.15 * complexityMultiplier) * Math.PI * 2 / 60; // Radians per frame (assuming 60fps target for speed)
+            bulletsToSpawn = Math.floor((1 + Math.floor(intensity * 2.5)) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
             bulletsToSpawn = Math.max(1, bulletsToSpawn);
             const spiralOffsetY = -boss.geometry.boundingSphere.radius * 0.2 * boss.scale.y; // Spawn slightly lower
             const spiralSpeedBonus = -0.8 + difficultyFactor * 0.2; // Slightly slower bullets
@@ -429,13 +423,13 @@ function executeBulletPattern(patternName, elapsedTime) {
                 });
             }
             // Update spiral angle for next frame, considering deltaTime
-             const spiralDeltaTime = (performance.now() - state.lastFrameTime) / 1000;
-             state.spiralAngle += spiralSpeed * (spiralDeltaTime * 60); // Update angle based on frame time
+             const deltaTime = (performance.now() - state.lastFrameTime) / 1000; // Get delta time from state
+             state.spiralAngle += spiralSpeed * (deltaTime * 60); // Update angle based on frame time
              state.spiralAngle %= (Math.PI * 2); // Keep angle within 0-2PI
             break;
 
         case 'wallSweep':
-             bulletsToSpawn = Math.floor((4 + Math.floor(intensity * 6 + lowMid * 4)) * (1.0 + difficultyFactor * 1.3) * settings.bulletDensity * settings.patternComplexity);
+             bulletsToSpawn = Math.floor((4 + Math.floor(intensity * 6 + lowMid * 4)) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
              bulletsToSpawn = Math.max(3, bulletsToSpawn);
              const wallWidth = frustumWidth * (0.8 + intensity * 0.15); // Wall width based on screen
              const wallOffsetY = -0.5 * boss.scale.y; // Spawn lower
@@ -444,7 +438,7 @@ function executeBulletPattern(patternName, elapsedTime) {
                  const fraction = (bulletsToSpawn <= 1) ? 0.5 : i / (bulletsToSpawn - 1); // Position across the wall
                  const offsetX = (-wallWidth / 2 + fraction * wallWidth);
                  // Slight horizontal drift influenced by direction, difficulty, complexity
-                 const driftFactor = state.wallDirection * (0.08 + difficultyFactor * 0.15 * settings.patternComplexity);
+                 const driftFactor = state.wallDirection * (0.08 + difficultyFactor * 0.15 * complexityMultiplier);
                  const direction = new THREE.Vector3(driftFactor, -1, 0).normalize();
                  spawnBullet({
                      offsetX: offsetX,
@@ -454,14 +448,14 @@ function executeBulletPattern(patternName, elapsedTime) {
                  });
              }
              // Chance to reverse direction increases with difficulty/complexity
-             if (Math.random() < (0.03 + difficultyFactor * 0.05 * settings.patternComplexity)) {
+             if (Math.random() < (0.03 + difficultyFactor * 0.05 * complexityMultiplier)) {
                  state.wallDirection *= -1;
              }
             break;
 
         case 'bassPulse':
             if (bass < 0.68) break; // Only trigger on strong bass
-            bulletsToSpawn = Math.floor((4 + Math.floor(bass * 9)) * (1.0 + difficultyFactor * 1.3) * settings.bulletDensity * settings.patternComplexity);
+            bulletsToSpawn = Math.floor((4 + Math.floor(bass * 9)) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
             bulletsToSpawn = Math.max(4, bulletsToSpawn);
             const pulseSpeedBonus = (0.6 + bass * 2.0) * (1.0 + difficultyFactor * 0.5); // Fast bullets
             const pulseOffsetY = 0; // Spawn from boss center Y
@@ -480,9 +474,9 @@ function executeBulletPattern(patternName, elapsedTime) {
 
         case 'midBurst':
              if (lowMid < 0.5 && highMid < 0.4) break; // Trigger on mid frequencies
-             bulletsToSpawn = Math.floor((2 + Math.floor(lowMid * 4 + highMid * 3)) * (1.0 + difficultyFactor * 1.3) * settings.bulletDensity * settings.patternComplexity);
+             bulletsToSpawn = Math.floor((2 + Math.floor(lowMid * 4 + highMid * 3)) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
              bulletsToSpawn = Math.max(2, bulletsToSpawn);
-             const burstSpread = Math.PI / (2.5 + difficultyFactor * 2 * settings.patternComplexity); // Moderate spread
+             const burstSpread = Math.PI / (2.5 + difficultyFactor * 2 * complexityMultiplier); // Moderate spread
              const burstSpeedBonus = 0.2 + lowMid * 0.5 + highMid * 0.3; // Moderate speed bonus
              const burstOffsetY = -boss.geometry.boundingSphere.radius * 0.5 * boss.scale.y; // Spawn slightly lower
              for(let i = 0; i < bulletsToSpawn; i++) {
@@ -500,7 +494,7 @@ function executeBulletPattern(patternName, elapsedTime) {
              break;
 
          case 'crossfire':
-            bulletsToSpawn = Math.floor((2 + Math.floor(intensity * 3 + highMid * 3)) * (1.0 + difficultyFactor * 1.3) * settings.bulletDensity * settings.patternComplexity);
+            bulletsToSpawn = Math.floor((2 + Math.floor(intensity * 3 + highMid * 3)) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
             bulletsToSpawn = Math.max(2, Math.min(10, bulletsToSpawn)); // Cap number of bullets
             const crossOffsetY = -0.2 * boss.scale.y; // Spawn slightly below center
             const crossSpeedBonus = 0.3 + difficultyFactor * 0.5; // Moderate speed
@@ -522,13 +516,13 @@ function executeBulletPattern(patternName, elapsedTime) {
             break;
 
         case 'wave':
-            bulletsToSpawn = Math.floor((5 + Math.floor(intensity * 5 + treble * 5)) * (1.0 + difficultyFactor * 1.3) * settings.bulletDensity * settings.patternComplexity);
+            bulletsToSpawn = Math.floor((5 + Math.floor(intensity * 5 + treble * 5)) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
             bulletsToSpawn = Math.max(4, Math.min(15, bulletsToSpawn)); // Cap bullets
             const waveWidth = frustumWidth * (0.6 + bass * 0.3); // Width based on screen/bass
             // Wave amplitude based on audio, difficulty, complexity
-            const waveAmplitude = 0.15 + highMid * 0.3 + difficultyFactor * 0.15 * settings.patternComplexity;
+            const waveAmplitude = 0.15 + highMid * 0.3 + difficultyFactor * 0.15 * complexityMultiplier;
             // Wave frequency based on audio, difficulty, complexity
-            const waveFrequency = 2.5 + lowMid * 3 + difficultyFactor * 1 * settings.patternComplexity;
+            const waveFrequency = 2.5 + lowMid * 3 + difficultyFactor * 1 * complexityMultiplier;
             const waveSpeedBonus = -0.5 + intensity * 0.5; // Slightly slower bullets
             const waveOffsetY = -0.6 * boss.scale.y; // Spawn lower
             for (let i = 0; i < bulletsToSpawn; i++) {
@@ -548,10 +542,10 @@ function executeBulletPattern(patternName, elapsedTime) {
             break;
 
         case 'shotgun':
-            bulletsToSpawn = Math.floor((3 + Math.floor(bass * 4 + lowMid * 4)) * settings.bulletDensity * settings.patternComplexity);
+            bulletsToSpawn = Math.floor((3 + Math.floor(bass * 4 + lowMid * 4)) * densitySpawnMultiplier * complexityMultiplier);
             bulletsToSpawn = Math.max(3, Math.min(8, bulletsToSpawn)); // Cap bullets
             // Tighter spread influenced by difficulty/complexity
-            const shotgunSpread = Math.PI / (8 + difficultyFactor * 4 * settings.patternComplexity);
+            const shotgunSpread = Math.PI / (8 + difficultyFactor * 4 * complexityMultiplier);
             const shotgunSpeedBonus = 1.0 + intensity * 1.0 + difficultyFactor * 0.6; // Faster bullets
             const shotgunOffsetY = -boss.geometry.boundingSphere.radius * 0.3 * boss.scale.y; // Spawn slightly lower
              for (let i = 0; i < bulletsToSpawn; i++) {
@@ -577,44 +571,63 @@ function executeBulletPattern(patternName, elapsedTime) {
 
 // --- Bullet Collision Check ---
 export function checkBulletCollisions() {
-    const { player, playerHealth, bullets, scene } = state; // Added scene
-    if (!player || !player.visible || playerHealth <= 0) return 0; // Return 0 damage
+    const { player, playerHealth, bullets } = state;
+    if (!player || !player.visible || playerHealth <= 0) return false; // No collision if player dead/invisible
 
-    const playerRadius = state.settings.PLAYER_RADIUS ?? 0.15;
+    const playerRadius = state.settings.PLAYER_RADIUS ?? 0.15; // Use configured radius
     const playerCenter = player.position;
-    let totalDamage = 0; // Accumulate damage if multiple bullets hit in one frame (optional)
+    let hitDetected = false;
 
     for (let i = bullets.length - 1; i >= 0; i--) {
         const bullet = bullets[i];
-        if (!bullet || !bullet.userData || !bullet.position) continue; // Skip invalid bullets
-
-        const bulletRadius = (typeof bullet.userData.radius === 'number') ? bullet.userData.radius : 0.1;
+        // Use stored radius or default
+        const bulletRadius = (bullet.userData && typeof bullet.userData.radius === 'number') ? bullet.userData.radius : 0.1;
         const bulletCenter = bullet.position;
 
         const distanceSq = playerCenter.distanceToSquared(bulletCenter);
         const radiiSumSq = Math.pow(playerRadius + bulletRadius, 2);
 
         if (distanceSq <= radiiSumSq) {
-            const damage = (typeof bullet.userData.damage === 'number') ? bullet.userData.damage : 5;
-            totalDamage += damage; // Accumulate damage (or just return damage for first hit)
+            // Collision detected!
+            const damage = (bullet.userData && typeof bullet.userData.damage === 'number') ? bullet.userData.damage : 5; // Get damage
+            // applyDamage is handled in game.js to modify state
+            hitDetected = true; // Signal that a hit occurred this frame
 
-            // Clean up the collided bullet using utility
-            disposeMesh(bullet, scene);
+            // Clean up the collided bullet
+             if (bullet.material.uniforms) {
+                 Object.values(bullet.material.uniforms).forEach(uniform => {
+                     if (uniform.value && typeof uniform.value.dispose === 'function') {
+                         uniform.value.dispose();
+                     }
+                 });
+             }
+            if (bullet.parent) state.scene.remove(bullet);
+            if (bullet.geometry) bullet.geometry.dispose();
+            if (bullet.material) bullet.material.dispose();
             bullets.splice(i, 1); // Remove from state array
 
-            // If only first hit matters, return immediately:
-            return damage; // Return damage amount for the first hit detected
+            // No need to check further bullets against the player in this frame if one hit
+            // (Can change if piercing bullets are added)
+            // However, we *do* need to return the damage amount.
+            // Let game.js handle applying damage based on this return.
+             return damage; // Return damage amount for the first hit detected
         }
     }
-    // If accumulating damage (or no hit):
-    // return totalDamage; // Return total damage accumulated this frame (or 0 if no hit)
-     return 0; // Return 0 if no hit (sticking to first-hit-only logic for now)
+    return 0; // No collision detected this frame
 }
 
 export function cleanupBullets() {
     state.bullets.forEach(bullet => {
-        // Use the utility function for disposal
-        disposeMesh(bullet, state.scene);
+        if (bullet.material?.uniforms) {
+            Object.values(bullet.material.uniforms).forEach(uniform => {
+                if (uniform.value && typeof uniform.value.dispose === 'function') {
+                    uniform.value.dispose();
+                }
+            });
+        }
+        if (bullet.parent) state.scene.remove(bullet);
+        if (bullet.geometry) bullet.geometry.dispose();
+        if (bullet.material) bullet.material.dispose();
     });
     state.bullets = []; // Clear the array
 }
