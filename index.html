@@ -7,7 +7,7 @@
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
-    <!-- Overlay shown initially and on game over -->
+    <!-- Overlay shown initially, on game over, and after replay -->
     <div id="overlay">
         <h2>Audio Boss Battle</h2>
         <p>Upload an audio file, adjust settings, and press Start!</p>
@@ -15,6 +15,8 @@
             <label for="audio-upload" class="button">Upload Audio</label>
             <input type="file" id="audio-upload" accept="audio/*" style="display: none;">
             <button id="start-button" disabled>Start Game</button>
+            <!-- Add Replay Button, initially hidden -->
+            <button id="replay-button" class="button" style="display: none;">Watch Replay</button>
         </div>
         <div id="loading-message" style="display: none;">Loading audio...</div>
 
@@ -56,13 +58,6 @@
                 <input type="range" id="regen-rate-slider" name="regen-rate" min="0" max="2.5" step="0.1" value="1.0">
                 <span id="regen-rate-value">1.0</span>
             </div>
-            <div class="setting-row">
-                <label for="proximity-bomb-toggle">Proximity Bombs:</label>
-                <label class="switch">
-                    <input type="checkbox" id="proximity-bomb-toggle" name="proximity-bombs">
-                    <span class="slider round"></span>
-                </label>
-            </div>
 
             <!-- New Bullet Pattern Selection Section -->
             <div id="pattern-selection">
@@ -83,6 +78,11 @@
             <p>Health: <span id="player-health">100</span></p>
             <p>Time Survived: <span id="time-survived">0.00</span>s</p>
             <p>Intensity: <span id="intensity">0.00</span></p>
+        </div>
+        <!-- Replay Controls Overlay, initially hidden -->
+        <div id="replay-controls" style="display: none;">
+            <span>REPLAY MODE</span>
+            <button id="exit-replay-button">Exit Replay</button>
         </div>
     </div>
 

@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { availablePatterns, setPatternEnabled, getEnabledPatternNames } from './config.js';
 import { setupAudioContext as initializeAudio, closeAudioContext } from './audio.js';
-import { state, startGame, stopGame, resetGameState } from './game.js';
+import { state, startGame, stopGame, resetGameState, startReplay } from './game.js';
 
 // --- DOM Element References ---
 // Make uiElements exportable so other modules could potentially access it if needed (though prefer passing elements)
@@ -13,6 +13,7 @@ export function cacheUIElements() {
         canvas: document.getElementById('game-canvas'),
         audioUpload: document.getElementById('audio-upload'),
         startButton: document.getElementById('start-button'),
+        replayButton: document.getElementById('replay-button'), 
         audioPlayer: document.getElementById('audio-player'),
         timeSurvivedDisplay: document.getElementById('time-survived'),
         intensityDisplay: document.getElementById('intensity'),
@@ -37,12 +38,14 @@ export function cacheUIElements() {
         startHealthValueSpan: document.getElementById('start-health-value'),
         regenRateValueSpan: document.getElementById('regen-rate-value'),
         gameSettingsContainer: document.getElementById('game-settings'),
-        // New Setting Element
-        proximityBombToggle: document.getElementById('proximity-bomb-toggle'),
+
+        // Replay Elements
+        replayControlsContainer: document.getElementById('replay-controls'), 
+        exitReplayButton: document.getElementById('exit-replay-button'),     
     };
     // Add a check to ensure essential elements were found
-    if (!uiElements.canvas || !uiElements.overlay || !uiElements.gameContainer) {
-        console.error("Essential UI elements (canvas, overlay, gameContainer) not found! Check HTML IDs.");
+    if (!uiElements.canvas || !uiElements.overlay || !uiElements.gameContainer || !uiElements.replayButton) {
+        console.error("Essential UI elements (canvas, overlay, gameContainer, replayButton) not found! Check HTML IDs.");
     }
 }
 
@@ -72,6 +75,34 @@ export function setupUIEventListeners() {
         }
     });
 
+    // Replay Button
+    uiElements.replayButton?.addEventListener('click', () => {
+        console.log("Replay button clicked");
+         // Resume audio context if suspended (needed for replay audio too)
+         if (state.audioContext && state.audioContext.state === 'suspended') {
+             state.audioContext.resume().then(() => {
+                 console.log("AudioContext resumed for Replay.");
+                 startReplay();
+             }).catch(e => {
+                 console.error("Error resuming AudioContext for Replay:", e);
+                 alert("Could not resume audio for replay. Please interact with the page (e.g., click) and try again.");
+                 stopGame("Audio Resume Failed"); // Stop if audio can't resume
+             });
+         } else {
+            startReplay();
+         }
+    });
+
+    // Exit Replay Button
+    uiElements.exitReplayButton?.addEventListener('click', () => {
+        console.log("Exit Replay button clicked");
+        stopGame("Replay Exited"); // Stop the game/replay loop
+        // Ensure replay mode is explicitly turned off
+        state.replayMode = false;
+        hideReplayControls(); // Hide replay controls immediately
+        // showOverlay is called by stopGame, which should handle showing the regular overlay
+    });
+
 
     // Control Scheme Selection
     uiElements.controlSchemeRadios?.forEach(radio => {
@@ -85,9 +116,6 @@ export function setupUIEventListeners() {
     uiElements.startHealthSlider?.addEventListener('input', handleSettingChange);
     uiElements.regenRateSlider?.addEventListener('input', handleSettingChange);
 
-    // New Toggle Switch Listener
-    uiElements.proximityBombToggle?.addEventListener('change', handleSettingChange);
-
     // Pattern Selection Checkboxes
     uiElements.patternListElement?.addEventListener('change', handlePatternSelectionChange);
 
@@ -95,6 +123,7 @@ export function setupUIEventListeners() {
     populatePatternList();
     updateSettingsDisplay();
     validatePatternSelection(); // Ensure button state is correct initially
+    hideReplayControls(); // Ensure replay controls are hidden initially
 }
 
 // --- Event Handlers ---
@@ -211,13 +240,9 @@ function handleSettingChange(event) {
                 updateGameStatsUI(); // Update the stats display
                  updateHealthVisuals(); // Update vignette based on new max health
             }
-            break; // Added missing break
+            break; 
         case 'regen-rate-slider':
             state.settings.regenMultiplier = parsedValue;
-            break;
-        case 'proximity-bomb-toggle': // Handle new toggle
-            state.settings.enableProximityBombs = event.target.checked;
-            console.log("Proximity Bombs Toggled:", state.settings.enableProximityBombs);
             break;
     }
     updateSettingsDisplay();
@@ -238,9 +263,7 @@ export function updateSettingsDisplay() {
     const { settings } = state;
     const {
         difficultyValueSpan, bulletDensityValueSpan, patternComplexityValueSpan,
-        startHealthValueSpan, regenRateValueSpan, playerHealthDisplay,
-        // New element reference
-        proximityBombToggle
+        startHealthValueSpan, regenRateValueSpan, playerHealthDisplay
     } = uiElements;
 
     if (difficultyValueSpan) difficultyValueSpan.textContent = settings.baseDifficulty.toFixed(1);
@@ -248,9 +271,6 @@ export function updateSettingsDisplay() {
     if (patternComplexityValueSpan) patternComplexityValueSpan.textContent = settings.patternComplexity.toFixed(1);
     if (startHealthValueSpan) startHealthValueSpan.textContent = settings.startHealth;
     if (regenRateValueSpan) regenRateValueSpan.textContent = settings.regenMultiplier.toFixed(1);
-
-    // Update toggle state (important for initialization/reset)
-    if (proximityBombToggle) proximityBombToggle.checked = settings.enableProximityBombs;
 
     // Update the main health display if it's visible (relevant before game start)
     // Use state.playerHealth which reflects changes from the slider immediately if game not running
@@ -285,7 +305,7 @@ export function populatePatternList() {
 
 export function validatePatternSelection() {
     const { patternNoteElement, startButton, audioPlayer, loadingMessage } = uiElements;
-    const enabledCount = getEnabledPatternNames().length; // Use getter function
+    const enabledCount = getEnabledPatternNames().length; 
     const isValid = enabledCount > 0;
     if (patternNoteElement) {
         patternNoteElement.style.color = isValid ? '#999' : '#ff6666';
@@ -304,17 +324,14 @@ export function setSettingsEnabled(enabled) {
      const {
         difficultySlider, bulletDensitySlider, patternComplexitySlider,
         startHealthSlider, regenRateSlider, controlSchemeRadios,
-        patternListElement, gameSettingsContainer, audioUpload,
-        // New element reference
-        proximityBombToggle
+        patternListElement, gameSettingsContainer, audioUpload
     } = uiElements;
 
     const elementsToToggle = [
         difficultySlider, bulletDensitySlider, patternComplexitySlider,
-        startHealthSlider, regenRateSlider, proximityBombToggle // Add toggle here
+        startHealthSlider, regenRateSlider
     ];
     controlSchemeRadios?.forEach(radio => elementsToToggle.push(radio));
-    // Corrected querySelector and removed extra parenthesis
     patternListElement?.querySelectorAll('input[type="checkbox"]').forEach(cb => elementsToToggle.push(cb));
     if (audioUpload) elementsToToggle.push(audioUpload);
 
@@ -332,7 +349,6 @@ export function setSettingsEnabled(enabled) {
         uploadLabel.style.cursor = enabled ? 'pointer' : 'not-allowed';
          // Prevent clicking the label from triggering the input when disabled
         if (!enabled) {
-            // Use a capturing phase listener to prevent the click reaching the input
             uploadLabel.addEventListener('click', preventDefaultHandler, true);
         } else {
             uploadLabel.removeEventListener('click', preventDefaultHandler, true);
@@ -356,20 +372,41 @@ export function updateGameStatsUI() {
      if (playerHealthDisplay) playerHealthDisplay.textContent = Math.max(0, Math.round(playerHealth)).toString();
 }
 
-export function showOverlay(message) {
-     const { overlay, overlayMessage, gameContainer } = uiElements; // Corrected variable name
+export function showOverlay(message, showReplayOption = false) {
+     const { overlay, overlayMessage, gameContainer, replayButton } = uiElements; 
      if (overlay) overlay.style.display = 'flex';
      if (overlayMessage) overlayMessage.textContent = message;
      if (gameContainer) gameContainer.style.display = 'none';
      setSettingsEnabled(true); // Enable settings when overlay is shown
+
+     // Show/hide replay button based on flag and if data exists
+     if (replayButton) {
+         replayButton.style.display = (showReplayOption && state.replayData && state.replayData.length > 0) ? 'inline-block' : 'none';
+     }
+     hideReplayControls(); // Ensure replay controls are hidden when main overlay shows
 }
 
 export function hideOverlay() {
-     const { overlay, gameContainer } = uiElements;
-     if (overlay) overlay.style.display = 'none'; // Removed extra parenthesis
+     const { overlay, gameContainer, replayButton } = uiElements;
+     if (overlay) overlay.style.display = 'none'; 
      if (gameContainer) gameContainer.style.display = 'block';
      setSettingsEnabled(false); // Disable settings when game starts
+     if (replayButton) replayButton.style.display = 'none'; // Always hide replay button when overlay is hidden
 }
+
+// Functions to control replay UI visibility
+export function showReplayControls() {
+    if (uiElements.replayControlsContainer) {
+        uiElements.replayControlsContainer.style.display = 'flex';
+    }
+}
+
+export function hideReplayControls() {
+    if (uiElements.replayControlsContainer) {
+        uiElements.replayControlsContainer.style.display = 'none';
+    }
+}
+
 
 export function updateHealthVisuals() {
     const { gameContainer } = uiElements;
@@ -407,8 +444,9 @@ export function updateHealthVisuals() {
 }
 
 export function updateEnvironmentVisuals(deltaTime) {
-    const { gameContainer } = uiElements; // Removed ambientLight from here, handled in state
-    const { audioData, difficultyFactor, settings } = state; // Get settings from state
+    const { gameContainer } = uiElements; 
+    const { audioData, difficultyFactor, settings } = state; 
+
     if (!audioData || !gameContainer) return;
 
     const { smoothedIntensity, smoothedBass, smoothedLowMid, smoothedHighMid, smoothedTreble } = audioData;
@@ -430,30 +468,27 @@ export function updateEnvironmentVisuals(deltaTime) {
     const speedLowMid = settings.BACKGROUND_LIGHTNESS_PULSE_SPEED_FACTOR_LOWMID ?? 0.5;
 
     const pulseLightness = (smoothedIntensity * pulseIntensity + smoothedBass * pulseBass + smoothedLowMid * pulseLowMid + smoothedHighMid * pulseHighMid)
-                           * (1 + Math.sin(time * speedBase * (1 + smoothedBass * speedBass + smoothedLowMid * speedLowMid))) / 2; // Divided by 2 to make pulse less extreme
+                           * (1 + Math.sin(time * speedBase * (1 + smoothedBass * speedBass + smoothedLowMid * speedLowMid))) / 2; 
     const targetLightness = Math.min(settings.BACKGROUND_LIGHTNESS_MAX ?? 0.35, baseLightness + pulseLightness);
 
     const currentColorStr = gameContainer.style.backgroundColor;
-    // Use a default if parsing fails or it's the initial empty string
-    const defaultBgColor = '#020204';
     let currentColor;
     try {
-        // Check if it's a valid color format before creating Color object
-        currentColor = new THREE.Color(currentColorStr && CSS.supports('color', currentColorStr) ? currentColorStr : defaultBgColor);
+        currentColor = new THREE.Color(currentColorStr && CSS.supports('color', currentColorStr) ? currentColorStr : '#020204');
     } catch (e) {
         console.warn("Failed to parse background color:", currentColorStr, "Falling back to default.");
-        currentColor = new THREE.Color(defaultBgColor);
+        currentColor = new THREE.Color('#020204');
     }
 
     const targetColor = new THREE.Color().setHSL(
-        (baseHue + hueShift + 1.0) % 1.0, // Ensure hue wraps around 0-1
-        0.75, // Keep saturation constant for now
+        (baseHue + hueShift + 1.0) % 1.0, 
+        0.75, 
         targetLightness
     );
 
     // Lerp color
     const lerpFactor = settings.BACKGROUND_LERP_FACTOR ?? 10;
-    currentColor.lerp(targetColor, Math.min(1, lerpFactor * deltaTime)); // Clamp lerp factor to avoid overshooting
+    currentColor.lerp(targetColor, Math.min(1, lerpFactor * deltaTime)); 
     gameContainer.style.backgroundColor = currentColor.getStyle();
 
      // --- Ambient Light ---
@@ -469,10 +504,10 @@ export function updateEnvironmentVisuals(deltaTime) {
         const trebleFactor = settings.AMBIENT_LIGHT_COLOR_TREBLE_FACTOR ?? 0.6;
         const lowMidFactor = settings.AMBIENT_LIGHT_COLOR_LOWMID_FACTOR ?? 0.4;
         const bassFactor = settings.AMBIENT_LIGHT_COLOR_BASS_FACTOR ?? 0.3;
-        const ambientTargetColor = new THREE.Color(0x404060) // Start with base color
-            .lerp(new THREE.Color(0x554070), smoothedTreble * trebleFactor) // Lerp towards treble color
-            .lerp(new THREE.Color(0x405560), smoothedLowMid * lowMidFactor) // Lerp towards low-mid color
-            .lerp(new THREE.Color(0x604050), smoothedBass * bassFactor); // Lerp towards bass color
+        const ambientTargetColor = new THREE.Color(0x404060) 
+            .lerp(new THREE.Color(0x554070), smoothedTreble * trebleFactor) 
+            .lerp(new THREE.Color(0x405560), smoothedLowMid * lowMidFactor) 
+            .lerp(new THREE.Color(0x604050), smoothedBass * bassFactor); 
 
         state.ambientLight.color.lerp(ambientTargetColor, Math.min(1, lerpFactorLight * deltaTime));
     }

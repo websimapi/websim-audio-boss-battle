@@ -12,13 +12,11 @@ import {
     BULLET_SHADER_NOISE_FREQ_BASE, BULLET_SHADER_NOISE_FREQ_TREBLE,
     BULLET_SHADER_NOISE_SPEED_BASE, BULLET_SHADER_NOISE_SPEED_INTENSITY,
     BULLET_SHADER_NOISE_INTENSITY_BASE, BULLET_SHADER_NOISE_INTENSITY_FACTOR, BULLET_SHADER_NOISE_INTENSITY_BASS,
-    BULLET_SHADER_OPACITY_BASE, BULLET_SHADER_OPACITY_INTENSITY,
-    // Import proximity bomb config needed for spawning
-    PROXIMITY_BOMB_SIZE, PROXIMITY_BOMB_COLOR, PROXIMITY_BOMB_DAMAGE, PROXIMITY_BOMB_SPEED, PLAYER_RADIUS // Import PLAYER_RADIUS too
+    BULLET_SHADER_OPACITY_BASE, BULLET_SHADER_OPACITY_INTENSITY
 } from './config.js';
 import { availablePatterns, getEnabledPatternNames } from './config.js';
 import { state } from './game.js'; // Access game state
-import { shakeCamera } from './utils.js'; // For pattern effects
+import { shakeCamera, seededRandom } from './utils.js'; // For pattern effects and seeded random
 
 // --- Shader Definitions ---
 const bulletVertexShader = `
@@ -35,7 +33,6 @@ const bulletFragmentShader = `
     uniform float u_intensity;  // Overall audio intensity (0-1)
     uniform float u_bass;       // Bass intensity (0-1)
     uniform float u_treble;     // Treble intensity (0-1)
-    uniform bool u_isBomb;      // Is this a proximity bomb?
 
     varying vec2 vUv;           // UV coordinates from vertex shader
 
@@ -72,26 +69,26 @@ const bulletFragmentShader = `
 
         // --- Effects ---
         // Pulse effect based on bass/intensity
-        float pulseSpeed = (u_isBomb ? 0.8 : 1.0) * (${BULLET_SHADER_PULSE_SPEED_BASE.toFixed(1)} + u_bass * ${BULLET_SHADER_PULSE_SPEED_BASS.toFixed(1)} + u_intensity * ${BULLET_SHADER_PULSE_SPEED_INTENSITY.toFixed(1)});
-        float pulseMagnitude = (u_isBomb ? 1.8 : 1.0) * (${BULLET_SHADER_PULSE_MAG_BASE.toFixed(1)} + u_bass * ${BULLET_SHADER_PULSE_MAG_BASS.toFixed(1)});
+        float pulseSpeed = ${BULLET_SHADER_PULSE_SPEED_BASE.toFixed(1)} + u_bass * ${BULLET_SHADER_PULSE_SPEED_BASS.toFixed(1)} + u_intensity * ${BULLET_SHADER_PULSE_SPEED_INTENSITY.toFixed(1)};
+        float pulseMagnitude = ${BULLET_SHADER_PULSE_MAG_BASE.toFixed(1)} + u_bass * ${BULLET_SHADER_PULSE_MAG_BASS.toFixed(1)};
         // Make pulse stronger towards the center
         float pulse = pow(max(0.0, 1.0 - dist * 2.0), 2.5) * pulseMagnitude * (0.6 + sin(u_time * pulseSpeed) * 0.4 + cos(u_time * pulseSpeed * 0.7) * 0.1);
 
         // Noise effect based on treble/intensity
-        float noiseFreq = (u_isBomb ? 0.3 : 1.0) * (${BULLET_SHADER_NOISE_FREQ_BASE.toFixed(1)} + u_treble * ${BULLET_SHADER_NOISE_FREQ_TREBLE.toFixed(1)}); // Less noise for bombs
+        float noiseFreq = ${BULLET_SHADER_NOISE_FREQ_BASE.toFixed(1)} + u_treble * ${BULLET_SHADER_NOISE_FREQ_TREBLE.toFixed(1)};
         float noiseSpeed = ${BULLET_SHADER_NOISE_SPEED_BASE.toFixed(1)} + u_intensity * ${BULLET_SHADER_NOISE_SPEED_INTENSITY.toFixed(1)};
         float noiseVal = noise(vUv * noiseFreq + vec2(u_time * noiseSpeed, -u_time * noiseSpeed * 0.5));
         // Noise intensity stronger towards the center and affected by intensity/bass
-        float noiseIntensityFactor = (u_isBomb ? 0.1 : 1.0) * pow(max(0.0, 1.0 - dist * 1.5), 2.0) * (${BULLET_SHADER_NOISE_INTENSITY_BASE.toFixed(1)} + u_intensity * ${BULLET_SHADER_NOISE_INTENSITY_FACTOR.toFixed(1)}) * (0.5 + u_bass * ${BULLET_SHADER_NOISE_INTENSITY_BASS.toFixed(1)});
+        float noiseIntensityFactor = pow(max(0.0, 1.0 - dist * 1.5), 2.0) * (${BULLET_SHADER_NOISE_INTENSITY_BASE.toFixed(1)} + u_intensity * ${BULLET_SHADER_NOISE_INTENSITY_FACTOR.toFixed(1)}) * (0.5 + u_bass * ${BULLET_SHADER_NOISE_INTENSITY_BASS.toFixed(1)});
         vec3 noiseColor = vec3(noiseVal * noiseIntensityFactor);
 
         // Combine base color with effects
         vec3 finalColor = u_color;
-        finalColor += vec3(pulse * (u_isBomb ? 1.2 : 1.8)); // Adjust pulse brightness
+        finalColor += vec3(pulse * 1.8); // Additive pulse brightness
         finalColor += noiseColor * vec3(1.1, 1.1, 1.2); // Modulate noise color slightly
 
         // Calculate final opacity based on edge fade and intensity
-        float opacity = edgeFactor * (u_isBomb ? 0.85 : (${BULLET_SHADER_OPACITY_BASE.toFixed(2)} + u_intensity * ${BULLET_SHADER_OPACITY_INTENSITY.toFixed(2)})); // Bombs slightly more opaque
+        float opacity = edgeFactor * (${BULLET_SHADER_OPACITY_BASE.toFixed(2)} + u_intensity * ${BULLET_SHADER_OPACITY_INTENSITY.toFixed(2)});
 
         gl_FragColor = vec4(finalColor, opacity);
     }
@@ -99,53 +96,36 @@ const bulletFragmentShader = `
 
 
 // --- Bullet Spawning ---
-export function spawnBullet(spawnConfig = {}) { // Default to empty object
-    const { boss, player, scene, difficultyFactor, settings, camera } = state;
-    const { overallIntensity: intensity, bass, lowMid, highMid, treble, average } = state.audioData || {}; // Use state audio data, default if missing
+export function spawnBullet(spawnConfig) {
+    const { boss, player, scene, difficultyFactor, settings } = state;
+    const { overallIntensity: intensity, bass, lowMid, highMid, treble, average } = state.audioData; // Use state audio data
 
-    const isBomb = spawnConfig.type === 'bomb';
-
-    if (!isBomb && (!boss || !boss.geometry || !boss.geometry.boundingSphere)) {
-        console.warn("Cannot spawn bullet: Boss or its geometry not ready.");
-        return;
-    }
-    if (!scene || !camera) {
-        console.warn("Cannot spawn bullet/bomb: Scene or camera not ready.");
+    if (!boss || !boss.geometry.boundingSphere) {
+         console.warn("Cannot spawn bullet: Boss or its geometry not ready.");
         return;
     }
 
     const densitySpawnMultiplier = settings.bulletDensity;
     const difficultyMultiplier = 1.0 + difficultyFactor * 1.2; // General difficulty influence
 
-    let bulletSize, bulletColor, damage;
+    // --- Calculate Bullet Size ---
+    const sizeDifficultyBonus = difficultyFactor * BULLET_SIZE_DIFFICULTY_BONUS;
+    const minBulletSize = (BULLET_SIZE_MIN_BASE + sizeDifficultyBonus) * densitySpawnMultiplier;
+    const maxBulletSize = (BULLET_SIZE_MAX_BASE + sizeDifficultyBonus * 1.5) * densitySpawnMultiplier;
+    const bulletSize = THREE.MathUtils.lerp(minBulletSize, maxBulletSize,
+        bass * 0.4 + lowMid * 0.4 + intensity * 0.2 // Weighted size based on audio
+    );
 
-    if (isBomb) {
-        // Use imported constants directly
-        bulletSize = PROXIMITY_BOMB_SIZE;
-        bulletColor = new THREE.Color(PROXIMITY_BOMB_COLOR);
-        damage = PROXIMITY_BOMB_DAMAGE + Math.floor(difficultyFactor * 5); // Add some difficulty scaling
-    } else {
-        // --- Calculate Bullet Size (Normal Bullets) ---
-        const sizeDifficultyBonus = difficultyFactor * BULLET_SIZE_DIFFICULTY_BONUS;
-        const minBulletSize = (BULLET_SIZE_MIN_BASE + sizeDifficultyBonus) * densitySpawnMultiplier;
-        const maxBulletSize = (BULLET_SIZE_MAX_BASE + sizeDifficultyBonus * 1.5) * densitySpawnMultiplier;
-        bulletSize = THREE.MathUtils.lerp(minBulletSize, maxBulletSize,
-            (bass || 0) * 0.4 + (lowMid || 0) * 0.4 + (intensity || 0) * 0.2 // Weighted size based on audio
-        );
-
-        // --- Calculate Bullet Color (Normal Bullets) ---
-        const hueVariance = 0.18;
-        const hue = 0.0 + ((treble || 0) - (bass || 0)) * hueVariance; // Shift hue based on treble/bass balance
-        const saturation = 0.75 + ((lowMid || 0) + (highMid || 0)) * 0.25;
-        const lightness = 0.5 + (average || 0) * 0.15 + (intensity || 0) * 0.1;
-        bulletColor = new THREE.Color().setHSL(
-            (hue + 1.0) % 1.0, // Ensure hue wraps around
-            Math.min(1.0, saturation),
-            Math.min(1.0, lightness)
-        );
-
-        damage = 5 + Math.floor((intensity || 0) * 5 + (bass || 0) * 5 + (lowMid || 0) * 3) + Math.floor(difficultyFactor * 4);
-    }
+    // --- Calculate Bullet Color ---
+    const hueVariance = 0.18;
+    const hue = 0.0 + (treble - bass) * hueVariance; // Shift hue based on treble/bass balance
+    const saturation = 0.75 + (lowMid + highMid) * 0.25;
+    const lightness = 0.5 + average * 0.15 + intensity * 0.1;
+    const bulletColor = new THREE.Color().setHSL(
+        (hue + 1.0) % 1.0, // Ensure hue wraps around
+        Math.min(1.0, saturation),
+        Math.min(1.0, lightness)
+    );
 
     // --- Create Geometry and Material ---
     const bulletGeometry = new THREE.CircleGeometry(bulletSize, 16); // Use calculated size
@@ -153,10 +133,9 @@ export function spawnBullet(spawnConfig = {}) { // Default to empty object
         uniforms: {
             u_color: { value: bulletColor },
             u_time: { value: performance.now() / 1000 }, // Initial time
-            u_intensity: { value: intensity || 0 },
-            u_bass: { value: bass || 0 },
-            u_treble: { value: treble || 0 },
-            u_isBomb: { value: isBomb } // Add bomb uniform
+            u_intensity: { value: intensity },
+            u_bass: { value: bass },
+            u_treble: { value: treble }
         },
         vertexShader: bulletVertexShader,
         fragmentShader: bulletFragmentShader,
@@ -166,73 +145,57 @@ export function spawnBullet(spawnConfig = {}) { // Default to empty object
 
     const bullet = new THREE.Mesh(bulletGeometry, bulletMaterial);
 
-    // --- Calculate Position & Direction ---
-    let finalSpeed;
+    // --- Calculate Position ---
+    bullet.position.copy(boss.position);
+    const scaledOffsetY = (spawnConfig.offsetY !== undefined ? spawnConfig.offsetY : (-boss.geometry.boundingSphere.radius * 0.9)) * boss.scale.y;
+    const scaledOffsetX = (spawnConfig.offsetX || 0) * boss.scale.x;
+    bullet.position.x += scaledOffsetX;
+    bullet.position.y += scaledOffsetY;
+
+    // --- Calculate Direction ---
     let direction;
-
-    if (isBomb) {
-        // Position bomb at top of screen above target X
-        bullet.position.x = spawnConfig.targetX || 0; // Target player's X
-        bullet.position.y = camera.top + bulletSize; // Spawn above screen
-        bullet.position.z = 0;
-
-        direction = new THREE.Vector3(0, -1, 0); // Straight down
-        // Use imported constant
-        finalSpeed = PROXIMITY_BOMB_SPEED * (1.0 + difficultyFactor * 0.2); // Slightly faster with difficulty
-
-    } else {
-        // --- Calculate Position (Normal Bullets) ---
-        bullet.position.copy(boss.position);
-        const scaledOffsetY = (spawnConfig.offsetY !== undefined ? spawnConfig.offsetY : (-boss.geometry.boundingSphere.radius * 0.9)) * boss.scale.y;
-        const scaledOffsetX = (spawnConfig.offsetX || 0) * boss.scale.x;
-        bullet.position.x += scaledOffsetX;
-        bullet.position.y += scaledOffsetY;
-
-        // --- Calculate Direction (Normal Bullets) ---
-        if (spawnConfig.targetPlayer && player) {
-            direction = new THREE.Vector3().subVectors(player.position, bullet.position);
-            if (direction.lengthSq() > 0.001) { // Avoid normalizing zero vector
-                direction.normalize();
-                // Apply inaccuracy based on audio, difficulty, and randomness
-                const inaccuracyFactor = ((intensity || 0) * 0.6 + (treble || 0) * 0.4) * Math.pow(difficultyFactor, 1.3) * (Math.PI / 9);
-                const inaccuracyAngle = (Math.random() - 0.5) * inaccuracyFactor;
-                direction.applyAxisAngle(new THREE.Vector3(0, 0, 1), inaccuracyAngle);
-            } else {
-                direction = new THREE.Vector3(0, -1, 0); // Default downwards if player is exactly at spawn
-            }
+    if (spawnConfig.targetPlayer && player) {
+        direction = new THREE.Vector3().subVectors(player.position, bullet.position);
+        if (direction.lengthSq() > 0.001) { // Avoid normalizing zero vector
+            direction.normalize();
+            // Apply inaccuracy based on audio, difficulty, and randomness
+            const inaccuracyFactor = (intensity * 0.6 + treble * 0.4) * Math.pow(difficultyFactor, 1.3) * (Math.PI / 9);
+            const inaccuracyAngle = (seededRandom() - 0.5) * inaccuracyFactor; // USE SEEDED RANDOM
+            direction.applyAxisAngle(new THREE.Vector3(0, 0, 1), inaccuracyAngle);
         } else {
-            // Use provided direction or default downwards
-            direction = spawnConfig.direction ? spawnConfig.direction.clone().normalize() : new THREE.Vector3(0, -1, 0);
+            direction = new THREE.Vector3(0, -1, 0); // Default downwards if player is exactly at spawn
         }
-
-        // Apply spread if specified
-        if (spawnConfig.spread) {
-            // Reduce spread slightly with difficulty
-            const spreadFactor = Math.max(0.3, 1.0 - difficultyFactor * 0.3);
-            // Modulate spread by audio and randomness
-            const spreadAngle = (Math.random() - 0.5) * spawnConfig.spread * spreadFactor * (1 + (intensity || 0) * 0.3 + (highMid || 0) * 0.3);
-            direction.applyAxisAngle(new THREE.Vector3(0, 0, 1), spreadAngle);
-        }
-        // Apply fixed angle offset if specified
-        if (spawnConfig.angleOffset) {
-            direction.applyAxisAngle(new THREE.Vector3(0, 0, 1), spawnConfig.angleOffset);
-        }
-
-        // --- Calculate Speed (Normal Bullets) ---
-        const speedVariation = (intensity || 0) * BULLET_SPEED_INTENSITY_FACTOR + (highMid || 0) * BULLET_SPEED_HIGHMID_FACTOR;
-        const difficultySpeedBonus = difficultyFactor * BULLET_SPEED_DIFFICULTY_FACTOR;
-        // Adjust speed slightly based on density setting
-        const densitySpeedFactor = 1.0 + (settings.bulletDensity - 1.0) * BULLET_SPEED_DENSITY_FACTOR;
-        finalSpeed = (BULLET_BASE_SPEED + speedVariation + difficultySpeedBonus + (spawnConfig.speedBonus || 0)) * densitySpeedFactor;
+    } else {
+        // Use provided direction or default downwards
+        direction = spawnConfig.direction ? spawnConfig.direction.clone().normalize() : new THREE.Vector3(0, -1, 0);
     }
+
+    // Apply spread if specified
+    if (spawnConfig.spread) {
+        // Reduce spread slightly with difficulty
+        const spreadFactor = Math.max(0.3, 1.0 - difficultyFactor * 0.3);
+        // Modulate spread by audio and randomness
+        const spreadAngle = (seededRandom() - 0.5) * spawnConfig.spread * spreadFactor * (1 + intensity * 0.3 + highMid * 0.3); // USE SEEDED RANDOM
+        direction.applyAxisAngle(new THREE.Vector3(0, 0, 1), spreadAngle);
+    }
+    // Apply fixed angle offset if specified
+    if (spawnConfig.angleOffset) {
+        direction.applyAxisAngle(new THREE.Vector3(0, 0, 1), spawnConfig.angleOffset);
+    }
+
+    // --- Calculate Speed ---
+    const speedVariation = intensity * BULLET_SPEED_INTENSITY_FACTOR + highMid * BULLET_SPEED_HIGHMID_FACTOR;
+    const difficultySpeedBonus = difficultyFactor * BULLET_SPEED_DIFFICULTY_FACTOR;
+    // Adjust speed slightly based on density setting
+    const densitySpeedFactor = 1.0 + (settings.bulletDensity - 1.0) * BULLET_SPEED_DENSITY_FACTOR;
+    const finalSpeed = (BULLET_BASE_SPEED + speedVariation + difficultySpeedBonus + (spawnConfig.speedBonus || 0)) * densitySpeedFactor;
 
     // --- Store Data and Add to Scene ---
     bullet.userData = {
         velocity: direction.multiplyScalar(finalSpeed),
         spawnTime: performance.now(),
-        damage: damage,
-        radius: bulletSize, // Store radius for collision
-        isBomb: isBomb
+        damage: 5 + Math.floor(intensity * 5 + bass * 5 + lowMid * 3) + Math.floor(difficultyFactor * 4),
+        radius: bulletSize // Store radius for collision
     };
 
     state.bullets.push(bullet); // Add to the global bullets array in state
@@ -274,21 +237,21 @@ export function updateBullets(deltaTime, elapsedTime) {
         });
 
         if (possibleNextPatterns.length > 0) {
-            const nextPatternMeta = possibleNextPatterns[Math.floor(Math.random() * possibleNextPatterns.length)];
+            const nextPatternMeta = possibleNextPatterns[Math.floor(seededRandom() * possibleNextPatterns.length)]; // USE SEEDED RANDOM
             state.currentBulletPattern = nextPatternMeta.name;
             console.log(`Time: ${elapsedTime.toFixed(1)}s, Diff: ${difficultyFactor.toFixed(2)}, EffPatternDiff: ${effectiveDifficultyForPatterns.toFixed(2)}, Int: ${intensity.toFixed(2)}, Pattern: ${state.currentBulletPattern}`);
             state.lastPatternChangeTime = elapsedTime;
             // Reset pattern-specific state if necessary
             if (state.currentBulletPattern === 'spiralOut') state.spiralAngle = 0;
-            if (state.currentBulletPattern === 'wallSweep') state.wallDirection = Math.random() > 0.5 ? 1 : -1;
+            if (state.currentBulletPattern === 'wallSweep') state.wallDirection = seededRandom() > 0.5 ? 1 : -1; // USE SEEDED RANDOM
             // if (state.currentBulletPattern === 'wave') { /* reset wave state if needed */ }
         } else {
             // Fallback if no suitable pattern found
             const fallbackPattern = enabledPatternNames.includes('randomSpread') ? 'randomSpread' : enabledPatternNames[0];
             if (fallbackPattern && state.currentBulletPattern !== fallbackPattern) {
-                state.currentBulletPattern = fallbackPattern;
-                console.log(`Time: ${elapsedTime.toFixed(1)}s, Falling back to pattern: ${state.currentBulletPattern}`);
-                state.lastPatternChangeTime = elapsedTime;
+                 state.currentBulletPattern = fallbackPattern;
+                 console.log(`Time: ${elapsedTime.toFixed(1)}s, Falling back to pattern: ${state.currentBulletPattern}`);
+                 state.lastPatternChangeTime = elapsedTime;
             }
         }
     }
@@ -312,12 +275,12 @@ export function updateBullets(deltaTime, elapsedTime) {
     if (activePatternMeta) {
         const audioTriggerThreshold = 0.08; // Minimum time between audio-triggered spawns
         const randomTriggerFactor = (0.5 - difficultyFactor * 0.3); // Probability factor
-        if (activePatternMeta.requires === 'bass' && bass > 0.7 && timeSinceLastSpawn > audioTriggerThreshold && Math.random() > randomTriggerFactor) {
-            shouldSpawn = true;
-        } else if (activePatternMeta.requires === 'mid' && (lowMid > 0.6 || highMid > 0.5) && timeSinceLastSpawn > audioTriggerThreshold && Math.random() > (randomTriggerFactor + 0.1)) { // Slightly less likely than bass
-            shouldSpawn = true;
-        } else if (state.currentBulletPattern === 'shotgun' && intensity > 0.6 && timeSinceLastSpawn > 0.25 && Math.random() > 0.3) { // Shotgun needs a small cooldown
-            shouldSpawn = true;
+        if (activePatternMeta.requires === 'bass' && bass > 0.7 && timeSinceLastSpawn > audioTriggerThreshold && seededRandom() > randomTriggerFactor) { // USE SEEDED RANDOM
+             shouldSpawn = true;
+        } else if (activePatternMeta.requires === 'mid' && (lowMid > 0.6 || highMid > 0.5) && timeSinceLastSpawn > audioTriggerThreshold && seededRandom() > (randomTriggerFactor + 0.1)) { // Slightly less likely than bass // USE SEEDED RANDOM
+             shouldSpawn = true;
+        } else if (state.currentBulletPattern === 'shotgun' && intensity > 0.6 && timeSinceLastSpawn > 0.25 && seededRandom() > 0.3) { // Shotgun needs a small cooldown // USE SEEDED RANDOM
+             shouldSpawn = true;
         }
     }
 
@@ -326,17 +289,17 @@ export function updateBullets(deltaTime, elapsedTime) {
 
     // Execute spawn if conditions met
     if (shouldSpawn && bullets.length < MAX_BULLETS && enabledPatternNames.length > 0) {
-        // Ensure the current pattern is actually enabled before executing
+         // Ensure the current pattern is actually enabled before executing
         if (enabledPatternNames.includes(state.currentBulletPattern)) {
-            executeBulletPattern(state.currentBulletPattern, elapsedTime); // Pass elapsedTime for pattern logic
-            state.lastBulletSpawnTime = elapsedTime;
+             executeBulletPattern(state.currentBulletPattern, elapsedTime); // Pass elapsedTime for pattern logic
+             state.lastBulletSpawnTime = elapsedTime;
         } else if (enabledPatternNames.length > 0) {
-            // Switch to a random enabled pattern if the current one got disabled
-            state.currentBulletPattern = enabledPatternNames[Math.floor(Math.random() * enabledPatternNames.length)];
-            console.warn("Current pattern was disabled, switching randomly to:", state.currentBulletPattern);
-            state.lastPatternChangeTime = elapsedTime; // Treat as a pattern change
-            executeBulletPattern(state.currentBulletPattern, elapsedTime);
-            state.lastBulletSpawnTime = elapsedTime;
+             // Switch to a random enabled pattern if the current one got disabled
+             state.currentBulletPattern = enabledPatternNames[Math.floor(seededRandom() * enabledPatternNames.length)]; // USE SEEDED RANDOM
+             console.warn("Current pattern was disabled, switching randomly to:", state.currentBulletPattern);
+             state.lastPatternChangeTime = elapsedTime; // Treat as a pattern change
+             executeBulletPattern(state.currentBulletPattern, elapsedTime);
+             state.lastBulletSpawnTime = elapsedTime;
         }
     }
 
@@ -364,10 +327,10 @@ export function updateBullets(deltaTime, elapsedTime) {
 
         // Update shader uniforms if it's a ShaderMaterial
         if (bullet.material instanceof THREE.ShaderMaterial && bullet.material.uniforms) {
-            bullet.material.uniforms.u_time.value = currentTime;
-            bullet.material.uniforms.u_intensity.value = intensity || 0;
-            bullet.material.uniforms.u_bass.value = bass || 0;
-            bullet.material.uniforms.u_treble.value = treble || 0;
+             bullet.material.uniforms.u_time.value = currentTime;
+             bullet.material.uniforms.u_intensity.value = intensity;
+             bullet.material.uniforms.u_bass.value = bass;
+             bullet.material.uniforms.u_treble.value = treble;
         }
 
         // Remove bullet if it's off-screen
@@ -375,14 +338,14 @@ export function updateBullets(deltaTime, elapsedTime) {
             bullet.position.y > removeY || bullet.position.y < removeYneg)
         {
             // Dispose of resources
-            if (bullet.material.uniforms) {
-                Object.values(bullet.material.uniforms).forEach(uniform => {
-                    // Check if uniform value has a dispose method (like textures)
-                    if (uniform.value && typeof uniform.value.dispose === 'function') {
-                        uniform.value.dispose();
-                    }
-                });
-            }
+             if (bullet.material.uniforms) {
+                 Object.values(bullet.material.uniforms).forEach(uniform => {
+                     // Check if uniform value has a dispose method (like textures)
+                     if (uniform.value && typeof uniform.value.dispose === 'function') {
+                         uniform.value.dispose();
+                     }
+                 });
+             }
             if (bullet.parent) scene.remove(bullet);
             if (bullet.geometry) bullet.geometry.dispose();
             if (bullet.material) bullet.material.dispose();
@@ -421,25 +384,25 @@ function executeBulletPattern(patternName, elapsedTime) {
             for (let i = 0; i < bulletsToSpawn; i++) {
                 spawnBullet({
                     targetPlayer: false, // Not targeted
-                    direction: new THREE.Vector3(Math.random() - 0.5, -1, 0), // Random direction downwards
+                    direction: new THREE.Vector3(seededRandom() - 0.5, -1, 0), // Random direction downwards // USE SEEDED RANDOM
                     spread: Math.PI / 1.4 // Wide spread angle
                 });
             }
             break;
 
         case 'targetedStream':
-            bulletsToSpawn = Math.floor((1 + intensity * 1.5) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
-            bulletsToSpawn = Math.max(1, bulletsToSpawn);
-            // Narrower spread influenced by intensity, difficulty, complexity
-            const streamSpread = Math.PI / (6 + intensity * 7 + difficultyFactor * 4 * complexityMultiplier);
-            const streamSpeedBonus = (0.4 + intensity * 0.6 + highMid * 0.5) * (1.0 + difficultyFactor * 0.4);
-            for (let i = 0; i < bulletsToSpawn; i++) {
-                spawnBullet({
-                    targetPlayer: true, // Aim towards player
-                    spread: streamSpread, // Apply narrow spread
-                    speedBonus: streamSpeedBonus // Faster bullets
-                });
-            }
+             bulletsToSpawn = Math.floor((1 + intensity * 1.5) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
+             bulletsToSpawn = Math.max(1, bulletsToSpawn);
+             // Narrower spread influenced by intensity, difficulty, complexity
+             const streamSpread = Math.PI / (6 + intensity * 7 + difficultyFactor * 4 * complexityMultiplier);
+             const streamSpeedBonus = (0.4 + intensity * 0.6 + highMid * 0.5) * (1.0 + difficultyFactor * 0.4);
+             for (let i = 0; i < bulletsToSpawn; i++) {
+                 spawnBullet({
+                     targetPlayer: true, // Aim towards player
+                     spread: streamSpread, // Apply narrow spread
+                     speedBonus: streamSpeedBonus // Faster bullets
+                 });
+             }
             break;
 
         case 'spiralOut':
@@ -460,34 +423,34 @@ function executeBulletPattern(patternName, elapsedTime) {
                 });
             }
             // Update spiral angle for next frame, considering deltaTime
-            const deltaTime = (performance.now() - state.lastFrameTime) / 1000; // Get delta time from state
-            state.spiralAngle += spiralSpeed * (deltaTime * 60); // Update angle based on frame time
-            state.spiralAngle %= (Math.PI * 2); // Keep angle within 0-2PI
+             const deltaTime = (performance.now() - state.lastFrameTime) / 1000; // Get delta time from state
+             state.spiralAngle += spiralSpeed * (deltaTime * 60); // Update angle based on frame time
+             state.spiralAngle %= (Math.PI * 2); // Keep angle within 0-2PI
             break;
 
         case 'wallSweep':
-            bulletsToSpawn = Math.floor((4 + Math.floor(intensity * 6 + lowMid * 4)) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
-            bulletsToSpawn = Math.max(3, bulletsToSpawn);
-            const wallWidth = frustumWidth * (0.8 + intensity * 0.15); // Wall width based on screen
-            const wallOffsetY = -0.5 * boss.scale.y; // Spawn lower
-            const wallSpeedBonus = -1.0 + difficultyFactor * 0.5; // Slower bullets
-            for (let i = 0; i < bulletsToSpawn; i++) {
-                const fraction = (bulletsToSpawn <= 1) ? 0.5 : i / (bulletsToSpawn - 1); // Position across the wall
-                const offsetX = (-wallWidth / 2 + fraction * wallWidth);
-                // Slight horizontal drift influenced by direction, difficulty, complexity
-                const driftFactor = state.wallDirection * (0.08 + difficultyFactor * 0.15 * complexityMultiplier);
-                const direction = new THREE.Vector3(driftFactor, -1, 0).normalize();
-                spawnBullet({
-                    offsetX: offsetX,
-                    ofTypeY: wallOffsetY,
-                    direction: direction,
-                    speedBonus: wallSpeedBonus
-                });
-            }
-            // Chance to reverse direction increases with difficulty/complexity
-            if (Math.random() < (0.03 + difficultyFactor * 0.05 * complexityMultiplier)) {
-                state.wallDirection *= -1;
-            }
+             bulletsToSpawn = Math.floor((4 + Math.floor(intensity * 6 + lowMid * 4)) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
+             bulletsToSpawn = Math.max(3, bulletsToSpawn);
+             const wallWidth = frustumWidth * (0.8 + intensity * 0.15); // Wall width based on screen
+             const wallOffsetY = -0.5 * boss.scale.y; // Spawn lower
+             const wallSpeedBonus = -1.0 + difficultyFactor * 0.5; // Slower bullets
+             for (let i = 0; i < bulletsToSpawn; i++) {
+                 const fraction = (bulletsToSpawn <= 1) ? 0.5 : i / (bulletsToSpawn - 1); // Position across the wall
+                 const offsetX = (-wallWidth / 2 + fraction * wallWidth);
+                 // Slight horizontal drift influenced by direction, difficulty, complexity
+                 const driftFactor = state.wallDirection * (0.08 + difficultyFactor * 0.15 * complexityMultiplier);
+                 const direction = new THREE.Vector3(driftFactor, -1, 0).normalize();
+                 spawnBullet({
+                     offsetX: offsetX,
+                     offsetY: wallOffsetY,
+                     direction: direction,
+                     speedBonus: wallSpeedBonus
+                 });
+             }
+             // Chance to reverse direction increases with difficulty/complexity
+             if (seededRandom() < (0.03 + difficultyFactor * 0.05 * complexityMultiplier)) { // USE SEEDED RANDOM
+                 state.wallDirection *= -1;
+             }
             break;
 
         case 'bassPulse':
@@ -510,27 +473,27 @@ function executeBulletPattern(patternName, elapsedTime) {
             break;
 
         case 'midBurst':
-            if (lowMid < 0.5 && highMid < 0.4) break; // Trigger on mid frequencies
-            bulletsToSpawn = Math.floor((2 + Math.floor(lowMid * 4 + highMid * 3)) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
-            bulletsToSpawn = Math.max(2, bulletsToSpawn);
-            const burstSpread = Math.PI / (2.5 + difficultyFactor * 2 * complexityMultiplier); // Moderate spread
-            const burstSpeedBonus = 0.2 + lowMid * 0.5 + highMid * 0.3; // Moderate speed bonus
-            const burstOffsetY = -boss.geometry.boundingSphere.radius * 0.5 * boss.scale.y; // Spawn slightly lower
-            for(let i = 0; i < bulletsToSpawn; i++) {
-                // Angle offset based on bullet index and spread
-                const angleOffset = (bulletsToSpawn > 1 ? (i / (bulletsToSpawn - 1)) - 0.5 : 0) * burstSpread;
-                spawnBullet({
-                    targetPlayer: false, // Not targeted
-                    direction: new THREE.Vector3(0, -1, 0), // Base direction downwards
-                    angleOffset: angleOffset, // Apply calculated angle offset
-                    offsetY: burstOffsetY,
-                    speedBonus: burstSpeedBonus
-                });
-            }
-            shakeCamera((lowMid * 0.03 + highMid * 0.02), 80); // Smaller camera shake
-            break;
+             if (lowMid < 0.5 && highMid < 0.4) break; // Trigger on mid frequencies
+             bulletsToSpawn = Math.floor((2 + Math.floor(lowMid * 4 + highMid * 3)) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
+             bulletsToSpawn = Math.max(2, bulletsToSpawn);
+             const burstSpread = Math.PI / (2.5 + difficultyFactor * 2 * complexityMultiplier); // Moderate spread
+             const burstSpeedBonus = 0.2 + lowMid * 0.5 + highMid * 0.3; // Moderate speed bonus
+             const burstOffsetY = -boss.geometry.boundingSphere.radius * 0.5 * boss.scale.y; // Spawn slightly lower
+             for(let i = 0; i < bulletsToSpawn; i++) {
+                 // Angle offset based on bullet index and spread
+                 const angleOffset = (bulletsToSpawn > 1 ? (i / (bulletsToSpawn - 1)) - 0.5 : 0) * burstSpread;
+                 spawnBullet({
+                     targetPlayer: false, // Not targeted
+                     direction: new THREE.Vector3(0, -1, 0), // Base direction downwards
+                     angleOffset: angleOffset, // Apply calculated angle offset
+                     offsetY: burstOffsetY,
+                     speedBonus: burstSpeedBonus
+                 });
+             }
+             shakeCamera((lowMid * 0.03 + highMid * 0.02), 80); // Smaller camera shake
+             break;
 
-        case 'crossfire':
+         case 'crossfire':
             bulletsToSpawn = Math.floor((2 + Math.floor(intensity * 3 + highMid * 3)) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
             bulletsToSpawn = Math.max(2, Math.min(10, bulletsToSpawn)); // Cap number of bullets
             const crossOffsetY = -0.2 * boss.scale.y; // Spawn slightly below center
@@ -538,14 +501,14 @@ function executeBulletPattern(patternName, elapsedTime) {
             const crossWidth = frustumWidth * (0.4 + lowMid * 0.3); // Spawn width based on screen/mids
             for (let i = 0; i < bulletsToSpawn; i++) {
                 const side = (i % 2 === 0) ? 1 : -1; // Alternate sides
-                const offsetX = side * crossWidth * (0.8 + Math.random() * 0.4); // Randomize horizontal position slightly
+                const offsetX = side * crossWidth * (0.8 + seededRandom() * 0.4); // Randomize horizontal position slightly // USE SEEDED RANDOM
                 // Aim slightly towards player's X, randomized
-                const targetX = state.player ? state.player.position.x * (0.5 + Math.random() * 0.4) : 0;
+                const targetX = state.player ? state.player.position.x * (0.5 + seededRandom() * 0.4) : 0; // USE SEEDED RANDOM
                 const targetY = state.player ? state.player.position.y : camera.bottom; // Aim towards player Y or bottom
                 const direction = new THREE.Vector3(targetX - offsetX, targetY - (boss.position.y + crossOffsetY), 0).normalize();
                 spawnBullet({
                     offsetX: offsetX,
-                    ofTypeY: crossOffsetY,
+                    offsetY: crossOffsetY,
                     direction: direction,
                     speedBonus: crossSpeedBonus
                 });
@@ -571,7 +534,7 @@ function executeBulletPattern(patternName, elapsedTime) {
                 const direction = new THREE.Vector3(Math.sin(waveAngle), -Math.cos(waveAngle), 0).normalize();
                 spawnBullet({
                     offsetX: baseX,
-                    ofTypeY: waveOffsetY,
+                    offsetY: waveOffsetY,
                     direction: direction,
                     speedBonus: waveSpeedBonus
                 });
@@ -585,18 +548,18 @@ function executeBulletPattern(patternName, elapsedTime) {
             const shotgunSpread = Math.PI / (8 + difficultyFactor * 4 * complexityMultiplier);
             const shotgunSpeedBonus = 1.0 + intensity * 1.0 + difficultyFactor * 0.6; // Faster bullets
             const shotgunOffsetY = -boss.geometry.boundingSphere.radius * 0.3 * boss.scale.y; // Spawn slightly lower
-            for (let i = 0; i < bulletsToSpawn; i++) {
-                spawnBullet({
-                    targetPlayer: true, // Aim towards player
-                    // Randomize spread slightly per bullet
-                    spread: shotgunSpread * (0.8 + Math.random() * 0.4),
-                    ofTypeY: shotgunOffsetY,
-                    // Randomize speed slightly per bullet
-                    speedBonus: shotgunSpeedBonus * (0.9 + Math.random() * 0.2)
-                });
-            }
-            shakeCamera((bass * 0.05 + lowMid * 0.03), 90); // Medium camera shake
-            break;
+             for (let i = 0; i < bulletsToSpawn; i++) {
+                 spawnBullet({
+                     targetPlayer: true, // Aim towards player
+                     // Randomize spread slightly per bullet
+                     spread: shotgunSpread * (0.8 + seededRandom() * 0.4), // USE SEEDED RANDOM
+                     offsetY: shotgunOffsetY,
+                     // Randomize speed slightly per bullet
+                     speedBonus: shotgunSpeedBonus * (0.9 + seededRandom() * 0.2) // USE SEEDED RANDOM
+                 });
+             }
+             shakeCamera((bass * 0.05 + lowMid * 0.03), 90); // Medium camera shake
+             break;
 
 
         default:
@@ -608,13 +571,12 @@ function executeBulletPattern(patternName, elapsedTime) {
 
 // --- Bullet Collision Check ---
 export function checkBulletCollisions() {
-    const { player, playerHealth, bullets } = state;
-    if (!player || !player.visible || playerHealth <= 0) return false; // No collision if player dead/invisible
+    const { player, playerHealth, bullets, replayMode } = state;
+    // Skip collision checks entirely in replay mode
+    if (replayMode || !player || !player.visible || playerHealth <= 0) return 0;
 
-    // Use imported PLAYER_RADIUS
-    const playerRadius = PLAYER_RADIUS;
+    const playerRadius = state.settings.PLAYER_RADIUS ?? 0.15; // Use configured radius
     const playerCenter = player.position;
-    let hitDetected = false;
 
     for (let i = bullets.length - 1; i >= 0; i--) {
         const bullet = bullets[i];
@@ -622,40 +584,32 @@ export function checkBulletCollisions() {
         const bulletRadius = (bullet.userData && typeof bullet.userData.radius === 'number') ? bullet.userData.radius : 0.1;
         const bulletCenter = bullet.position;
 
-        // Flatten Z for 2D collision check
-        const distanceSq = playerCenter.clone().setZ(0).distanceToSquared(bulletCenter.clone().setZ(0));
+        const distanceSq = playerCenter.distanceToSquared(bulletCenter);
         const radiiSumSq = Math.pow(playerRadius + bulletRadius, 2);
 
         if (distanceSq <= radiiSumSq) {
             // Collision detected!
             const damage = (bullet.userData && typeof bullet.userData.damage === 'number') ? bullet.userData.damage : 5; // Get damage
             // applyDamage is handled in game.js to modify state
-            hitDetected = true; // Signal that a hit occurred this frame
+            // hitDetected = true; // Not needed as we return damage immediately
 
-            const source = bullet.userData.isBomb ? 'bomb' : 'bullet';
             // Clean up the collided bullet
-            if (bullet.material.uniforms) {
-                Object.values(bullet.material.uniforms).forEach(uniform => {
-                    if (uniform.value && typeof uniform.value.dispose === 'function') {
-                        uniform.value.dispose();
-                    }
-                });
-            }
+             if (bullet.material.uniforms) {
+                 Object.values(bullet.material.uniforms).forEach(uniform => {
+                     if (uniform.value && typeof uniform.value.dispose === 'function') {
+                         uniform.value.dispose();
+                     }
+                 });
+             }
             if (bullet.parent) state.scene.remove(bullet);
             if (bullet.geometry) bullet.geometry.dispose();
             if (bullet.material) bullet.material.dispose();
             bullets.splice(i, 1); // Remove from state array
 
-            // No need to check further bullets against the player in this frame if one hit
-            // (Can change if piercing bullets are added)
-            // However, we *do* need to return the damage amount.
-            // Let game.js handle applying damage based on this return.
-            return { damage: damage, source: source }; // Return damage and source
+             return damage; // Return damage amount for the first hit detected
         }
     }
     return 0; // No collision detected this frame
-
-
 }
 
 export function cleanupBullets() {

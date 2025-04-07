@@ -2,7 +2,29 @@
 import * as THREE from 'three';
 import { originalCameraPos, state } from './game.js'; // Access game state
 
+// --- Simple Seeded Pseudo-Random Number Generator (LCG) ---
+// Source: https://stackoverflow.com/a/19303725/1481690 (slightly modified)
+let _seed = 1; // Default seed
+
+export function setSeed(seed) {
+    _seed = seed;
+    // console.log("PRNG Seed set to:", _seed);
+}
+
+export function seededRandom() {
+    // LCG parameters (these can be tweaked, common values used here)
+    const a = 1664525;
+    const c = 1013904223;
+    const m = Math.pow(2, 32); // 2^32
+
+    _seed = (a * _seed + c) % m;
+    return _seed / m; // Return value between 0 (inclusive) and 1 (exclusive)
+}
+// --- End PRNG ---
+
 export function shakeCamera(intensity, duration) {
+    // Don't shake camera during replay
+    if (state.replayMode) return;
     if (duration > 0 && (intensity >= state.cameraShakeIntensity || performance.now() > state.cameraShakeStartTime + state.cameraShakeDuration)) {
         state.cameraShakeIntensity = intensity;
         state.cameraShakeDuration = duration;
@@ -23,8 +45,8 @@ export function applyCameraShake(currentTime) {
             const remainingRatio = 1 - (elapsedShakeTime / state.cameraShakeDuration);
             // Use a smoother falloff (e.g., quadratic)
             const currentShakeIntensity = state.cameraShakeIntensity * remainingRatio * remainingRatio;
-            const shakeOffsetX = (Math.random() - 0.5) * currentShakeIntensity * 2;
-            const shakeOffsetY = (Math.random() - 0.5) * currentShakeIntensity * 2;
+            const shakeOffsetX = (seededRandom() - 0.5) * currentShakeIntensity * 2;
+            const shakeOffsetY = (seededRandom() - 0.5) * currentShakeIntensity * 2;
             state.camera.position.x = originalCameraPos.x + shakeOffsetX;
             state.camera.position.y = originalCameraPos.y + shakeOffsetY;
         } else {

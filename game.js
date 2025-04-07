@@ -57,16 +57,20 @@ export const state = {
     currentBulletPattern: CONFIG.availablePatterns.find(p => p.enabled)?.name || 'randomSpread', // Start with first enabled
     spiralAngle: 0, // State for spiral pattern
     wallDirection: 1, // State for wall pattern
-    lastBombDropTime: 0, // State for proximity bombs
 
     // Effects State
     cameraShakeIntensity: 0,
     cameraShakeDuration: 0,
     cameraShakeStartTime: 0,
 
-
     // Settings (initialized with defaults, updated from UI)
     settings: { ...CONFIG.defaultSettings },
+
+    // Replay State
+    replayMode: false,      // Are we currently watching a replay?
+    replayData: [],         // Array to store {t, x, y} player positions
+    replayIndex: 0,         // Current index being read in replayData
+    gameSeed: 0,            // Seed used for the last/current game run
 };
 
 // Store original camera position for shake reset
@@ -125,6 +129,7 @@ function init() {
     // Initial state update
     onWindowResize(); // Call once to set initial size and positions
     UI.showOverlay("Upload an audio file, adjust settings, and press Start!"); // Show initial overlay
+    UI.hideReplayControls(); // Ensure replay controls are hidden initially
 
     console.log("Initialization complete.");
 }
@@ -152,6 +157,7 @@ function gameLoop(timestamp) {
 
 
     // --- Audio Analysis ---
+    // Audio analysis runs the same way in normal and replay modes
     const audioDataRaw = AUDIO.getAudioIntensity(state.analyser, state.dataArray, state.audioContext);
     // Smooth audio data for less jittery gameplay responses
     const smoothingFactor = Math.min(1.0, deltaTime * 15); // Smoothing factor based on deltaTime
@@ -174,35 +180,62 @@ function gameLoop(timestamp) {
     BOSS.updateBoss(deltaTime, state.elapsedTime, state.boss, state.camera, state.renderer, state.bossLight);
     BULLET.updateBullets(deltaTime, state.elapsedTime); // Handles pattern switching and bullet movement/spawning/shader updates
 
-    // --- Collision Detection ---
-    checkCollisions(); // Handles both bullet-player and boss-player
+    // --- Record Player Position (if not in replay mode) ---
+    if (!state.replayMode && state.player) {
+        state.replayData.push({
+            t: state.elapsedTime,
+            x: state.player.position.x,
+            y: state.player.position.y
+        });
+    }
 
-    // --- Player State Updates ---
-    const regenerated = PLAYER.handleRegeneration(currentTime); // Handle player health regeneration
-    if (regenerated) UI.updateHealthVisuals(); // Update vignette if health changed
+    // --- Collision Detection (skipped in replay mode) ---
+    if (!state.replayMode) {
+        checkCollisions(); // Handles both bullet-player and boss-player
+    }
+
+    // --- Player State Updates (skipped in replay mode) ---
+    if (!state.replayMode) {
+        const regenerated = PLAYER.handleRegeneration(currentTime); // Handle player health regeneration
+        if (regenerated) UI.updateHealthVisuals(); // Update vignette if health changed
+    }
 
     // --- Visual Updates ---
     UI.updateGameStatsUI(); // Update health, time, intensity displays
     UI.updateEnvironmentVisuals(deltaTime); // Update background color, ambient light
-    UTILS.applyCameraShake(currentTime); // Apply camera shake effect if active
+    UTILS.applyCameraShake(currentTime); // Apply camera shake effect if active (skipped internally in replay mode)
 
     // --- Rendering ---
     state.renderer.render(state.scene, state.camera);
 
-    // --- Game Over Checks ---
-    if (state.playerHealth <= 0 && state.gameRunning) {
-        stopGame("Player defeated"); // Stop game if health is zero
-        return; // Exit loop immediately
-    }
-    if (UI.uiElements.audioPlayer?.ended && state.gameRunning) {
-        stopGame("Song Finished"); // Stop game if audio finished
-        return; // Exit loop immediately
+    // --- Game Over / Replay End Checks ---
+    if (state.replayMode) {
+        // Check replay end conditions
+        const replayEnded = state.replayIndex >= state.replayData.length - 2; // Reached end of data
+        const audioEnded = UI.uiElements.audioPlayer?.ended ?? false;
+        if ((replayEnded || audioEnded) && state.gameRunning) {
+             stopGame("Replay Finished");
+             return;
+        }
+    } else {
+         // Check normal game over conditions
+        if (state.playerHealth <= 0 && state.gameRunning) {
+            stopGame("Player defeated"); // Stop game if health is zero
+            return; // Exit loop immediately
+        }
+        if (UI.uiElements.audioPlayer?.ended && state.gameRunning) {
+            stopGame("Song Finished"); // Stop game if audio finished
+            return; // Exit loop immediately
+        }
     }
 }
 
 // --- Game State Management Functions ---
 
 export function startGame() {
+    // Set replayMode false explicitly for a new game
+    state.replayMode = false;
+
     const { audioPlayer } = UI.uiElements;
     if (!audioPlayer || !audioPlayer.src || audioPlayer.readyState < audioPlayer.HAVE_METADATA) {
         console.error("Audio not ready.");
@@ -240,8 +273,38 @@ export function startGame() {
     }
 }
 
+// Function to start a replay
+export function startReplay() {
+    console.log("Attempting to start replay...");
+    if (!state.replayData || state.replayData.length === 0) {
+        console.error("Cannot start replay: No replay data found.");
+        UI.showOverlay("No replay data available for the last run.");
+        return;
+    }
+    if (!state.gameSeed) {
+         console.error("Cannot start replay: No game seed found for the last run.");
+         UI.showOverlay("Game seed missing, cannot guarantee accurate replay.");
+         return;
+    }
+
+    state.replayMode = true; // Set replay mode flag
+    console.log("Replay Mode Activated. Using seed:", state.gameSeed);
+    proceedWithStart(); // Use the same start logic
+}
+
 function proceedWithStart() {
-    console.log("Proceeding with game start...");
+    console.log("Proceeding with game start...", state.replayMode ? "(Replay Mode)" : "(Normal Mode)");
+
+    // Generate and set seed only for a normal game start
+    if (!state.replayMode) {
+        state.gameSeed = Date.now(); // Use timestamp as a simple seed
+        UTILS.setSeed(state.gameSeed);
+        console.log("New Game Seed:", state.gameSeed);
+    } else {
+        // For replay, use the stored seed
+        UTILS.setSeed(state.gameSeed);
+    }
+
     readAndApplySettings(); // Apply settings from UI just before start
 
     if (CONFIG.getEnabledPatternNames().length === 0) {
@@ -251,8 +314,13 @@ function proceedWithStart() {
     }
 
     console.log("Starting game with settings:", state.settings);
-    resetGameState(); // Reset all game variables to initial state
+    resetGameState(); // Reset all game variables to initial state (handles replay mode internally)
     UI.hideOverlay(); // Hide the start menu/overlay
+    if (state.replayMode) {
+        UI.showReplayControls(); // Show replay controls overlay
+    } else {
+        UI.hideReplayControls(); // Ensure replay controls are hidden for normal game
+    }
     onWindowResize(); // Ensure layout is correct
 
     state.gameRunning = true;
@@ -283,12 +351,15 @@ function proceedWithStart() {
 export function stopGame(reason = "Game Over") {
     console.log(`Stopping game: ${reason}`);
     const wasRunning = state.gameRunning;
+    const wasReplay = state.replayMode; // Remember if it was a replay
+
     if (!wasRunning && state.animationFrameId === null) {
         console.log("stopGame called but game already stopped.");
         return; // Avoid stopping multiple times
     }
 
     state.gameRunning = false; // Set flag to stop the loop
+    state.replayMode = false; // Always turn off replay mode when stopping
 
     // Stop the animation loop
     if (state.animationFrameId) {
@@ -312,15 +383,26 @@ export function stopGame(reason = "Game Over") {
 
     // Display Overlay with message
     let message = reason;
-    if (wasRunning && state.startTime > 0) {
+    let showReplayOption = false;
+    if (wasRunning && !wasReplay && state.startTime > 0 && (reason === "Player defeated" || reason === "Song Finished")) {
         const finalTime = ((performance.now() - state.startTime) / 1000).toFixed(2);
-        message = `${reason}! You survived for ${finalTime} seconds. Try again!`;
+        message = `${reason}! You survived for ${finalTime} seconds. Try again or watch the replay!`;
+        showReplayOption = true; // Allow showing replay button
+    } else if (reason === "Replay Finished" || reason === "Replay Exited") {
+         message = `${reason}. Return to settings or start a new game.`;
+         showReplayOption = true; // Allow watching the same replay again
     } else if (reason === "Audio Playback Error" || reason === "Audio Resume Failed") {
         message = `${reason}. Please check the audio file or browser permissions.`;
-    } else {
+    } else if (reason === "Player defeated" || reason === "Song Finished") {
+        // Handle cases where game ended but wasn't running properly or was a replay stopping early
+        message = `${reason}! Try again!`;
+        showReplayOption = state.replayData && state.replayData.length > 0; // Allow replay if data exists
+    }
+     else {
          message = `${reason}. Upload audio, adjust settings, and click Start.`;
     }
-    UI.showOverlay(message);
+    UI.showOverlay(message, showReplayOption); // Pass flag to UI function
+    UI.hideReplayControls(); // Ensure replay controls are hidden
 
     // Reset visuals immediately (health bar, vignette)
     UI.updateHealthVisuals(); // Reset vignette based on current (likely 0) health
@@ -341,16 +423,38 @@ export function resetGameState() {
     state.lastBulletSpawnTime = 0;
     state.lastPatternChangeTime = 0;
 
-     // Reset Player
+    // Reset Replay Index *always* when resetting state
+    state.replayIndex = 0;
+
+    // Clear replay data only if NOT starting a replay
+    if (!state.replayMode) {
+        state.replayData = [];
+        console.log("Replay data cleared.");
+        // We keep state.gameSeed from the previous run until a new game starts
+    } else {
+        console.log("Keeping existing replay data for replay mode.");
+    }
+
+    // Reset Player
     state.playerHealth = state.maxHealth; // Use current maxHealth from settings
     if (state.player) {
         state.player.position.set(0, state.camera.bottom + CONFIG.PLAYER_RADIUS + 0.5, 0);
         state.player.rotation.set(0, 0, 0);
         state.player.material.color.set(CONFIG.PLAYER_COLOR_NORMAL);
+        // Reset opacity/transparency based on replay mode status after reset
+         if (state.player.material instanceof THREE.MeshBasicMaterial) {
+             if (state.replayMode) {
+                 state.player.material.transparent = true;
+                 state.player.material.opacity = 0.6;
+             } else {
+                 state.player.material.transparent = false;
+                 state.player.material.opacity = 1.0;
+             }
+              state.player.material.needsUpdate = true;
+         }
         state.player.visible = true;
         state.player.userData = { lastBossDamageTime: 0 }; // Reset collision cooldown
-        // Set initial mouse target to player position on reset
-        state.mouseTargetWorldPosition.copy(state.player.position);
+        state.mouseTargetWorldPosition.copy(state.player.position); // Reset mouse target
     }
 
     // Reset Boss
@@ -389,8 +493,7 @@ export function resetGameState() {
     // Reset Pattern State
     state.currentBulletPattern = CONFIG.getEnabledPatternNames()[0] || 'randomSpread'; // Reset to first enabled
     state.spiralAngle = 0;
-    state.lastBombDropTime = 0; // Reset bomb timer
-    state.wallDirection = Math.random() > 0.5 ? 1 : -1;
+    state.wallDirection = UTILS.seededRandom() > 0.5 ? 1 : -1; // Use seeded random for initial wall direction
 
     // Reset Input State
     Object.keys(state.keys).forEach(key => state.keys[key] = false);
@@ -399,7 +502,11 @@ export function resetGameState() {
     // Reset Audio Player Position (should already be handled by stopGame, but good practice)
     const { audioPlayer } = UI.uiElements;
     if (audioPlayer && audioPlayer.readyState > 0) { // Check readyState before setting currentTime
-        audioPlayer.currentTime = 0;
+        try {
+            audioPlayer.currentTime = 0;
+        } catch (e) {
+             console.warn("Could not reset audio currentTime:", e.message);
+        }
     }
 
     // Reset UI Display (Stats)
@@ -408,7 +515,6 @@ export function resetGameState() {
 
     console.log("Game state reset complete.");
 }
-
 
 function readAndApplySettings() {
     // Settings are already updated in state.settings via UI event handlers
@@ -421,26 +527,31 @@ function readAndApplySettings() {
 
 // --- Collision Handling ---
 function checkCollisions() {
+    // Collision checks are skipped if state.replayMode is true inside the functions
+    // checkBulletCollisions and checkBossCollision
+
     // Check Bullet -> Player Collisions
-    const collisionResult = BULLET.checkBulletCollisions(); // Returns { damage, source } or 0
-    if (collisionResult && collisionResult.damage > 0) {
-        // Use source from collision result ('bullet' or 'bomb')
-        applyDamage(collisionResult.damage, collisionResult.source);
-        if (state.playerHealth <= 0) return; // Stop checking if player died
+    const bulletDamage = BULLET.checkBulletCollisions(); // Returns damage amount or 0
+    if (bulletDamage > 0) {
+        applyDamage(bulletDamage, 'bullet');
+        // No immediate return needed, let the game loop check health
     }
 
-    // Check Boss -> Player Collisions
-    PLAYER.checkBossCollision(state.player, state.boss); // Handles damage internally via applyDamage
+    // Check Boss -> Player Collisions (only if player still alive)
+    if (state.playerHealth > 0) {
+        PLAYER.checkBossCollision(state.player, state.boss); // Handles damage internally via applyDamage
+    }
 }
 
 // Centralized damage application to modify state
 export function applyDamage(amount, source) {
-    if (!state.player || state.playerHealth <= 0) return; // Ignore damage if already dead
+    // Ignore damage during replay or if already dead
+    if (state.replayMode || !state.player || state.playerHealth <= 0) return;
 
     state.playerHealth -= amount;
     state.playerHealth = Math.max(0, state.playerHealth); // Clamp health at 0
 
-    console.log(`Hit! Source: ${source}, Damage: ${amount}, Health Left: ${state.playerHealth}`);
+    // console.log(`Hit! Source: ${source}, Damage: ${amount}, Health Left: ${state.playerHealth}`); // Spammy log
 
     // Trigger visual/audio feedback
     PLAYER.handlePlayerHit(); // Flash player color
@@ -448,30 +559,33 @@ export function applyDamage(amount, source) {
     UI.updateGameStatsUI(); // Update health display
 
     // Apply camera shake
-    const shakeIntensity = (source === 'boss') ? CONFIG.CAMERA_SHAKE_BOSS_INTENSITY : (source === 'bomb' ? CONFIG.CAMERA_SHAKE_BOSS_INTENSITY * 0.7 : CONFIG.CAMERA_SHAKE_BULLET_INTENSITY); // Slightly less shake for bombs than boss direct hit
-    const shakeDuration = (source === 'boss') ? CONFIG.CAMERA_SHAKE_BOSS_DURATION : (source === 'bomb' ? CONFIG.CAMERA_SHAKE_BOSS_DURATION * 0.7 : CONFIG.CAMERA_SHAKE_BULLET_DURATION);
+    const shakeIntensity = (source === 'boss') ? CONFIG.CAMERA_SHAKE_BOSS_INTENSITY : CONFIG.CAMERA_SHAKE_BULLET_INTENSITY;
+    const shakeDuration = (source === 'boss') ? CONFIG.CAMERA_SHAKE_BOSS_DURATION : CONFIG.CAMERA_SHAKE_BULLET_DURATION;
     UTILS.shakeCamera(shakeIntensity, shakeDuration);
 
-    // Check for immediate game over ONLY after applying damage and effects
-    // The game loop will handle the actual stopping on the next frame check
-    // (This prevents stopping mid-frame potentially)
+    // Game over check is now handled reliably in the main game loop
 }
-
 
 // --- Event Handlers ---
 function handleKeyDown(event) {
+    // Ignore keyboard input during replay
+    if (state.replayMode) return;
     if (state.settings.controlScheme === 'wasd') {
         state.keys[event.key.toLowerCase()] = true;
     }
 }
 
 function handleKeyUp(event) {
+     // Ignore keyboard input during replay
+     if (state.replayMode) return;
      if (state.settings.controlScheme === 'wasd') {
         state.keys[event.key.toLowerCase()] = false;
     }
 }
 
 function handleMouseMove(event) {
+    // Ignore mouse input during replay
+    if (state.replayMode) return;
     if (state.settings.controlScheme === 'mouse' && state.gameRunning && state.camera && state.player) {
         const rect = UI.uiElements.gameContainer.getBoundingClientRect();
         // Avoid calculations if rect is invalid
@@ -507,15 +621,15 @@ function handleMouseMove(event) {
 }
 
 function handleMouseLeave() {
-    // When mouse leaves, set the target to the player's current position
-    // This prevents the player from snapping away unexpectedly when mouse leaves the canvas
-     if (state.settings.controlScheme === 'mouse' && state.player && state.gameRunning) {
+    // Ignore mouse input during replay
+    if (state.replayMode) return;
+    // Temporarily commented out to test if this interferes with lerp movement
+    /*
+     if (state.settings.controlScheme === 'mouse' && state.player) {
         state.mouseTargetWorldPosition.copy(state.player.position);
     }
+    */
 }
-
-// ...rest of file...
-
 
 function onWindowResize() {
     const container = UI.uiElements.gameContainer;
@@ -549,8 +663,16 @@ function resetObjectPositions() {
     if (!state.camera) return;
      // Place player near the bottom
     if (state.player) {
-        state.player.position.y = state.camera.bottom + CONFIG.PLAYER_RADIUS + 0.5;
-        state.player.position.x = 0; // Center horizontally initially
+        // Reset position based on replay data if in replay mode and data exists
+        if (state.replayMode && state.replayData && state.replayData.length > 0) {
+            state.player.position.x = state.replayData[0].x;
+            state.player.position.y = state.replayData[0].y;
+            state.replayIndex = 0; // Reset replay index
+        } else {
+             // Default start position
+             state.player.position.y = state.camera.bottom + CONFIG.PLAYER_RADIUS + 0.5;
+             state.player.position.x = 0; // Center horizontally initially
+        }
     }
     // Place boss near the top
     if (state.boss) {
@@ -562,7 +684,6 @@ function resetObjectPositions() {
          state.bossLight.position.copy(state.boss.position).setZ(2);
     }
 }
-
 
 // --- Start the application ---
 init();

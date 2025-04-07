@@ -5,7 +5,7 @@ import { state } from './game.js'; // Access game state like keys, controlScheme
 import { applyDamage } from './game.js'; // To handle boss collision damage
 
 export function createPlayer(scene) {
-    const playerGeometry = new THREE.CircleGeometry(PLAYER_RADIUS, 16); 
+    const playerGeometry = new THREE.CircleGeometry(PLAYER_RADIUS, 16);
     const playerMaterial = new THREE.MeshBasicMaterial({ color: PLAYER_COLOR_NORMAL, side: THREE.DoubleSide });
     const player = new THREE.Mesh(playerGeometry, playerMaterial);
     player.userData.lastBossDamageTime = 0; // Initialize collision cooldown timer
@@ -13,9 +13,67 @@ export function createPlayer(scene) {
     return player;
 }
 
+// New function to update player position from replay data
+function updatePlayerFromReplayData(deltaTime, player) {
+    const { replayData, elapsedTime, replayIndex } = state;
+    if (!replayData || replayData.length === 0 || !player) return;
+
+    // Ensure replayIndex is valid
+    if (state.replayIndex === undefined || state.replayIndex < 0 || state.replayIndex >= replayData.length -1) {
+        // Handle edge cases: Start of replay or somehow index is invalid
+        state.replayIndex = 0;
+        if (replayData.length > 0) {
+            player.position.x = replayData[0].x;
+            player.position.y = replayData[0].y;
+        }
+        return;
+    }
+
+    // Find the segment containing the current elapsedTime
+    while (state.replayIndex < replayData.length - 2 && elapsedTime >= replayData[state.replayIndex + 1].t) {
+        state.replayIndex++;
+    }
+
+    // Interpolate between the current and next data points
+    const dataPoint1 = replayData[state.replayIndex];
+    const dataPoint2 = replayData[state.replayIndex + 1];
+
+    if (!dataPoint1 || !dataPoint2 || dataPoint1.t === dataPoint2.t) {
+        // Avoid division by zero or invalid data
+        player.position.x = dataPoint1?.x ?? player.position.x;
+        player.position.y = dataPoint1?.y ?? player.position.y;
+        return;
+    }
+
+    const alpha = Math.max(0, Math.min(1, (elapsedTime - dataPoint1.t) / (dataPoint2.t - dataPoint1.t)));
+
+    player.position.x = THREE.MathUtils.lerp(dataPoint1.x, dataPoint2.x, alpha);
+    player.position.y = THREE.MathUtils.lerp(dataPoint1.y, dataPoint2.y, alpha);
+}
+
 export function updatePlayer(deltaTime, player, camera, renderer, mouseTargetWorldPosition) {
     if (!player || !player.visible) return;
 
+    // --- Check Replay Mode ---
+    if (state.replayMode) {
+        updatePlayerFromReplayData(deltaTime, player);
+        // Make player semi-transparent during replay
+        if (player.material instanceof THREE.MeshBasicMaterial && player.material.opacity !== 0.6) {
+            player.material.transparent = true;
+            player.material.opacity = 0.6;
+            player.material.needsUpdate = true;
+        }
+        return; // Skip regular input handling in replay mode
+    } else {
+        // Ensure player is opaque when not in replay mode
+        if (player.material instanceof THREE.MeshBasicMaterial && player.material.opacity !== 1.0) {
+            player.material.transparent = false;
+            player.material.opacity = 1.0;
+            player.material.needsUpdate = true;
+        }
+    }
+
+    // --- Regular Input Handling ---
     const playerRadius = PLAYER_RADIUS;
 
     const aspect = renderer.domElement.width / renderer.domElement.height;
@@ -33,7 +91,7 @@ export function updatePlayer(deltaTime, player, camera, renderer, mouseTargetWor
         if (state.keys['arrowdown'] || state.keys['s']) dy -= 1;
 
         const moveVector = new THREE.Vector2(dx, dy);
-        if (moveVector.lengthSq() > 0) { 
+        if (moveVector.lengthSq() > 0) {
             moveVector.normalize();
         }
 
@@ -49,37 +107,42 @@ export function updatePlayer(deltaTime, player, camera, renderer, mouseTargetWor
 }
 
 export function handlePlayerHit() {
-    if (!state.player || state.playerHealth <= 0) return;
+    // Do nothing during replay
+    if (state.replayMode || !state.player || state.playerHealth <= 0) return;
 
     state.player.material.color.set(PLAYER_COLOR_HIT);
     setTimeout(() => {
-        if (state.gameRunning && state.player && state.player.material && state.playerHealth > 0) {
+        // Check gameRunning and player existence *inside* the timeout
+        if (state.gameRunning && state.player && state.player.material && state.playerHealth > 0 && !state.replayMode) {
             state.player.material.color.set(PLAYER_COLOR_NORMAL);
         }
     }, PLAYER_HIT_DURATION);
 }
 
 export function handleRegeneration(currentTime) {
+    // Do nothing during replay
+    if (state.replayMode) return false;
+
     const actualRegenRate = PLAYER_REGEN_RATE * state.settings.regenMultiplier;
 
     if (!state.gameRunning || state.playerHealth <= 0 || state.playerHealth >= state.maxHealth || actualRegenRate <= 0) {
-        return; 
+        return false; // Return boolean indicating if regen occurred
     }
 
-    const regenInterval = PLAYER_REGEN_INTERVAL; 
+    const regenInterval = PLAYER_REGEN_INTERVAL;
 
     if (currentTime - state.lastRegenTime >= regenInterval) {
         state.playerHealth = Math.min(state.maxHealth, state.playerHealth + actualRegenRate);
-        state.playerHealth = Math.round(state.playerHealth); 
-        state.lastRegenTime = currentTime; 
-        console.log(`Regenerated ${actualRegenRate.toFixed(1)} HP. Current: ${state.playerHealth}`);
-        return true; 
+        state.playerHealth = Math.round(state.playerHealth);
+        state.lastRegenTime = currentTime;
+        return true;
     }
-    return false; 
+    return false;
 }
 
 export function checkBossCollision(player, boss) {
-    if (!player || !player.visible || !boss || !boss.visible || !boss.geometry || !boss.geometry.boundingSphere) {
+    // Do nothing during replay
+    if (state.replayMode || !player || !player.visible || !boss || !boss.visible || !boss.geometry || !boss.geometry.boundingSphere) {
         return; 
     }
 
