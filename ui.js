@@ -1,7 +1,6 @@
 // --- UI Interactions and Element Management ---
 import * as THREE from 'three';
 import { availablePatterns, setPatternEnabled, getEnabledPatternNames, defaultSettings } from './config.js';
-import { setupAudioContext as initializeAudio, closeAudioContext } from './audio.js';
 import { state, startSinglePlayerGame, stopGame, resetGameState, startReplay, loadAudio } from './game.js';
 
 // --- DOM Element References ---
@@ -100,6 +99,38 @@ export function cacheUIElements() {
     if (!uiElements.canvas || !uiElements.modeSelectOverlay || !uiElements.gameContainer) {
         console.error("Essential UI elements (canvas, modeSelectOverlay, gameContainer) not found! Check HTML IDs.");
     }
+    // Add check for replay controls container
+    if (!uiElements.replayControlsContainer) {
+        console.warn("Replay controls container not found (ID: replay-controls). Replay functionality might be affected.");
+    }
+}
+
+// --- UI Visibility Toggles ---
+
+// Show replay controls overlay
+export function showReplayControls() {
+    if (uiElements.replayControlsContainer) {
+        uiElements.replayControlsContainer.style.display = 'flex';
+    } else {
+        console.warn("Attempted to show replay controls, but container not found.");
+    }
+}
+
+// Hide replay controls overlay
+export function hideReplayControls() {
+    if (uiElements.replayControlsContainer) {
+        uiElements.replayControlsContainer.style.display = 'none';
+    } else {
+        // Warning not needed here if container doesn't exist, as hiding is the default.
+    }
+}
+
+// TODO: Implement spectator indicator if needed
+export function showSpectatorIndicator() {
+    console.log("Show Spectator Indicator - Not Implemented");
+}
+export function hideSpectatorIndicator() {
+    console.log("Hide Spectator Indicator - Not Implemented");
 }
 
 export function setupUIEventListeners() {
@@ -523,6 +554,100 @@ export function setMatchLoadingMessage(visible, message = "Processing...") {
         if (visible) {
             uiElements.matchLoadingMessage.childNodes[1].nodeValue = ` ${message}`;
         }
+    }
+}
+
+// --- Single Player UI Update Functions ---
+
+// Enable/disable SP start button
+export function enableStartButton(enabled) {
+    if (uiElements.startButton) {
+        uiElements.startButton.disabled = !enabled;
+        if (!enabled) {
+            // Provide context why it's disabled
+            if (!state.audioLoaded) {
+                uiElements.startButton.title = "Upload an audio file first";
+            } else if (getEnabledPatternNames().length === 0) {
+                uiElements.startButton.title = "Select at least one bullet pattern";
+            } else {
+                uiElements.startButton.title = "Cannot start game";
+            }
+        } else {
+            uiElements.startButton.title = "Start Game";
+        }
+    }
+}
+
+// Update Game Stats Display (Health, Time, Intensity)
+export function updateGameStatsUI() {
+    if (uiElements.playerHealthDisplay) {
+        uiElements.playerHealthDisplay.textContent = Math.round(state.playerHealth);
+    }
+    if (uiElements.timeSurvivedDisplay) {
+        uiElements.timeSurvivedDisplay.textContent = state.elapsedTime.toFixed(2);
+    }
+    if (uiElements.intensityDisplay) {
+        uiElements.intensityDisplay.textContent = (state.audioData?.smoothedIntensity ?? 0).toFixed(2);
+    }
+}
+
+// Update health vignette effect
+export function updateHealthVisuals() {
+    if (uiElements.gameContainer) {
+        const healthRatio = state.playerHealth / state.maxHealth;
+        const invHealthRatio = 1 - healthRatio; // 0 = full health, 1 = zero health
+
+        // Calculate vignette properties based on inverse health ratio
+        const blur = (invHealthRatio * CONFIG.VIGNETTE_MAX_BLUR).toFixed(1);
+        const spread = (invHealthRatio * CONFIG.VIGNETTE_MAX_SPREAD).toFixed(1);
+        const alpha = (invHealthRatio * CONFIG.VIGNETTE_MAX_ALPHA).toFixed(2);
+
+        // Apply as CSS variables
+        uiElements.gameContainer.style.setProperty('--vignette-blur', `${blur}px`);
+        uiElements.gameContainer.style.setProperty('--vignette-spread', `${spread}px`);
+        uiElements.gameContainer.style.setProperty('--vignette-alpha', alpha);
+    }
+}
+
+// Update background color and ambient light based on audio/difficulty
+export function updateEnvironmentVisuals(deltaTime) {
+    const { audioData, difficultyFactor, ambientLight, gameContainer } = state;
+    if (!audioData || !gameContainer) return;
+
+    // Calculate base lightness based on difficulty and smoothed overall intensity
+    let targetLightness = CONFIG.BACKGROUND_LIGHTNESS_BASE + difficultyFactor * CONFIG.BACKGROUND_LIGHTNESS_DIFFICULTY_FACTOR + audioData.smoothedIntensity * CONFIG.BACKGROUND_LIGHTNESS_PULSE_INTENSITY;
+
+    // Add pulsations from different frequency bands
+    const pulseSpeedBase = CONFIG.BACKGROUND_LIGHTNESS_PULSE_SPEED_FACTOR_BASE * state.elapsedTime * 60; // ~60fps based speed
+    targetLightness += (Math.sin(pulseSpeedBase * CONFIG.BACKGROUND_LIGHTNESS_PULSE_SPEED_FACTOR_BASS) * 0.5 + 0.5) * audioData.smoothedBass * CONFIG.BACKGROUND_LIGHTNESS_PULSE_BASS;
+    targetLightness += (Math.sin(pulseSpeedBase * CONFIG.BACKGROUND_LIGHTNESS_PULSE_SPEED_FACTOR_LOWMID) * 0.5 + 0.5) * audioData.smoothedLowMid * CONFIG.BACKGROUND_LIGHTNESS_PULSE_LOWMID;
+    targetLightness += (Math.sin(pulseSpeedBase * CONFIG.BACKGROUND_LIGHTNESS_PULSE_SPEED_FACTOR_HIGHMID) * 0.5 + 0.5) * audioData.smoothedHighMid * CONFIG.BACKGROUND_LIGHTNESS_PULSE_HIGHMID;
+
+    targetLightness = Math.min(CONFIG.BACKGROUND_LIGHTNESS_MAX, targetLightness); // Clamp max lightness
+
+    // Calculate hue shift based on treble vs bass balance
+    const hueShift = (audioData.smoothedTreble - audioData.smoothedBass) * CONFIG.BACKGROUND_HUE_SHIFT_FACTOR;
+    const targetHue = (CONFIG.BACKGROUND_HUE_BASE + hueShift + 1.0) % 1.0; // Ensure hue wraps
+
+    const targetColor = new THREE.Color().setHSL(targetHue, 0.6, targetLightness); // Fixed saturation
+
+    // Lerp background color
+    const currentColor = new THREE.Color(gameContainer.style.backgroundColor);
+    const lerpedColor = currentColor.lerp(targetColor, Math.min(1, deltaTime * CONFIG.BACKGROUND_LERP_FACTOR));
+    gameContainer.style.backgroundColor = `#${lerpedColor.getHexString()}`;
+
+    // Update Ambient Light
+    if (ambientLight) {
+        const targetLightIntensity = CONFIG.AMBIENT_LIGHT_INTENSITY_BASE + audioData.smoothedIntensity * CONFIG.AMBIENT_LIGHT_INTENSITY_FACTOR + difficultyFactor * CONFIG.AMBIENT_LIGHT_DIFFICULTY_FACTOR;
+        ambientLight.intensity = THREE.MathUtils.lerp(ambientLight.intensity, targetLightIntensity, Math.min(1, deltaTime * CONFIG.AMBIENT_LIGHT_LERP_FACTOR));
+
+        // Lerp color towards a target influenced by frequencies
+        const targetLightColor = new THREE.Color(0.6, 0.6, 0.8); // Base cool ambient color
+        const trebleColorInfluence = new THREE.Color(0.9, 0.9, 1.0).multiplyScalar(audioData.smoothedTreble * CONFIG.AMBIENT_LIGHT_COLOR_TREBLE_FACTOR);
+        const lowMidColorInfluence = new THREE.Color(0.6, 1.0, 0.6).multiplyScalar(audioData.smoothedLowMid * CONFIG.AMBIENT_LIGHT_COLOR_LOWMID_FACTOR);
+        const bassColorInfluence = new THREE.Color(1.0, 0.5, 0.5).multiplyScalar(audioData.smoothedBass * CONFIG.AMBIENT_LIGHT_COLOR_BASS_FACTOR);
+        targetLightColor.add(trebleColorInfluence).add(lowMidColorInfluence).add(bassColorInfluence);
+        ambientLight.color.lerp(targetLightColor, Math.min(1, deltaTime * CONFIG.AMBIENT_LIGHT_LERP_FACTOR * 0.8));
     }
 }
 
@@ -1144,3 +1269,96 @@ export function populatePatternList(isMp) {
     });
     validatePatternSelection(isMp); // Validate after populating
 }
+
+// --- Helper for MP Ready Button ---
+function setPlayerReadyButtonState(isReady) {
+    const button = uiElements.playerReadyButton;
+    if (!button) return;
+
+    const iconSvg = button.querySelector('svg path');
+    const textNode = button.childNodes[button.childNodes.length - 1]; // Get the text node
+
+    if (isReady) {
+        button.classList.remove('not-ready');
+        button.classList.add('ready');
+        // Checkmark icon
+        if (iconSvg) iconSvg.setAttribute('d', 'M9.9997 15.1709L19.1921 5.97852L20.6063 7.39273L9.9997 17.9993L3.63574 11.6354L5.04996 10.2212L9.9997 15.1709Z');
+        if (textNode) textNode.nodeValue = ' Ready';
+        button.title = "Click to mark yourself as Not Ready";
+    } else {
+        button.classList.remove('ready');
+        button.classList.add('not-ready');
+        // 'X' or similar icon for not ready? Or keep checkmark? Keeping checkmark for simplicity.
+        if (iconSvg) iconSvg.setAttribute('d', 'M9.9997 15.1709L19.1921 5.97852L20.6063 7.39273L9.9997 17.9993L3.63574 11.6354L5.04996 10.2212L9.9997 15.1709Z');
+        if (textNode) textNode.nodeValue = ' Ready'; // Text remains "Ready"
+        button.title = "Click to mark yourself as Ready";
+    }
+}
+
+// --- Update Player Visuals (in-game) ---
+export function updateMultiplayerAvatars(presence, selfId, camera, container) {
+    if (!uiElements.multiplayerAvatarsContainer) return;
+    const containerRect = container.getBoundingClientRect();
+    if (!containerRect.width || !containerRect.height) return; // Avoid NaN
+
+    // Calculate camera bounds in world units
+    const cameraWidth = camera.right - camera.left;
+    const cameraHeight = camera.top - camera.bottom;
+
+    let currentAvatars = {}; // Keep track of rendered avatars
+
+    for (const clientId in presence) {
+        if (clientId === selfId) continue; // Skip self
+
+        const playerData = presence[clientId];
+        // Only show players who are in the same match and currently playing
+        if (playerData.currentMatchId === state.currentMatchId && playerData.isPlaying && playerData.x !== undefined && playerData.y !== undefined) {
+            currentAvatars[clientId] = true;
+            let avatarDiv = document.getElementById(`player-avatar-${clientId}`);
+
+            if (!avatarDiv) {
+                avatarDiv = document.createElement('div');
+                avatarDiv.id = `player-avatar-${clientId}`;
+                avatarDiv.classList.add('player-avatar-mp');
+                uiElements.multiplayerAvatarsContainer.appendChild(avatarDiv);
+            }
+
+            // Convert player world position to screen percentage
+            const screenX = ((playerData.x - camera.left) / cameraWidth) * 100;
+            const screenY = (1 - (playerData.y - camera.bottom) / cameraHeight) * 100; // Invert Y
+
+            avatarDiv.style.left = `${screenX}%`;
+            avatarDiv.style.top = `${screenY}%`;
+
+            // Update visual state (e.g., dead)
+            avatarDiv.classList.toggle('dead', !!playerData.isDead);
+            avatarDiv.style.display = 'block'; // Ensure visible
+
+        } else {
+            // Hide avatar if player is not in this match/playing
+             let avatarDiv = document.getElementById(`player-avatar-${clientId}`);
+             if (avatarDiv) {
+                 avatarDiv.style.display = 'none';
+             }
+        }
+    }
+
+    // Remove avatars for players no longer present
+    const existingAvatars = uiElements.multiplayerAvatarsContainer.children;
+    for (let i = existingAvatars.length - 1; i >= 0; i--) {
+        const avatar = existingAvatars[i];
+        const avatarClientId = avatar.id.replace('player-avatar-', '');
+        if (!currentAvatars[avatarClientId]) {
+            uiElements.multiplayerAvatarsContainer.removeChild(avatar);
+        }
+    }
+}
+
+// --- Initialize ---
+// Ensure DOM is ready before caching elements
+document.addEventListener('DOMContentLoaded', () => {
+    cacheUIElements();
+    setupUIEventListeners();
+    // Initial overlay state (handled by HTML/CSS or game.js init)
+    showOverlay('mode-select'); // Start with mode select
+});
