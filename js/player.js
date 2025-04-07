@@ -218,8 +218,6 @@ export function checkPlayerCollisions(bullets, boss, gameState) {
                     const bossDamage = 10 + Math.floor(gameState.difficultyFactor * 5); 
                     applyDamage(bossDamage, 'boss', gameState);
                     player.userData.lastBossDamageTime = now;
-
-                    if (gameState.playerDefeated) break;
                 }
             }
         } else {
