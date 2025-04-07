@@ -349,7 +349,8 @@ export function resetGameState() {
         state.player.material.color.set(CONFIG.PLAYER_COLOR_NORMAL);
         state.player.visible = true;
         state.player.userData = { lastBossDamageTime: 0 }; // Reset collision cooldown
-        state.mouseTargetWorldPosition.copy(state.player.position); // Reset mouse target
+        // Set initial mouse target to player position on reset
+        state.mouseTargetWorldPosition.copy(state.player.position);
     }
 
     // Reset Boss
@@ -507,13 +508,10 @@ function handleMouseMove(event) {
 
 function handleMouseLeave() {
     // When mouse leaves, set the target to the player's current position
-    // This prevents the player from snapping back if using mouse controls
-     // Temporarily commented out to test if this interferes with lerp movement
-    /*
-     if (state.settings.controlScheme === 'mouse' && state.player) {
+    // This prevents the player from snapping away unexpectedly when mouse leaves the canvas
+     if (state.settings.controlScheme === 'mouse' && state.player && state.gameRunning) {
         state.mouseTargetWorldPosition.copy(state.player.position);
     }
-    */
 }
 
 // ...rest of file...

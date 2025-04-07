@@ -12,7 +12,9 @@ import {
     BULLET_SHADER_NOISE_FREQ_BASE, BULLET_SHADER_NOISE_FREQ_TREBLE,
     BULLET_SHADER_NOISE_SPEED_BASE, BULLET_SHADER_NOISE_SPEED_INTENSITY,
     BULLET_SHADER_NOISE_INTENSITY_BASE, BULLET_SHADER_NOISE_INTENSITY_FACTOR, BULLET_SHADER_NOISE_INTENSITY_BASS,
-    BULLET_SHADER_OPACITY_BASE, BULLET_SHADER_OPACITY_INTENSITY
+    BULLET_SHADER_OPACITY_BASE, BULLET_SHADER_OPACITY_INTENSITY,
+    // Import proximity bomb config needed for spawning
+    PROXIMITY_BOMB_SIZE, PROXIMITY_BOMB_COLOR, PROXIMITY_BOMB_DAMAGE, PROXIMITY_BOMB_SPEED, PLAYER_RADIUS // Import PLAYER_RADIUS too
 } from './config.js';
 import { availablePatterns, getEnabledPatternNames } from './config.js';
 import { state } from './game.js'; // Access game state
@@ -118,9 +120,10 @@ export function spawnBullet(spawnConfig = {}) { // Default to empty object
     let bulletSize, bulletColor, damage;
 
     if (isBomb) {
-        bulletSize = CONFIG.PROXIMITY_BOMB_SIZE;
-        bulletColor = new THREE.Color(CONFIG.PROXIMITY_BOMB_COLOR);
-        damage = CONFIG.PROXIMITY_BOMB_DAMAGE + Math.floor(difficultyFactor * 5); // Add some difficulty scaling
+        // Use imported constants directly
+        bulletSize = PROXIMITY_BOMB_SIZE;
+        bulletColor = new THREE.Color(PROXIMITY_BOMB_COLOR);
+        damage = PROXIMITY_BOMB_DAMAGE + Math.floor(difficultyFactor * 5); // Add some difficulty scaling
     } else {
         // --- Calculate Bullet Size (Normal Bullets) ---
         const sizeDifficultyBonus = difficultyFactor * BULLET_SIZE_DIFFICULTY_BONUS;
@@ -173,7 +176,8 @@ export function spawnBullet(spawnConfig = {}) { // Default to empty object
         bullet.position.z = 0;
 
         const direction = new THREE.Vector3(0, -1, 0); // Straight down
-        finalSpeed = CONFIG.PROXIMITY_BOMB_SPEED * (1.0 + difficultyFactor * 0.2); // Slightly faster with difficulty
+        // Use imported constant
+        finalSpeed = PROXIMITY_BOMB_SPEED * (1.0 + difficultyFactor * 0.2); // Slightly faster with difficulty
 
     } else {
         // --- Calculate Position (Normal Bullets) ---
@@ -607,7 +611,8 @@ export function checkBulletCollisions() {
     const { player, playerHealth, bullets } = state;
     if (!player || !player.visible || playerHealth <= 0) return false; // No collision if player dead/invisible
 
-    const playerRadius = state.settings.PLAYER_RADIUS ?? 0.15; // Use configured radius
+    // Use imported PLAYER_RADIUS
+    const playerRadius = PLAYER_RADIUS;
     const playerCenter = player.position;
     let hitDetected = false;
 

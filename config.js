@@ -112,6 +112,16 @@ export const VIGNETTE_MAX_BLUR = 60; // px
 export const VIGNETTE_MAX_SPREAD = 50; // px
 export const VIGNETTE_MAX_ALPHA = 0.6;
 
+// --- Proximity Bomb Configuration ---
+export const PROXIMITY_BOMB_THRESHOLD_DISTANCE = 3.5; // Units away from boss to trigger bombs
+export const PROXIMITY_BOMB_COOLDOWN_BASE = 1200; // ms base cooldown
+export const PROXIMITY_BOMB_COOLDOWN_INTENSITY_FACTOR = 2500; // ms added based on low intensity
+export const PROXIMITY_BOMB_AUDIO_TRIGGER_THRESHOLD = 0.7; // Raw bass level (0-1) needed to trigger
+export const PROXIMITY_BOMB_SIZE = 0.35; // Unit radius
+export const PROXIMITY_BOMB_COLOR = 0xff2222; // Reddish color
+export const PROXIMITY_BOMB_DAMAGE = 15; // Base damage
+export const PROXIMITY_BOMB_SPEED = 2.5; // Units per second
+
 // --- Initial Game Settings ---
 export const defaultSettings = {
     baseDifficulty: 1.0,
@@ -120,6 +130,7 @@ export const defaultSettings = {
     startHealth: 100,
     regenMultiplier: 1.0,
     controlScheme: 'wasd',
+    enableProximityBombs: false, // Default proximity bombs to off
 };
 
 // --- Bullet Pattern Definitions ---
