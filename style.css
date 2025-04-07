@@ -35,8 +35,6 @@ body {
     display: flex;
     gap: 1em;
     align-items: center; /* Align items vertically */
-    flex-wrap: wrap; /* Allow buttons to wrap on smaller screens */
-    justify-content: center; /* Center buttons if they wrap */
 }
 
 #control-scheme-select {
