@@ -335,20 +335,15 @@ function hostStartMatch() {
     const presenceData = room.presence;
     const playerSlots = currentMatch.playerSlots || {};
     let allReady = true;
-    let playersNotReadyNames = [];
     for (const pId in playerSlots) {
-        // Check presence data for readiness. Player must exist in presence and be marked ready.
         if (!presenceData[pId]?.isReady) {
             allReady = false;
-            playersNotReadyNames.push(playerSlots[pId]?.username || pId.substring(0,4));
+            break;
         }
     }
-
-    console.log(`Host Start Check: All Players Ready? ${allReady}. Waiting on: ${playersNotReadyNames.join(', ')}`);
-
     if (!allReady) {
         console.error("Cannot start match: Not all players are ready.");
-        alert(`Cannot start match: Waiting for ${playersNotReadyNames.join(', ')} to be ready.`);
+        alert("Cannot start match: Waiting for all players to be ready.");
         return;
     }
 
@@ -359,7 +354,7 @@ function hostStartMatch() {
     const matchUpdate = {
         status: 'playing',
         seed: seed,
-        currentSongTime: 0,
+        currentSongTime: 0, 
     };
 
     room.updateRoomState({ matches: { [matchId]: matchUpdate } });
@@ -434,24 +429,15 @@ function handlePotentialHostDisconnect(disconnectedClientId) {
     const currentMatch = room.roomState?.matches?.[state.currentMatchId];
     if (currentMatch && currentMatch.hostId === disconnectedClientId) {
         console.warn(`Host (${disconnectedClientId}) of match ${state.currentMatchId} disconnected.`);
+        alert("The match host disconnected. The match has ended.");
 
-        // Store message before potential state changes from stopGame
-        const message = "The match host disconnected. The match has ended.";
-        const targetOverlay = 'multiplayer-lobby';
-
-        // Leave the match first (updates presence, cleans up state)
         leaveCurrentMatch("Host disconnected");
 
-        // Stop the game if it was running
         if (state.gameRunning) {
-            stopGame("Host Disconnected"); // This might change overlay state
+            stopGame("Host Disconnected");
+        } else {
+            UI.showOverlay('multiplayer-lobby', "Match host disconnected.");
         }
-
-        // Show alert *after* stopping game and leaving match
-        alert(message);
-        // Ensure the correct overlay is shown
-        UI.showOverlay(targetOverlay, message);
-
     }
 }
 

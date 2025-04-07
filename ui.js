@@ -881,13 +881,11 @@ function syncMatchSettingsUI(settings, isMp) {
     if (elements.regenRateValueSpan) elements.regenRateValueSpan.textContent = (effectiveSettings.regenMultiplier ?? defaultSettings.regenMultiplier).toFixed(1);
 }
 
-// Checks if the host can start the match based on current room and presence state.
-// Updates the start match button's enabled state and title accordingly.
-// @returns {boolean} True if all conditions are met, false otherwise.
+// Checks if the host can start the match (song loaded, players ready?)
 export function checkHostCanStart() {
     console.log("Checking if host can start...");
     if (!state.isHost || !state.currentMatchId || !uiElements.startMatchButton || !state.room) {
-        enableStartMatchButton(false, "Internal error or not host"); // Cannot start if not host or button doesn't exist
+        enableStartMatchButton(false); // Cannot start if not host or button doesn't exist
         return false; // Indicate check failed preconditions
     }
 
@@ -908,14 +906,14 @@ export function checkHostCanStart() {
     // Condition 1: Song must be loaded
     const songReady = !!matchData.songUrl;
     if (!songReady) {
-        enableStartMatchButton(false, "Host must upload a song first");
+        enableStartMatchButton(false, "Upload a song first");
         return false;
     }
 
     // Condition 2: At least one pattern selected (check match state settings)
     const patternsValid = validatePatternSelection(true); // Use validation function
     if (!patternsValid) {
-        enableStartMatchButton(false, "Host must select at least one bullet pattern");
+        enableStartMatchButton(false, "Select at least one pattern");
         return false;
     }
 
@@ -925,24 +923,16 @@ export function checkHostCanStart() {
     let allReady = true;
     let playersNotReady = []; // Keep track of who isn't ready
 
-    // Iterate through all players *expected* to be in the match (from playerSlots)
     for (const pId of playerIds) {
-        const playerInfo = playerSlots[pId];
-        const playerPresence = presenceData[pId];
-
-        // A player is considered "not ready" if:
-        // - They are not found in the current presence data OR
-        // - Their presence data does not explicitly state isReady: true
-        if (!playerPresence || !playerPresence.isReady) {
+        // Check the presence data for the player's ready state
+        if (!presenceData[pId]?.isReady) {
             allReady = false;
-            playersNotReady.push(playerInfo?.username || pId.substring(0, 4));
+            playersNotReady.push(playerSlots[pId]?.username || pId.substring(0, 4));
         }
     }
 
     if (!allReady) {
-        const waitingOn = playersNotReady.length > 0
-            ? `Waiting for: ${playersNotReady.slice(0, 3).join(', ')}${playersNotReady.length > 3 ? '...' : ''}`
-            : "Waiting for players to be ready";
+        const waitingOn = playersNotReady.length > 0 ? `Waiting for: ${playersNotReady.slice(0, 3).join(', ')}${playersNotReady.length > 3 ? '...' : ''}` : "Waiting for players to be ready";
         enableStartMatchButton(false, waitingOn);
         return false;
     }
@@ -953,24 +943,40 @@ export function checkHostCanStart() {
     return true; // Indicate all checks passed
 }
 
-// Sets the visual state and text of the local player's ready button.
-// @param {boolean} isReady - The desired ready state to display.
+// Set visual state of the player ready button (for self)
 function setPlayerReadyButtonState(isReady) {
     const button = uiElements.playerReadyButton;
     if (!button) return;
-
     button.classList.toggle('ready', isReady);
     button.classList.toggle('not-ready', !isReady);
-
+    // More descriptive text
     const buttonText = isReady ? 'Ready!' : 'Click when Ready';
-    const buttonTitle = isReady ? "Click to mark yourself as Not Ready" : "Click to mark yourself as Ready";
-
-    // Update innerHTML to include SVG icon and text
+    // Keep icon consistent with ready/not ready status
     button.innerHTML = isReady
         ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M9.9997 15.1709L19.1921 5.97852L20.6063 7.39273L9.9997 17.9993L3.63574 11.6354L5.04996 10.2212L9.9997 15.1709Z"></path></svg> ${buttonText}`
         : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M11.9997 10.8284L16.9495 5.87866L18.3637 7.29287L13.4139 12.2426L18.3637 17.1924L16.9495 18.6066L11.9997 13.6569L7.04996 18.6066L5.63574 17.1924L10.5855 12.2426L5.63574 7.29287L7.04996 5.87866L11.9997 10.8284Z"></path></svg> ${buttonText}`;
 
-    button.title = buttonTitle; // Update tooltip
+    // Ensure title reflects action
+    button.title = isReady ? "Click to mark yourself as Not Ready" : "Click to mark yourself as Ready";
+}
+
+export function updateMatchStatus(message) {
+    if (uiElements.matchStatus) {
+        uiElements.matchStatus.textContent = message;
+    }
+}
+
+// --- Game State UI Updates ---
+
+export function updateGameStatsUI() {
+    const { timeSurvivedDisplay, intensityDisplay, playerHealthDisplay } = uiElements;
+    const { elapsedTime, audioData, playerHealth } = state;
+
+    if (timeSurvivedDisplay) timeSurvivedDisplay.textContent = elapsedTime.toFixed(2);
+    // Use raw intensity for display, smoothed for gameplay
+    if (intensityDisplay) intensityDisplay.textContent = (audioData?.overallIntensity ?? 0).toFixed(2);
+    // Ensure player health display shows the rounded value (regen rounds it)
+    if (playerHealthDisplay) playerHealthDisplay.textContent = Math.max(0, Math.round(playerHealth)).toString();
 }
 
 // Functions to control replay UI visibility
