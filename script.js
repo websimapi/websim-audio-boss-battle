@@ -207,6 +207,7 @@ function init() {
     overlay.style.display = 'flex';
     gameContainer.style.display = 'none';
     if (overlayMessage) overlayMessage.textContent = "Upload an audio file, adjust settings, and press Start!";
+    updateHealthVisuals(); // Call it once initially to set the vignette based on starting health
 }
 
 function handleKeyDown(event) {
@@ -557,7 +558,7 @@ function resetGameState() {
     if (timeSurvivedDisplay) timeSurvivedDisplay.textContent = '0.00';
     if (intensityDisplay) intensityDisplay.textContent = '0.00';
     if (playerHealthDisplay) playerHealthDisplay.textContent = MAX_HEALTH.toString();
-    updateHealthVisuals();
+    updateHealthVisuals(); // Call updateHealthVisuals here
 }
 
 function startGame() {
@@ -896,6 +897,418 @@ function updateBoss(audioData, elapsedTime, deltaTime) {
     boss.rotation.y = (boss.rotation.y + (0.009 * rotSpeedFactor * deltaTime * 60)) % (Math.PI * 2);
 }
 
-// Rest of the code remains the same
+// --- Bullet Handling ---
+const bulletGeometry = new THREE.SphereGeometry(0.1, 8, 8);
+const baseBulletMaterial = new THREE.MeshBasicMaterial({ color: 0xffa500 });
 
+const bulletPatterns = {
+    randomSpread: (audioData, elapsedTime, difficultyFactor) => {
+        const spawnRate = 8 + 20 * difficultyFactor * audioData.smoothedIntensity * setting_bulletDensity;
+        const bulletSpeed = 3 + 3 * difficultyFactor * audioData.smoothedLowMid;
+        if (Math.random() < spawnRate * (1 / 60)) { 
+            const angle = Math.random() * Math.PI * 2;
+            const speed = bulletSpeed * (0.8 + Math.random() * 0.4);
+            spawnBullet(angle, speed, audioData);
+        }
+    },
+    targetedStream: (audioData, elapsedTime, difficultyFactor) => {
+        const spawnRate = 5 + 15 * difficultyFactor * audioData.smoothedHighMid * setting_bulletDensity;
+        const bulletSpeed = 4 + 4 * difficultyFactor;
+        const accuracy = 0.2 - 0.18 * difficultyFactor * setting_patternComplexity; 
+
+        if (Math.random() < spawnRate * (1 / 60)) {
+            const angleToPlayer = Math.atan2(player.position.y - boss.position.y, player.position.x - boss.position.x);
+            const randomOffset = (Math.random() - 0.5) * accuracy * Math.PI;
+            spawnBullet(angleToPlayer + randomOffset, bulletSpeed, audioData);
+        }
+    },
+    spiralOut: (audioData, elapsedTime, difficultyFactor) => {
+        const spirals = Math.max(1, Math.floor(2 + 4 * difficultyFactor * setting_patternComplexity));
+        const rotationSpeed = 0.8 + 1.5 * difficultyFactor;
+        const spawnRate = 15 + 35 * difficultyFactor * audioData.smoothedIntensity * setting_bulletDensity;
+        const bulletSpeed = 2.5 + 2.5 * difficultyFactor * audioData.smoothedTreble;
+
+        spiralAngle += rotationSpeed * (1 / 60) * (Math.PI * 2); 
+
+        if (Math.random() < spawnRate * (1 / 60)) {
+            for (let i = 0; i < spirals; i++) {
+                const angle = spiralAngle + (i / spirals) * Math.PI * 2;
+                spawnBullet(angle, bulletSpeed, audioData);
+            }
+        }
+    },
+    wallSweep: (audioData, elapsedTime, difficultyFactor) => {
+        const bulletsInWall = Math.floor(10 + 20 * difficultyFactor * setting_patternComplexity);
+        const wallSpeed = 1.5 + 2 * difficultyFactor;
+        const spawnRate = 0.8 + 2 * difficultyFactor * setting_bulletDensity; 
+        const bulletSpeed = 3 + 2 * difficultyFactor;
+
+        if (Math.random() < spawnRate * (1 / 60)) {
+            const startAngle = wallDirection > 0 ? Math.PI * 1.1 : Math.PI * 1.9; 
+            const endAngle = wallDirection > 0 ? Math.PI * 1.9 : Math.PI * 1.1;
+
+            for (let i = 0; i < bulletsInWall; i++) {
+                const angle = THREE.MathUtils.lerp(startAngle, endAngle, i / (bulletsInWall - 1));
+                spawnBullet(angle, bulletSpeed, audioData);
+            }
+            wallDirection *= -1; 
+        }
+    },
+    bassPulse: (audioData, elapsedTime, difficultyFactor) => {
+        const threshold = 0.7 + (1.0 - difficultyFactor) * 0.2; 
+        const cooldown = 0.4 - 0.2 * difficultyFactor;
+        const numBullets = Math.floor(8 + 16 * difficultyFactor * setting_patternComplexity);
+        const speed = 3.5 + 3 * difficultyFactor * audioData.smoothedIntensity;
+
+        if (audioData.smoothedBass > threshold && (elapsedTime - (lastPulseTime_bassPulse || 0) > cooldown)) {
+            for (let i = 0; i < numBullets; i++) {
+                const angle = (i / numBullets) * Math.PI * 2;
+                spawnBullet(angle, speed, audioData);
+            }
+            lastPulseTime_bassPulse = elapsedTime; 
+        }
+    },
+    midBurst: (audioData, elapsedTime, difficultyFactor) => {
+        const threshold = 0.6 + (1.0 - difficultyFactor) * 0.15;
+        const cooldown = 0.25 - 0.1 * difficultyFactor;
+        const numBullets = Math.floor(3 + 5 * difficultyFactor * setting_patternComplexity);
+        const spread = Math.PI / (4 + 2 * difficultyFactor * setting_patternComplexity); 
+
+        if (audioData.smoothedLowMid > threshold && (elapsedTime - (lastPulseTime_midBurst || 0) > cooldown)) {
+            const angleToPlayer = Math.atan2(player.position.y - boss.position.y, player.position.x - boss.position.x);
+            for (let i = 0; i < numBullets; i++) {
+                const angle = angleToPlayer + (Math.random() - 0.5) * spread;
+                spawnBullet(angle, speed * (0.9 + Math.random() * 0.2), audioData);
+            }
+            lastPulseTime_midBurst = elapsedTime; 
+        }
+    },
+    crossfire: (audioData, elapsedTime, difficultyFactor) => {
+        const spawnRate = 3 + 10 * difficultyFactor * setting_bulletDensity;
+        const bulletSpeed = 4 + 4 * difficultyFactor;
+        const angleOffset = Math.PI / (3 + 3 * difficultyFactor * setting_patternComplexity); 
+
+        if (Math.random() < spawnRate * (1/60)) {
+            const angleToPlayer = Math.atan2(player.position.y - boss.position.y, player.position.x - boss.position.x);
+            spawnBullet(angleToPlayer - angleOffset, bulletSpeed * (0.9 + Math.random() * 0.2), audioData);
+            spawnBullet(angleToPlayer + angleOffset, bulletSpeed * (0.9 + Math.random() * 0.2), audioData);
+        }
+    },
+    wave: (audioData, elapsedTime, difficultyFactor) => {
+        const spawnRate = 6 + 18 * difficultyFactor * setting_bulletDensity;
+        const bulletSpeed = 3 + 3 * difficultyFactor;
+        const amplitude = 0.1 + 0.4 * difficultyFactor * setting_patternComplexity * audioData.smoothedTreble; 
+        const frequency = 2 + 4 * difficultyFactor * setting_patternComplexity;
+        const numBullets = 5 + 10 * difficultyFactor * setting_patternComplexity;
+
+        if (Math.random() < spawnRate * (1/60)) {
+            const baseAngle = Math.atan2(player.position.y - boss.position.y, player.position.x - boss.position.x);
+            for(let i = 0; i < numBullets; i++) {
+                const timeOffset = Math.sin(elapsedTime * frequency + (i / numBullets) * Math.PI * 2) * amplitude;
+                const angle = baseAngle + timeOffset;
+                spawnBullet(angle, bulletSpeed, audioData);
+            }
+        }
+    },
+    shotgun: (audioData, elapsedTime, difficultyFactor) => {
+        const spawnRate = 1.5 + 4 * difficultyFactor * setting_bulletDensity; 
+        const bulletSpeed = 5 + 3 * difficultyFactor;
+        const numPellets = Math.floor(5 + 10 * difficultyFactor * setting_patternComplexity);
+        const spread = Math.PI / (5 + (1 - difficultyFactor) * 5); 
+
+        if (Math.random() < spawnRate * (1/60)) {
+            const angleToPlayer = Math.atan2(player.position.y - boss.position.y, player.position.x - boss.position.x);
+            for (let i = 0; i < numPellets; i++) {
+                const angle = angleToPlayer + (Math.random() - 0.5) * spread;
+                spawnBullet(angle, bulletSpeed * (0.8 + Math.random() * 0.4), audioData); 
+            }
+        }
+    },
+};
+let lastPulseTime_bassPulse = 0;
+let lastPulseTime_midBurst = 0;
+
+function spawnBullet(angle, speed, audioData) {
+    const bullet = new THREE.Mesh(bulletGeometry, baseBulletMaterial.clone()); 
+
+    bullet.position.copy(boss.position);
+    bullet.userData.velocity = new THREE.Vector3(Math.cos(angle) * speed, Math.sin(angle) * speed, 0);
+
+    const intensityFactor = Math.min(1, audioData.smoothedIntensity * 1.5); 
+    const frequencyFactor = THREE.MathUtils.smoothstep(audioData.smoothedBass, 0.0, 1.0); 
+
+    const bulletColor = BULLET_COLOR_LOW.clone().lerp(BULLET_COLOR_HIGH, frequencyFactor);
+    bulletColor.multiplyScalar(0.8 + intensityFactor * 0.4); 
+
+    bullet.material.color.set(bulletColor);
+
+    const baseScale = 0.1;
+    const scaleFactor = baseScale * (1 + audioData.smoothedBass * 0.5); 
+    bullet.scale.set(scaleFactor, scaleFactor, scaleFactor);
+
+    scene.add(bullet);
+    bullets.push(bullet);
+}
+
+function chooseBulletPattern(audioData, elapsedTime, difficultyFactor) {
+    const patternChangeCooldown = 5 - 2 * setting_patternComplexity; 
+
+    if (elapsedTime - lastPatternChangeTime > patternChangeCooldown) {
+        const eligiblePatterns = availablePatterns.filter(p => {
+            if (!p.enabled) return false;
+            if (p.minDifficulty > difficultyFactor) return false;
+            if (p.minIntensity > audioData.smoothedIntensity) return false;
+            if (p.requires === 'bass' && audioData.smoothedBass < 0.5) return false; 
+            if (p.requires === 'mid' && audioData.smoothedLowMid < 0.4) return false;
+            return true;
+        }).map(p => p.name);
+
+        if (eligiblePatterns.length > 0) {
+            const newPattern = eligiblePatterns[Math.floor(Math.random() * eligiblePatterns.length)];
+            if (newPattern !== currentBulletPattern) {
+                console.log(`Changing pattern to: ${newPattern} (Difficulty: ${difficultyFactor.toFixed(2)}, Intensity: ${audioData.smoothedIntensity.toFixed(2)})`);
+                currentBulletPattern = newPattern;
+                lastPatternChangeTime = elapsedTime;
+                if (currentBulletPattern !== 'spiralOut') spiralAngle = 0;
+            }
+        } else if (!currentBulletPattern) {
+            currentBulletPattern = 'randomSpread';
+            console.log("Falling back to randomSpread pattern.");
+        }
+    }
+}
+
+function executeBulletPattern(audioData, elapsedTime, difficultyFactor) {
+    if (!currentBulletPattern || !bulletPatterns[currentBulletPattern]) {
+        console.warn(`Current pattern "${currentBulletPattern}" not found, defaulting to randomSpread.`);
+        currentBulletPattern = 'randomSpread';
+        if (!bulletPatterns[currentBulletPattern]) return; 
+    }
+    if (currentBulletPattern === 'bassPulse' && typeof lastPulseTime_bassPulse === 'undefined') lastPulseTime_bassPulse = 0;
+    if (currentBulletPattern === 'midBurst' && typeof lastPulseTime_midBurst === 'undefined') lastPulseTime_midBurst = 0;
+
+    bulletPatterns[currentBulletPattern](audioData, elapsedTime, difficultyFactor);
+}
+
+function updateBullets(audioData, elapsedTime, deltaTime, difficultyFactor) {
+    chooseBulletPattern(audioData, elapsedTime, difficultyFactor);
+    executeBulletPattern(audioData, elapsedTime, difficultyFactor);
+
+    const aspect = renderer.domElement.width / renderer.domElement.height;
+    const frustumHeight = camera.top - camera.bottom;
+    const frustumWidth = frustumHeight * aspect;
+    const bounds = {
+        left: -frustumWidth / 2 - 1, 
+        right: frustumWidth / 2 + 1,
+        top: camera.top + 1,
+        bottom: camera.bottom - 1
+    };
+
+    for (let i = bullets.length - 1; i >= 0; i--) {
+        const bullet = bullets[i];
+        bullet.position.addScaledVector(bullet.userData.velocity, deltaTime);
+
+        if (bullet.position.x < bounds.left || bullet.position.x > bounds.right ||
+            bullet.position.y < bounds.bottom || bullet.position.y > bounds.top)
+        {
+            scene.remove(bullet);
+            if (bullet.geometry) bullet.geometry.dispose();
+            if (bullet.material) bullet.material.dispose();
+            bullets.splice(i, 1);
+        }
+    }
+}
+
+// --- Collision Detection ---
+function checkCollisions() {
+    if (!player || !player.geometry.boundingSphere || player.userData.hitCooldown > 0) {
+        return; 
+    }
+
+    const playerWorldPos = player.position;
+    const playerRadiusSq = PLAYER_RADIUS * PLAYER_RADIUS;
+
+    for (let i = bullets.length - 1; i >= 0; i--) {
+        const bullet = bullets[i];
+        if (!bullet.geometry.boundingSphere) bullet.geometry.computeBoundingSphere();
+        const bulletRadius = bullet.geometry.boundingSphere.radius * bullet.scale.x; 
+        const bulletWorldPos = bullet.position;
+
+        const distanceSq = playerWorldPos.distanceToSquared(bulletWorldPos);
+        const radiiSumSq = (PLAYER_RADIUS + bulletRadius) * (PLAYER_RADIUS + bulletRadius);
+
+        if (distanceSq < radiiSumSq) {
+            playerHealth -= 10; 
+            playerHealthDisplay.textContent = Math.max(0, playerHealth).toString();
+            updateHealthVisuals(); 
+
+            triggerCameraShake(0.2, 150); 
+            flashPlayerColor();
+            player.userData.hitCooldown = 300; 
+
+            scene.remove(bullet);
+            if (bullet.geometry) bullet.geometry.dispose();
+            if (bullet.material) bullet.material.dispose();
+            bullets.splice(i, 1);
+
+            if (playerHealth <= 0 && gameRunning) { 
+                stopGame("Player defeated");
+                return; 
+            }
+            break; 
+        }
+    }
+    if (player.userData.hitCooldown > 0) {
+        player.userData.hitCooldown -= (1000/60); 
+        if (player.userData.hitCooldown < 0) player.userData.hitCooldown = 0;
+    }
+}
+
+function flashPlayerColor() {
+    if (player) {
+        player.material.color.set(PLAYER_COLOR_HIT);
+        setTimeout(() => {
+            if (player) player.material.color.set(PLAYER_COLOR_NORMAL); 
+        }, PLAYER_HIT_DURATION);
+    }
+}
+
+// --- Audio Analysis ---
+let smoothedIntensity = 0;
+let smoothedBass = 0;
+let smoothedTreble = 0;
+let smoothedLowMid = 0;
+let smoothedHighMid = 0;
+
+function getAudioIntensity() {
+    if (!analyser || !dataArray) {
+        return { overallIntensity: 0, bass: 0, lowMid: 0, highMid: 0, treble: 0, average: 0, smoothedIntensity: 0, smoothedBass: 0, smoothedTreble: 0, smoothedLowMid: 0, smoothedHighMid: 0 };
+    }
+    analyser.getByteFrequencyData(dataArray);
+
+    const bufferLength = analyser.frequencyBinCount;
+    const sampleRate = audioContext.sampleRate;
+
+    const bassEnd = Math.floor(bufferLength * 250 / (sampleRate / 2)); 
+    const lowMidEnd = Math.floor(bufferLength * 500 / (sampleRate / 2)); 
+    const highMidEnd = Math.floor(bufferLength * 2000 / (sampleRate / 2)); 
+    const trebleEnd = Math.floor(bufferLength * 6000 / (sampleRate / 2)); 
+
+    let bassSum = 0;
+    let lowMidSum = 0;
+    let highMidSum = 0;
+    let trebleSum = 0;
+    let totalSum = 0;
+
+    for (let i = 0; i < bufferLength; i++) {
+        const value = dataArray[i] / 255.0; 
+        totalSum += value;
+
+        if (i <= bassEnd) bassSum += value;
+        if (i > bassEnd && i <= lowMidEnd) lowMidSum += value;
+        if (i > lowMidEnd && i <= highMidEnd) highMidSum += value;
+        if (i > highMidEnd && i <= trebleEnd) trebleSum += value;
+    }
+
+    const bassAvg = bassEnd > 0 ? bassSum / bassEnd : 0;
+    const lowMidAvg = (lowMidEnd - bassEnd) > 0 ? lowMidSum / (lowMidEnd - bassEnd) : 0;
+    const highMidAvg = (highMidEnd - lowMidEnd) > 0 ? highMidSum / (highMidEnd - lowMidEnd) : 0;
+    const trebleAvg = (trebleEnd - highMidEnd) > 0 ? trebleSum / (trebleEnd - highMidEnd) : 0;
+    const overallAverage = totalSum / bufferLength;
+
+    const intensity = (bassAvg * 0.4 + lowMidAvg * 0.3 + highMidAvg * 0.2 + trebleAvg * 0.1 + overallAverage * 0.5) / 1.5; 
+
+
+    return {
+        overallIntensity: Math.min(1.0, intensity * 1.8), 
+        bass: Math.min(1.0, bassAvg * 2.0), 
+        lowMid: Math.min(1.0, lowMidAvg * 1.5),
+        highMid: Math.min(1.0, highMidAvg * 1.2),
+        treble: Math.min(1.0, trebleAvg * 1.2),
+        average: overallAverage,
+        smoothedIntensity: smoothedIntensity,
+        smoothedBass: smoothedBass,
+        smoothedTreble: smoothedTreble,
+        smoothedLowMid: smoothedLowMid,
+        smoothedHighMid: smoothedHighMid
+    };
+}
+
+// --- Environment & Effects ---
+function updateEnvironment(audioData, elapsedTime, deltaTime) {
+    const baseBgColor = new THREE.Color(0x020204);
+    const pulseColor = new THREE.Color(0x100510); 
+    const targetBg = baseBgColor.clone().lerp(pulseColor, audioData.smoothedBass * 0.3 + audioData.smoothedIntensity * 0.1);
+}
+
+function updateHealthVisuals() {
+    if (!gameContainer) return;
+
+    const healthPercent = Math.max(0, playerHealth) / MAX_HEALTH;
+    const invertedHealth = 1.0 - healthPercent; 
+
+    const maxBlur = 80; 
+    const maxSpread = 100; 
+    const maxAlpha = 0.65; 
+
+    const blur = Math.pow(invertedHealth, 1.5) * maxBlur;
+    const spread = Math.pow(invertedHealth, 1.2) * maxSpread;
+    const alpha = Math.pow(invertedHealth, 1.0) * maxAlpha;
+
+    gameContainer.style.setProperty('--vignette-blur', `${blur}px`);
+    gameContainer.style.setProperty('--vignette-spread', `${spread}px`);
+    gameContainer.style.setProperty('--vignette-alpha', `${alpha}`);
+
+    if (playerHealthDisplay) {
+        playerHealthDisplay.textContent = Math.max(0, Math.ceil(playerHealth)).toString();
+    }
+}
+
+function handleRegeneration(currentTime) {
+    const regenInterval = PLAYER_REGEN_INTERVAL / Math.max(0.1, setting_regenMultiplier); 
+    const regenAmount = PLAYER_REGEN_RATE;
+
+    if (gameRunning && setting_regenMultiplier > 0 && playerHealth < MAX_HEALTH && (currentTime - lastRegenTime) >= regenInterval) {
+        playerHealth = Math.min(MAX_HEALTH, playerHealth + regenAmount);
+        lastRegenTime = currentTime;
+        updateHealthVisuals(); 
+    }
+}
+
+function triggerCameraShake(intensity, duration) {
+    if (intensity > cameraShakeIntensity) { 
+        cameraShakeIntensity = intensity;
+        cameraShakeDuration = duration;
+        cameraShakeStartTime = performance.now();
+    }
+}
+
+function applyCameraShake(currentTime) {
+    if (cameraShakeDuration > 0) {
+        const elapsed = currentTime - cameraShakeStartTime;
+        if (elapsed < cameraShakeDuration) {
+            const shakeFactor = (1 - elapsed / cameraShakeDuration); 
+            const shakeAmount = cameraShakeIntensity * shakeFactor;
+            camera.position.x = originalCameraPos.x + (Math.random() - 0.5) * shakeAmount;
+            camera.position.y = originalCameraPos.y + (Math.random() - 0.5) * shakeAmount;
+        } else {
+            cameraShakeDuration = 0;
+            cameraShakeIntensity = 0;
+            camera.position.copy(originalCameraPos); 
+        }
+    } else {
+        if (!camera.position.equals(originalCameraPos)) {
+            camera.position.lerp(originalCameraPos, 0.1); 
+            if (camera.position.distanceToSquared(originalCameraPos) < 0.001) {
+                camera.position.copy(originalCameraPos);
+            }
+        }
+    }
+}
+
+// --- Global Variables for Game State (Used across functions) ---
+let startTime = 0; 
+let lastFrameTime = 0; 
+
+// --- Start ---
 init();
