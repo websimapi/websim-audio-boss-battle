@@ -874,14 +874,11 @@ function updateBoss(audioData, elapsedTime, deltaTime) {
     boss.rotation.y = (boss.rotation.y + (0.009 * rotSpeedFactor * deltaTime * 60)) % (Math.PI * 2);
 }
 
-function spawnBullet(audioData, spawnConfig, difficultyFactor) { 
+function spawnBullet(audioData, spawnConfig, difficultyFactor) {
     if (!boss) return;
 
-    const intensity = audioData.overallIntensity;
-    const bass = audioData.bass;
-    const lowMid = audioData.lowMid;
-    const highMid = audioData.highMid;
-    const treble = audioData.treble;
+    // Destructure audio data properties, including 'average'
+    const { overallIntensity: intensity, bass, lowMid, highMid, treble, average } = audioData; // Add 'average' here
     let bulletsToSpawn = 1;
     const aspect = renderer.domElement.width / renderer.domElement.height;
     const frustumHeight = camera.top - camera.bottom;
@@ -893,22 +890,23 @@ function spawnBullet(audioData, spawnConfig, difficultyFactor) {
     const intensityMultiplier = 1.0 + intensity * 1.0;
     const densitySpawnMultiplier = setting_bulletDensity;
 
-    const minBulletSizeBase = 0.06; 
+    const minBulletSizeBase = 0.06;
     const maxBulletSizeBase = 0.32;
     const sizeDifficultyBonus = difficultyFactor * 0.03;
     const minBulletSize = (minBulletSizeBase + sizeDifficultyBonus) * densitySpawnMultiplier;
     const maxBulletSize = (maxBulletSizeBase + sizeDifficultyBonus * 1.5) * densitySpawnMultiplier;
 
     const bulletSize = THREE.MathUtils.lerp(minBulletSize, maxBulletSize,
-        bass * 0.4 + lowMid * 0.4 + intensity * 0.2 
+        bass * 0.4 + lowMid * 0.4 + intensity * 0.2
     );
 
-    const hueVariance = 0.18; 
+    const hueVariance = 0.18;
     const hue = 0.0 + (treble - bass) * hueVariance;
     const saturation = 0.75 + (lowMid + highMid) * 0.25;
+    // 'average' is now defined through destructuring
     const lightness = 0.5 + average * 0.15 + intensity * 0.1;
     const bulletColor = new THREE.Color().setHSL(
-        (hue + 1.0) % 1.0, 
+        (hue + 1.0) % 1.0,
         Math.min(1.0, saturation),
         Math.min(1.0, lightness)
     );
@@ -986,7 +984,7 @@ function spawnBullet(audioData, spawnConfig, difficultyFactor) {
     });
 
     const bullet = new THREE.Mesh(bulletGeometry, bulletMaterial);
-    bullet.userData.radius = bulletSize; 
+    bullet.userData.radius = bulletSize;
 
     bullet.position.copy(boss.position);
     if (!boss.geometry.boundingSphere) boss.geometry.computeBoundingSphere();
