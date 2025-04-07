@@ -1,4 +1,5 @@
 // --- UI Interactions and Element Management ---
+import * as THREE from 'three';
 import { availablePatterns, setPatternEnabled, getEnabledPatternNames } from './config.js';
 import { setupAudioContext as initializeAudio, closeAudioContext } from './audio.js';
 import { state, startGame, stopGame, resetGameState } from './game.js';
