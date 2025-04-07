@@ -44,7 +44,7 @@ async function connect() {
         room.updatePresence({
             currentMatchId: null,
             isPlaying: false,
-            isReady: false,
+            isReady: false, 
             isDead: false,
             x: null,
             y: null,
@@ -91,39 +91,27 @@ function setupSubscriptions() {
         if (myPresence?.currentMatchId) {
             const currentMatch = currentRoomState?.matches?.[myPresence.currentMatchId];
             if (currentMatch) {
-                handleMatchUpdate(currentMatch); 
-                if (state.isHost && UI.uiElements.matchRoomOverlay?.style.display === 'flex') {
-                     UI.checkHostCanStart();
-                }
+                handleMatchUpdate(currentMatch);
             } else {
-                console.warn(`Match ${myPresence.currentMatchId} disappeared from room state while subscribed.`);
+                console.warn(`Match ${myPresence.currentMatchId} disappeared from room state.`);
                 leaveCurrentMatch("Match disappeared");
-                if (state.gameRunning && state.currentMatchId === myPresence.currentMatchId) {
-                     stopGame("Back to Lobby");
-                 } else if (UI.uiElements.matchRoomOverlay?.style.display === 'flex') {
-                      UI.showOverlay('multiplayer-lobby', "Match data lost, returned to lobby.");
-                 }
-                 state.currentMatchId = null;
-                 state.isHost = false;
+                stopGame("Back to Lobby"); 
             }
         }
     });
 
     presenceUnsubscribe = room.subscribePresence((currentPresence) => {
-        UI.updateLobbyPlayerList(room.peers || {}, room.clientId);
+        UI.updateLobbyPlayerList(room.peers || {}, room.clientId); 
 
         const myMatchId = currentPresence[room.clientId]?.currentMatchId;
-        const isMatchRoomVisible = UI.uiElements.matchRoomOverlay?.style.display === 'flex';
-
-        if (myMatchId && isMatchRoomVisible) {
+        if (myMatchId && UI.uiElements.matchRoomOverlay?.style.display === 'flex') {
             const currentMatch = room.roomState?.matches?.[myMatchId];
             if (currentMatch) {
-                UI.updateMatchRoomView(currentMatch, currentPresence, room.clientId);
+                UI.updateMatchRoomView(currentMatch, room.presence, room.clientId);
             }
         }
-
-        if (state.isHost && state.currentMatchId === myMatchId && isMatchRoomVisible) {
-             UI.checkHostCanStart();
+        if (state.isHost && state.currentMatchId === myMatchId) {
+            UI.checkHostCanStart();
         }
     });
 
@@ -134,11 +122,9 @@ function setupSubscriptions() {
     room.onmessage = (event) => {
         const data = event.data;
         switch (data.type) {
-            case "connected":
-                console.log(`Client connected: ${data.clientId}, ${data.username}`);
+            case "connected": 
                 break;
-            case "disconnected":
-                console.log(`Client disconnected: ${data.clientId}, ${data.username}`);
+            case "disconnected": 
                 handlePotentialHostDisconnect(data.clientId);
                 break;
             default:
@@ -152,6 +138,10 @@ function setupSubscriptions() {
 function createMatch() {
     if (!room || !room.clientId) {
         console.error("Cannot create match: Not connected.");
+        return;
+    }
+    if (state.currentMatchId) {
+        alert("You are already in a match. Leave the current match first.");
         return;
     }
 
@@ -189,7 +179,7 @@ function createMatch() {
     const update = { matches: { [matchId]: newMatch } };
     room.updateRoomState(update);
 
-    room.updatePresence({ currentMatchId: matchId, isPlaying: false, isReady: true }); 
+    room.updatePresence({ currentMatchId: matchId, isPlaying: false, isReady: false }); 
 
     UI.showOverlay('match-room');
     UI.updateMatchRoomView(newMatch, room.presence, room.clientId);
@@ -198,6 +188,11 @@ function createMatch() {
 function joinMatch(matchId) {
     if (!room || !room.clientId || !matchId) return;
     console.log(`Attempting to join match: ${matchId}`);
+
+    if (state.currentMatchId) {
+        alert("You are already in a match. Leave the current match first.");
+        return;
+    }
 
     const currentMatch = room.roomState?.matches?.[matchId];
     if (!currentMatch || currentMatch.status !== 'lobby') {
@@ -227,6 +222,11 @@ function joinMatch(matchId) {
 function spectateMatch(matchId) {
     if (!room || !room.clientId || !matchId) return;
     console.log(`Attempting to spectate match: ${matchId}`);
+
+    if (state.currentMatchId) {
+        alert("You are already in a match or spectating. Leave first.");
+        return;
+    }
 
     const currentMatch = room.roomState?.matches?.[matchId];
     if (!currentMatch) {
@@ -295,6 +295,11 @@ function leaveCurrentMatch(reason = "User left") {
 
 function setPlayerReady(isReady) {
     if (!room || !room.clientId) return;
+    const myPresence = room.presence[room.clientId];
+    if (!myPresence?.currentMatchId) {
+        console.warn("Cannot set ready state: Not in a match.");
+        return;
+    }
     console.log(`Setting ready state to: ${isReady}`);
     room.updatePresence({ isReady: isReady });
 }

@@ -1,356 +1,810 @@
-// --- UI Management ---
-import { state, startSinglePlayerGame, stopGame, loadAudio, startReplay } from './game.js';
-import { defaultSettings, availablePatterns, setPatternEnabled, getEnabledPatternNames } from './config.js';
+// --- UI Interactions and Element Management ---
+import * as THREE from 'three';
+import { availablePatterns, setPatternEnabled, getEnabledPatternNames, defaultSettings } from './config.js';
+import { setupAudioContext as initializeAudio, closeAudioContext } from './audio.js';
+import { state, startSinglePlayerGame, stopGame, resetGameState, startReplay, loadAudio } from './game.js';
 
-// Object to hold references to UI elements
-export const uiElements = {};
+// --- DOM Element References ---
+// Make uiElements exportable so other modules could potentially access it if needed (though prefer passing elements)
+export let uiElements = {};
 
-// Function to find and cache UI elements
 export function cacheUIElements() {
-    uiElements.modeSelectOverlay = document.getElementById('mode-select-overlay');
-    uiElements.singlePlayerOverlay = document.getElementById('single-player-overlay');
-    uiElements.multiplayerLobbyOverlay = document.getElementById('multiplayer-lobby-overlay');
-    uiElements.matchRoomOverlay = document.getElementById('match-room-overlay');
-    uiElements.gameContainer = document.getElementById('game-container');
-    uiElements.canvas = document.getElementById('game-canvas');
-    uiElements.audioPlayer = document.getElementById('audio-player');
+    uiElements = {
+        // Overlays
+        modeSelectOverlay: document.getElementById('mode-select-overlay'),
+        singlePlayerOverlay: document.getElementById('single-player-overlay'),
+        multiplayerLobbyOverlay: document.getElementById('multiplayer-lobby-overlay'),
+        matchRoomOverlay: document.getElementById('match-room-overlay'),
+        overlayMessageSP: document.getElementById('single-player-overlay')?.querySelector('.status-message'), // More specific selector
 
-    // Mode Select
-    uiElements.singlePlayerButton = document.getElementById('single-player-button');
-    uiElements.multiplayerButton = document.getElementById('multiplayer-button');
+        // Buttons
+        singlePlayerButton: document.getElementById('single-player-button'),
+        multiplayerButton: document.getElementById('multiplayer-button'),
+        backToModeSelectSP: document.getElementById('back-to-mode-select-sp'),
+        backToModeSelectMP: document.getElementById('back-to-mode-select-mp'),
+        backToLobby: document.getElementById('back-to-lobby'),
+        createMatchButton: document.getElementById('create-match-button'),
+        startButton: document.getElementById('start-button'), // SP start
+        replayButton: document.getElementById('replay-button'), // SP replay
+        exitReplayButton: document.getElementById('exit-replay-button'),
+        playerReadyButton: document.getElementById('player-ready-button'), // MP ready (non-host AND host)
+        startMatchButton: document.getElementById('start-match-button'), // MP start (host only)
 
-    // Single Player
-    uiElements.backButtonSP = document.getElementById('back-to-mode-select-sp');
-    uiElements.overlayMessageSP = document.querySelector('#single-player-overlay .status-message');
-    uiElements.audioUpload = document.getElementById('audio-upload');
-    uiElements.audioUploadLabel = document.querySelector('label[for="audio-upload"]');
-    uiElements.loadingMessage = document.getElementById('loading-message');
-    uiElements.startButton = document.getElementById('start-button');
-    uiElements.replayButton = document.getElementById('replay-button');
-    uiElements.difficultySlider = document.getElementById('difficulty-slider');
-    uiElements.difficultyValue = document.getElementById('difficulty-value');
-    uiElements.bulletDensitySlider = document.getElementById('bullet-density-slider');
-    uiElements.bulletDensityValue = document.getElementById('bullet-density-value');
-    uiElements.patternComplexitySlider = document.getElementById('pattern-complexity-slider');
-    uiElements.patternComplexityValue = document.getElementById('pattern-complexity-value');
-    uiElements.startHealthSlider = document.getElementById('start-health-slider');
-    uiElements.startHealthValue = document.getElementById('start-health-value');
-    uiElements.regenRateSlider = document.getElementById('regen-rate-slider');
-    uiElements.regenRateValue = document.getElementById('regen-rate-value');
-    uiElements.controlSchemeRadios = document.querySelectorAll('input[name="control-scheme"]');
-    uiElements.patternList = document.getElementById('pattern-list');
-    uiElements.patternNote = document.querySelector('#pattern-selection .pattern-note');
+        // Audio Elements
+        audioUpload: document.getElementById('audio-upload'), // SP upload input
+        audioUploadLabel: document.querySelector('label[for="audio-upload"]'), // SP upload label
+        loadingMessage: document.getElementById('loading-message'), // SP loading
+        audioPlayer: document.getElementById('audio-player'),
+        matchAudioUpload: document.getElementById('match-audio-upload'), // MP upload input
+        matchAudioUploadLabel: document.querySelector('label[for="match-audio-upload"]'), // MP upload label
+        matchLoadingMessage: document.getElementById('match-loading-message'), // MP loading/processing
 
-    // Multiplayer Lobby
-    uiElements.backButtonMPLobby = document.getElementById('back-to-mode-select-mp');
-    uiElements.connectionStatus = document.getElementById('connection-status');
-    uiElements.playersUl = document.getElementById('players-ul');
-    uiElements.matchesUl = document.getElementById('matches-ul');
-    uiElements.noMatchesLi = document.querySelector('#matches-ul .no-matches');
-    uiElements.createMatchButton = document.getElementById('create-match-button');
+        // Game Elements
+        canvas: document.getElementById('game-canvas'),
+        gameContainer: document.getElementById('game-container'),
+        statsDisplay: document.getElementById('stats'), // Container for stats
+        timeSurvivedDisplay: document.getElementById('time-survived'),
+        intensityDisplay: document.getElementById('intensity'),
+        playerHealthDisplay: document.getElementById('player-health'),
+        replayControlsContainer: document.getElementById('replay-controls'),
+        multiplayerAvatarsContainer: document.getElementById('multiplayer-avatars'), // Container for other player visuals
 
-    // Match Room
-    uiElements.backButtonMatch = document.getElementById('back-to-lobby');
-    uiElements.matchRoomTitle = document.getElementById('match-room-title');
-    uiElements.matchStatus = document.getElementById('match-status');
-    uiElements.matchPlayersUl = document.getElementById('match-players-ul');
-    uiElements.matchSpectatorsUl = document.getElementById('match-spectators-ul');
-    uiElements.playerCountSpan = document.getElementById('player-count');
-    uiElements.spectatorCountSpan = document.getElementById('spectator-count');
-    uiElements.matchSongName = document.getElementById('match-song-name');
-    uiElements.matchAudioUploadLabel = document.querySelector('label[for="match-audio-upload"]');
-    uiElements.matchAudioUpload = document.getElementById('match-audio-upload');
-    uiElements.matchLoadingMessage = document.getElementById('match-loading-message');
-    uiElements.matchSettingsContainer = document.getElementById('match-game-settings');
-    uiElements.hostOnlyElements = document.querySelectorAll('.host-only');
-    uiElements.nonHostOnlyElements = document.querySelectorAll('.non-host-only');
-    uiElements.mpDifficultySlider = document.getElementById('mp-difficulty-slider');
-    uiElements.mpDifficultyValue = document.getElementById('mp-difficulty-value');
-    uiElements.mpBulletDensitySlider = document.getElementById('mp-bullet-density-slider');
-    uiElements.mpBulletDensityValue = document.getElementById('mp-bullet-density-value');
-    uiElements.mpPatternComplexitySlider = document.getElementById('mp-pattern-complexity-slider');
-    uiElements.mpPatternComplexityValue = document.getElementById('mp-pattern-complexity-value');
-    uiElements.mpStartHealthSlider = document.getElementById('mp-start-health-slider');
-    uiElements.mpStartHealthValue = document.getElementById('mp-start-health-value');
-    uiElements.mpRegenRateSlider = document.getElementById('mp-regen-rate-slider');
-    uiElements.mpRegenRateValue = document.getElementById('mp-regen-rate-value');
-    uiElements.mpPatternList = document.getElementById('mp-pattern-list');
-    uiElements.mpPatternNote = document.getElementById('mp-pattern-note');
-    uiElements.playerReadyButton = document.getElementById('player-ready-button');
-    uiElements.startMatchButton = document.getElementById('start-match-button');
+        // SP Settings
+        gameSettingsContainer: document.getElementById('game-settings'),
+        controlSchemeRadios: document.querySelectorAll('input[name="control-scheme"]'),
+        patternListElement: document.getElementById('pattern-list'),
+        patternNoteElement: document.getElementById('pattern-selection')?.querySelector('.pattern-note'),
+        difficultySlider: document.getElementById('difficulty-slider'),
+        bulletDensitySlider: document.getElementById('bullet-density-slider'),
+        patternComplexitySlider: document.getElementById('pattern-complexity-slider'),
+        startHealthSlider: document.getElementById('start-health-slider'),
+        regenRateSlider: document.getElementById('regen-rate-slider'),
+        difficultyValueSpan: document.getElementById('difficulty-value'),
+        bulletDensityValueSpan: document.getElementById('bullet-density-value'),
+        patternComplexityValueSpan: document.getElementById('pattern-complexity-value'),
+        startHealthValueSpan: document.getElementById('start-health-value'),
+        regenRateValueSpan: document.getElementById('regen-rate-value'),
 
-    // In-Game UI
-    uiElements.statsContainer = document.getElementById('stats');
-    uiElements.playerHealth = document.getElementById('player-health');
-    uiElements.timeSurvived = document.getElementById('time-survived');
-    uiElements.intensity = document.getElementById('intensity');
-    uiElements.replayControls = document.getElementById('replay-controls');
-    uiElements.exitReplayButton = document.getElementById('exit-replay-button');
-    uiElements.multiplayerAvatarsContainer = document.getElementById('multiplayer-avatars');
+        // MP Lobby Elements
+        connectionStatus: document.getElementById('connection-status'),
+        lobbyPlayersUl: document.getElementById('players-ul'),
+        lobbyMatchesUl: document.getElementById('matches-ul'),
+        noMatchesLi: document.querySelector('#matches-ul .no-matches'),
 
-    console.log("UI Elements Cached:", uiElements);
+        // MP Match Room Elements
+        matchRoomTitle: document.getElementById('match-room-title'),
+        matchStatus: document.getElementById('match-status'),
+        matchControlsContainer: document.getElementById('match-controls'), // Container for Ready/Start buttons
+        matchPlayersUl: document.getElementById('match-players-ul'),
+        matchSpectatorsUl: document.getElementById('match-spectators-ul'),
+        playerCountSpan: document.getElementById('player-count'),
+        spectatorCountSpan: document.getElementById('spectator-count'),
+        matchSongInfo: document.getElementById('match-song-info'),
+        matchSongName: document.getElementById('match-song-name'),
+        matchGameSettingsContainer: document.getElementById('match-game-settings'), // MP settings container
+        // MP Settings Inputs (prefix with mp-)
+        mpDifficultySlider: document.getElementById('mp-difficulty-slider'),
+        mpBulletDensitySlider: document.getElementById('mp-bullet-density-slider'),
+        mpPatternComplexitySlider: document.getElementById('mp-pattern-complexity-slider'),
+        mpStartHealthSlider: document.getElementById('mp-start-health-slider'),
+        mpRegenRateSlider: document.getElementById('mp-regen-rate-slider'),
+        mpDifficultyValueSpan: document.getElementById('mp-difficulty-value'),
+        mpBulletDensityValueSpan: document.getElementById('mp-bullet-density-value'),
+        mpPatternComplexityValueSpan: document.getElementById('mp-pattern-complexity-value'),
+        mpStartHealthValueSpan: document.getElementById('mp-start-health-value'),
+        mpRegenRateValueSpan: document.getElementById('mp-regen-rate-value'),
+        mpPatternListElement: document.getElementById('mp-pattern-list'),
+        mpPatternNoteElement: document.getElementById('mp-pattern-note'),
+    };
+    // Add a check to ensure essential elements were found
+    if (!uiElements.canvas || !uiElements.modeSelectOverlay || !uiElements.gameContainer) {
+        console.error("Essential UI elements (canvas, modeSelectOverlay, gameContainer) not found! Check HTML IDs.");
+    }
 }
 
-// --- Overlay Management ---
-export function showOverlay(overlayId, message = null, showReplay = false) {
-    hideAllOverlays(); // Hide others first
-
-    const overlay = uiElements[overlayId + 'Overlay'] || document.getElementById(overlayId + '-overlay'); // Find overlay by ID pattern
-
-    if (!overlay) {
-        console.error(`Overlay not found: ${overlayId}`);
+export function setupUIEventListeners() {
+    if (!Object.keys(uiElements).length || !uiElements.canvas) { // Check for canvas as a proxy for initialization
+        console.error("UI Elements not cached or essential elements missing. Call cacheUIElements() first.");
         return;
     }
 
-    overlay.style.display = 'flex'; // Show the target overlay
-
-    // Update status message if applicable and provided
-    const messageElementId = overlayId.replace(/-/g, '') + 'Message'; // e.g., 'singlePlayerMessage'
-    const messageElement = uiElements[messageElementId] || overlay.querySelector('.status-message');
-    if (messageElement && message) {
-        messageElement.textContent = message;
-    }
-
-    // Handle replay button visibility specifically for single-player overlay
-    if (overlayId === 'single-player') {
-        uiElements.replayButton.style.display = showReplay ? 'inline-flex' : 'none';
-        // Also show start button when returning here (if audio loaded)
-        uiElements.startButton.style.display = 'inline-flex';
-        // Re-enable start button if audio is actually loaded
-        enableStartButton(state.audioLoaded && validatePatternSelection());
-    }
-
-    // Reset states when showing certain overlays
-    if (overlayId === 'single-player') {
-        updateSettingsDisplay(); // Ensure SP settings UI matches state
-        populatePatternList(uiElements.patternList, getEnabledPatternNames(), false); // Populate SP patterns
-        validatePatternSelection(); // Check validity
-    }
-    if (overlayId === 'multiplayer-lobby') {
-        // Optionally trigger a refresh of lobby data
-    }
-    // Match room update happens via lobby.js/game.js state changes
-}
-
-export function hideAllOverlays() {
-    [
-        uiElements.modeSelectOverlay,
-        uiElements.singlePlayerOverlay,
-        uiElements.multiplayerLobbyOverlay,
-        uiElements.matchRoomOverlay
-    ].forEach(overlay => {
-        if (overlay) overlay.style.display = 'none';
+    // --- Mode Selection ---
+    uiElements.singlePlayerButton?.addEventListener('click', () => showOverlay('single-player'));
+    uiElements.multiplayerButton?.addEventListener('click', () => {
+        showOverlay('multiplayer-lobby');
+        // Trigger connection attempt from lobby.js
+        window.dispatchEvent(new CustomEvent('ui-connect-multiplayer'));
     });
+    uiElements.backToModeSelectSP?.addEventListener('click', () => {
+        stopGame("Back to Mode Select"); // Stop game if running
+        showOverlay('mode-select');
+    });
+    uiElements.backToModeSelectMP?.addEventListener('click', () => {
+        // Trigger disconnect from lobby.js
+        window.dispatchEvent(new CustomEvent('ui-disconnect-multiplayer'));
+        showOverlay('mode-select');
+    });
+
+    // --- Single Player ---
+    uiElements.audioUpload?.addEventListener('change', handleAudioUpload);
+    uiElements.startButton?.addEventListener('click', handleStartSinglePlayer); // Use specific handler
+    uiElements.replayButton?.addEventListener('click', handleStartReplay); // Use specific handler
+    uiElements.controlSchemeRadios?.forEach(radio => {
+        radio.addEventListener('change', handleControlSchemeChange);
+    });
+    uiElements.difficultySlider?.addEventListener('input', (e) => handleSettingChange(e, false)); // false = not MP setting
+    uiElements.bulletDensitySlider?.addEventListener('input', (e) => handleSettingChange(e, false));
+    uiElements.patternComplexitySlider?.addEventListener('input', (e) => handleSettingChange(e, false));
+    uiElements.startHealthSlider?.addEventListener('input', (e) => handleSettingChange(e, false));
+    uiElements.regenRateSlider?.addEventListener('input', (e) => handleSettingChange(e, false));
+    uiElements.patternListElement?.addEventListener('change', (e) => handlePatternSelectionChange(e, false));
+
+    // --- Multiplayer Lobby ---
+    uiElements.createMatchButton?.addEventListener('click', () => {
+        window.dispatchEvent(new CustomEvent('ui-create-match'));
+    });
+    // Event listeners for join/spectate buttons will be added dynamically when matches are rendered
+
+    // --- Multiplayer Match Room ---
+    uiElements.backToLobby?.addEventListener('click', () => {
+        stopGame("Back to Lobby"); // Stop potential game in progress locally
+        window.dispatchEvent(new CustomEvent('ui-leave-match'));
+        // showOverlay('multiplayer-lobby'); // Show lobby called by stopGame
+    });
+    uiElements.matchAudioUpload?.addEventListener('change', handleMatchAudioUpload);
+    // Ready button applies to host and non-host now
+    uiElements.playerReadyButton?.addEventListener('click', handlePlayerReadyToggle);
+    // Start button is only for host
+    uiElements.startMatchButton?.addEventListener('click', () => {
+        window.dispatchEvent(new CustomEvent('ui-start-match'));
+    });
+    // MP Settings Listeners
+    uiElements.mpDifficultySlider?.addEventListener('input', (e) => handleSettingChange(e, true)); // true = MP setting
+    uiElements.mpBulletDensitySlider?.addEventListener('input', (e) => handleSettingChange(e, true));
+    uiElements.mpPatternComplexitySlider?.addEventListener('input', (e) => handleSettingChange(e, true));
+    uiElements.mpStartHealthSlider?.addEventListener('input', (e) => handleSettingChange(e, true));
+    uiElements.mpRegenRateSlider?.addEventListener('input', (e) => handleSettingChange(e, true));
+    uiElements.mpPatternListElement?.addEventListener('change', (e) => handlePatternSelectionChange(e, true));
+
+    // --- Replay ---
+    uiElements.exitReplayButton?.addEventListener('click', () => {
+        console.log("Exit Replay button clicked");
+        stopGame("Replay Exited"); // Stop the game/replay loop
+    });
+
+    // Initial Population
+    populatePatternList(false); // Populate SP patterns
+    populatePatternList(true); // Populate MP patterns (will be synced later)
+    updateSettingsDisplay(false); // Update SP settings display
+    updateSettingsDisplay(true); // Update MP settings display (uses defaults initially)
+    validatePatternSelection(false); // Ensure SP button state is correct initially
+    validatePatternSelection(true); // Ensure MP start button state correct initially
+    hideReplayControls(); // Ensure replay controls are hidden initially
 }
 
-export function showGameContainer() {
-    uiElements.gameContainer.style.display = 'block';
+// --- Event Handlers ---
+
+// Single Player Audio Upload
+function handleAudioUpload(event) {
+    const file = event.target.files[0];
+    if (file) {
+        const objectURL = URL.createObjectURL(file);
+        loadAudio(objectURL, false); // Load for single player
+        // Clean up previous audio object URL if exists from SP context
+        if (state.currentSongUrl && state.currentSongUrl.startsWith('blob:')) {
+            // Be careful not to revoke the one we just created if loadAudio was instant
+            if (state.currentSongUrl !== objectURL) {
+                URL.revokeObjectURL(state.currentSongUrl);
+            }
+        }
+
+    } else {
+        // No file selected - clear audio
+        if (state.currentSongUrl && state.currentSongUrl.startsWith('blob:')) {
+            URL.revokeObjectURL(state.currentSongUrl);
+        }
+        loadAudio(null, false); // Clear audio source
+        updateOverlayStatus("Upload an audio file and press Start!");
+    }
 }
 
-export function hideGameContainer() {
-    uiElements.gameContainer.style.display = 'none';
+// Multiplayer Audio Upload (Host only)
+function handleMatchAudioUpload(event) {
+    const file = event.target.files[0];
+    if (file && state.isHost) {
+        setMatchLoadingMessage(true, "Uploading...");
+        // Disable start button while uploading
+        enableStartMatchButton(false, "Uploading song...");
+
+        // Use websim upload
+        websim.upload(file).then(url => {
+            console.log("Song uploaded successfully:", url);
+            setMatchLoadingMessage(false);
+            // Notify lobby.js to update roomState with the new song URL
+            window.dispatchEvent(new CustomEvent('ui-song-uploaded', { detail: { url: url, name: file.name } }));
+            // Update local UI immediately
+            updateMatchSongInfo(file.name);
+            // Re-enable start button check
+            checkHostCanStart();
+
+        }).catch(error => {
+            console.error('Error uploading file:', error);
+            alert(`Error uploading song: ${error.message || error}`);
+            setMatchLoadingMessage(false);
+            // Re-enable start button check (might still be possible if previous song exists?)
+            checkHostCanStart();
+        });
+    }
 }
 
-// --- Single Player Setup UI ---
-export function setLoadingMessage(isLoading, message = "Loading audio...") {
-    if (uiElements.loadingMessage) {
-        uiElements.loadingMessage.style.display = isLoading ? 'inline-flex' : 'none';
-        if (isLoading) {
-            uiElements.loadingMessage.childNodes[1].textContent = ` ${message}`; // Update text node
+function handleStartSinglePlayer() {
+    // Resume audio context if suspended
+    if (state.audioContext && state.audioContext.state === 'suspended') {
+        state.audioContext.resume().then(() => {
+            console.log("AudioContext resumed on Start.");
+            startSinglePlayerGame();
+        }).catch(e => {
+            console.error("Error resuming AudioContext:", e);
+            alert("Could not resume audio. Please interact with the page (e.g., click) and try again.");
+            stopGame("Audio Resume Failed");
+        });
+    } else if (state.audioLoaded) {
+        startSinglePlayerGame();
+    } else {
+        console.warn("Start button clicked but audio not ready.");
+        // Show error? Button should be disabled.
+    }
+}
+
+function handleStartReplay() {
+    console.log("Replay button clicked");
+    // Resume audio context if suspended (needed for replay audio too)
+    if (state.audioContext && state.audioContext.state === 'suspended') {
+        state.audioContext.resume().then(() => {
+            console.log("AudioContext resumed for Replay.");
+            startReplay();
+        }).catch(e => {
+            console.error("Error resuming AudioContext for Replay:", e);
+            alert("Could not resume audio for replay. Please interact with the page (e.g., click) and try again.");
+            // stopGame("Audio Resume Failed"); // Let startReplay handle errors?
+        });
+    } else {
+        startReplay();
+    }
+}
+
+function handleControlSchemeChange(event) {
+    // Update SP setting directly, MP setting is handled via roomState sync
+    if (!state.isMultiplayer || state.isHost) { // Allow SP or Host to change locally
+        state.settings.controlScheme = event.target.value;
+        console.log("Control Scheme changed to:", state.settings.controlScheme);
+        // Reset keyboard keys if switching away from WASD
+        if (state.settings.controlScheme !== 'wasd') {
+            Object.keys(state.keys).forEach(key => state.keys[key] = false);
+        }
+        // If host, notify lobby to update roomState
+        if (state.isHost && state.currentMatchId) {
+            window.dispatchEvent(new CustomEvent('ui-setting-changed', {
+                detail: { setting: 'controlScheme', value: state.settings.controlScheme }
+            }));
         }
     }
 }
 
-export function enableStartButton(enabled, reason = "") {
+// Handles both SP and MP setting changes
+function handleSettingChange(event, isMp) {
+    const { id, value, type } = event.target;
+    const parsedValue = type === 'range' ? parseFloat(value) : value;
+    const settingId = isMp ? id.substring(3) : id; // Remove "mp-" prefix if mp
+    let settingKey = '';
+
+    switch (settingId) {
+        case 'difficulty-slider': settingKey = 'baseDifficulty'; break;
+        case 'bullet-density-slider': settingKey = 'bulletDensity'; break;
+        case 'pattern-complexity-slider': settingKey = 'patternComplexity'; break;
+        case 'start-health-slider': settingKey = 'startHealth'; break;
+        case 'regen-rate-slider': settingKey = 'regenMultiplier'; break;
+        default: return; // Unknown slider
+    }
+
+    const finalValue = (settingKey === 'startHealth') ? parseInt(value) : parsedValue;
+
+    // Update local state.settings (for SP or host's view)
+    state.settings[settingKey] = finalValue;
+
+    // If SP, update health state directly if needed
+    if (!isMp && settingKey === 'startHealth') {
+        state.maxHealth = finalValue;
+        if (!state.gameRunning) {
+            state.playerHealth = finalValue;
+            updateGameStatsUI();
+            updateHealthVisuals();
+        }
+    }
+
+    // Update the corresponding display span
+    updateSettingsDisplay(isMp);
+
+    // If multiplayer and host changed the setting, notify lobby.js
+    if (isMp && state.isHost && state.currentMatchId) {
+        window.dispatchEvent(new CustomEvent('ui-setting-changed', {
+            detail: { setting: settingKey, value: finalValue }
+        }));
+    }
+}
+
+function handlePatternSelectionChange(event, isMp) {
+    if (event.target.type === 'checkbox') {
+        const patternName = event.target.dataset.patternName;
+        const isEnabled = event.target.checked;
+
+        if (!isMp) {
+            // SP: Update the actual config array directly
+            setPatternEnabled(patternName, isEnabled);
+        }
+
+        validatePatternSelection(isMp); // Re-validate after change
+
+        // If MP and host, notify lobby.js about the change in enabled patterns
+        if (isMp && state.isHost && state.currentMatchId) {
+            // Construct the *new* complete list of enabled pattern names from the UI checkboxes
+            const enabledNames = [];
+            const checkboxes = uiElements.mpPatternListElement.querySelectorAll('input[type="checkbox"]');
+            checkboxes.forEach(cb => {
+                if (cb.checked) {
+                    enabledNames.push(cb.dataset.patternName);
+                }
+            });
+
+            console.log("Host changed enabled patterns to:", enabledNames);
+            window.dispatchEvent(new CustomEvent('ui-setting-changed', {
+                detail: { setting: 'enabledPatterns', value: enabledNames }
+            }));
+        }
+    }
+}
+
+// This handles the Ready button click for both host and non-host players
+function handlePlayerReadyToggle() {
+    const button = uiElements.playerReadyButton;
+    if (!button || !state.room || !state.room.clientId) return;
+
+    // Determine current ready state from presence (most reliable source)
+    const currentPresence = state.room.presence[state.room.clientId];
+    const isCurrentlyReady = currentPresence?.isReady || false;
+    const newReadyState = !isCurrentlyReady;
+
+    // Update button appearance immediately (optimistic update)
+    setPlayerReadyButtonState(newReadyState);
+
+    // Notify lobby.js to update presence
+    window.dispatchEvent(new CustomEvent('ui-set-ready', { detail: { isReady: newReadyState } }));
+}
+
+// --- UI Update Functions ---
+
+// Show a specific overlay and hide others
+export function showOverlay(overlayId, message = null, showReplay = false) {
+    const overlays = [
+        uiElements.modeSelectOverlay,
+        uiElements.singlePlayerOverlay,
+        uiElements.multiplayerLobbyOverlay,
+        uiElements.matchRoomOverlay
+    ];
+    let targetOverlayElement = null;
+
+    overlays.forEach(overlay => {
+        if (overlay) {
+            if (overlay.id === `${overlayId}-overlay`) {
+                overlay.style.display = 'flex';
+                targetOverlayElement = overlay;
+            } else {
+                overlay.style.display = 'none';
+            }
+        }
+    });
+
+    // Hide game container when any overlay is shown
+    if (uiElements.gameContainer) uiElements.gameContainer.style.display = 'none';
+
+    // Update status message if provided
+    if (message && targetOverlayElement) {
+        // Find the correct status message element within the target overlay
+        const statusElement = targetOverlayElement.querySelector('.status-message');
+        if (statusElement) {
+            statusElement.textContent = message;
+        } else if (overlayId === 'single-player' && uiElements.overlayMessageSP) {
+            // Fallback for SP overlay's specific element if needed
+            uiElements.overlayMessageSP.textContent = message;
+        }
+    }
+
+    // Handle replay button visibility (only on SP overlay)
+    if (overlayId === 'single-player' && uiElements.replayButton) {
+        uiElements.replayButton.style.display = (showReplay && state.replayData && state.replayData.length > 0) ? 'inline-flex' : 'none';
+    } else if (uiElements.replayButton) {
+        uiElements.replayButton.style.display = 'none'; // Hide on other overlays
+    }
+
+    // Enable/disable settings based on which overlay is shown
+    const settingsEnabledSP = (overlayId === 'single-player');
+    setSettingsEnabled(settingsEnabledSP, false); // Enable/disable SP settings
+
+    // MP settings enabled state depends on being host AND in the match room lobby
+    const matchData = state.room?.roomState?.matches?.[state.currentMatchId];
+    const settingsEnabledMP = (overlayId === 'match-room' && state.isHost && matchData?.status === 'lobby');
+    setSettingsEnabled(settingsEnabledMP, true); // Enable/disable MP settings
+
+    // Reset relevant UI states when showing overlays
+    hideReplayControls();
+    hideSpectatorIndicator();
+    if (overlayId === 'multiplayer-lobby') {
+        updateConnectionStatus("Connecting..."); // Reset status
+    }
+    if (overlayId === 'single-player') {
+        // Reset SP audio upload state if needed
+        // uiElements.audioUpload.value = null; // Maybe don't clear automatically
+        updateSettingsDisplay(false);
+        validatePatternSelection(false);
+    }
+    if (overlayId === 'match-room') {
+        // Reset match room UI elements to default state before populating (if matchData exists)
+        if (matchData) {
+            updateMatchRoomView(matchData, state.room?.presence || {}, state.room?.clientId || null);
+        } else {
+            // If no match data (e.g., error case), show defaults
+            updateMatchSongInfo("No song selected");
+            updateMatchPlayerList({}, null, {}); // Clear lists
+            updateMatchSpectatorList([]);
+            setMatchLoadingMessage(false);
+            // Reset button states
+            setPlayerReadyButtonState(false); // Reset to 'Not Ready'
+            enableStartMatchButton(false, "Waiting for players/song...");
+             // Sync settings display with defaults
+            syncMatchSettingsUI(defaultSettings);
+        }
+    }
+}
+
+// Hide all major overlays (mode select, sp, mp lobby, match room)
+export function hideAllOverlays() {
+    const overlays = [
+        uiElements.modeSelectOverlay,
+        uiElements.singlePlayerOverlay,
+        uiElements.multiplayerLobbyOverlay,
+        uiElements.matchRoomOverlay
+    ];
+    overlays.forEach(overlay => {
+        if (overlay) overlay.style.display = 'none';
+    });
+}
+
+// Show the game container and hide overlays
+export function showGameContainer() {
+    hideAllOverlays();
+    if (uiElements.gameContainer) uiElements.gameContainer.style.display = 'block';
+    // Disable all settings when game is active
+    setSettingsEnabled(false, false); // SP settings
+    setSettingsEnabled(false, true); // MP settings container
+}
+
+// Updates the status message in the SP overlay
+export function updateOverlayStatus(message) {
+    if (uiElements.overlayMessageSP) {
+        uiElements.overlayMessageSP.textContent = message;
+    }
+}
+
+// Set loading message visibility and text
+export function setLoadingMessage(visible, message = "Loading Audio...") {
+    if (uiElements.loadingMessage) {
+        uiElements.loadingMessage.style.display = visible ? 'inline-flex' : 'none';
+        if (visible) {
+            uiElements.loadingMessage.childNodes[1].nodeValue = ` ${message}`; // Update text node
+        }
+    }
+}
+export function setMatchLoadingMessage(visible, message = "Processing...") {
+    if (uiElements.matchLoadingMessage) {
+        uiElements.matchLoadingMessage.style.display = visible ? 'inline-flex' : 'none';
+        if (visible) {
+            uiElements.matchLoadingMessage.childNodes[1].nodeValue = ` ${message}`;
+        }
+    }
+}
+
+// Enable/disable the SP start button
+export function enableStartButton(enabled) {
     if (uiElements.startButton) {
         uiElements.startButton.disabled = !enabled;
-        uiElements.startButton.title = enabled ? "Start the game" : reason || "Upload audio and select patterns first";
     }
 }
 
-// Validate pattern selection and update UI feedback
-export function validatePatternSelection(isMultiplayer = false) {
-    const patternList = isMultiplayer ? uiElements.mpPatternList : uiElements.patternList;
-    const patternNote = isMultiplayer ? uiElements.mpPatternNote : uiElements.patternNote;
-    if (!patternList || !patternNote) return true; // Assume valid if elements don't exist
-
-    const checkboxes = patternList.querySelectorAll('input[type="checkbox"]:checked');
-    const isValid = checkboxes.length > 0;
-
-    if (isValid) {
-        patternNote.textContent = `Selected ${checkboxes.length} pattern(s).`;
-        patternNote.style.color = 'var(--text-dark)';
-        patternNote.style.fontWeight = 'normal';
-        patternNote.style.textShadow = 'none';
-    } else {
-        patternNote.textContent = 'Select at least one pattern!';
-        patternNote.style.color = 'var(--danger-color)'; // Use CSS variable
-        patternNote.style.fontWeight = 'bold';
-        patternNote.style.textShadow = '0 0 5px var(--danger-color)';
+// Enable/disable the MP start match button (Host)
+export function enableStartMatchButton(enabled, title = "") {
+    if (uiElements.startMatchButton) {
+        uiElements.startMatchButton.disabled = !enabled;
+        if (title) {
+            uiElements.startMatchButton.title = title;
+        } else {
+            // Default titles based on enabled state
+             uiElements.startMatchButton.title = enabled ? "Start the match for all players" : "Cannot start yet (check song, patterns, and player readiness)";
+        }
     }
-    return isValid;
 }
 
-function populatePatternList(listElement, enabledPatterns, isMultiplayer) {
+export function updateSettingsDisplay(isMp) {
+    const { settings } = state;
+    const elements = isMp ? { // MP Elements
+        difficultyValueSpan: uiElements.mpDifficultyValueSpan,
+        bulletDensityValueSpan: uiElements.mpBulletDensityValueSpan,
+        patternComplexityValueSpan: uiElements.mpPatternComplexityValueSpan,
+        startHealthValueSpan: uiElements.mpStartHealthValueSpan,
+        regenRateValueSpan: uiElements.mpRegenRateValueSpan,
+    } : { // SP Elements
+        difficultyValueSpan: uiElements.difficultyValueSpan,
+        bulletDensityValueSpan: uiElements.bulletDensityValueSpan,
+        patternComplexityValueSpan: uiElements.patternComplexityValueSpan,
+        startHealthValueSpan: uiElements.startHealthValueSpan,
+        regenRateValueSpan: uiElements.regenRateValueSpan,
+    };
+    // For MP, read from match state if available, else use local state (which should sync) or defaults
+    const sourceSettings = isMp
+        ? (state.room?.roomState?.matches?.[state.currentMatchId]?.settings || state.settings || defaultSettings)
+        : state.settings;
+
+    if (elements.difficultyValueSpan) elements.difficultyValueSpan.textContent = (sourceSettings.baseDifficulty ?? defaultSettings.baseDifficulty).toFixed(1);
+    if (elements.bulletDensityValueSpan) elements.bulletDensityValueSpan.textContent = (sourceSettings.bulletDensity ?? defaultSettings.bulletDensity).toFixed(1);
+    if (elements.patternComplexityValueSpan) elements.patternComplexityValueSpan.textContent = (sourceSettings.patternComplexity ?? defaultSettings.patternComplexity).toFixed(1);
+    if (elements.startHealthValueSpan) elements.startHealthValueSpan.textContent = (sourceSettings.startHealth ?? defaultSettings.startHealth);
+    if (elements.regenRateValueSpan) elements.regenRateValueSpan.textContent = (sourceSettings.regenMultiplier ?? defaultSettings.regenMultiplier).toFixed(1);
+
+    // Update the main health display only if SP settings changed and game not running
+    if (!isMp && uiElements.playerHealthDisplay && !state.gameRunning) {
+        uiElements.playerHealthDisplay.textContent = state.playerHealth.toString();
+    }
+}
+
+// Populates SP or MP pattern list
+export function populatePatternList(isMp) {
+    const listElement = isMp ? uiElements.mpPatternListElement : uiElements.patternListElement;
     if (!listElement) return;
-    listElement.innerHTML = ''; // Clear existing list
 
-    availablePatterns.forEach(pattern => {
+    listElement.innerHTML = ''; // Clear existing
+
+    // Determine which patterns to use (default available patterns)
+    // and which ones are enabled (from SP state or MP match state)
+    const sourcePatternsConfig = availablePatterns; // Global config defines what *can* be enabled
+    let enabledPatternNames = [];
+    if (isMp) {
+        // For MP, get enabled patterns from the current match state, fallback to defaults
+        enabledPatternNames = state.room?.roomState?.matches?.[state.currentMatchId]?.settings?.enabledPatterns
+                           || defaultSettings.enabledPatterns;
+    } else {
+        // For SP, get enabled patterns directly from config (updated by checkboxes)
+        enabledPatternNames = getEnabledPatternNames();
+    }
+
+
+    sourcePatternsConfig.forEach(pattern => {
         const li = document.createElement('li');
         const checkbox = document.createElement('input');
         checkbox.type = 'checkbox';
-        checkbox.id = `${isMultiplayer ? 'mp-' : ''}pattern-${pattern.name}`;
-        checkbox.value = pattern.name;
-        checkbox.checked = enabledPatterns.includes(pattern.name);
+        checkbox.id = `${isMp ? 'mp-' : ''}pattern-${pattern.name}`;
+        // Initial checked state depends on the correct source
+        checkbox.checked = enabledPatternNames.includes(pattern.name);
+        checkbox.dataset.patternName = pattern.name;
+        // Disable checkbox if MP and not host, OR if match is not in lobby state
+        const matchData = isMp ? state.room?.roomState?.matches?.[state.currentMatchId] : null;
+        const disableMpCheckbox = isMp && (!state.isHost || matchData?.status !== 'lobby');
+        checkbox.disabled = disableMpCheckbox;
 
         const label = document.createElement('label');
         label.htmlFor = checkbox.id;
-        label.textContent = pattern.label || pattern.name;
+        label.textContent = pattern.label;
+        if (disableMpCheckbox) {
+            label.style.cursor = 'default'; // Indicate non-interactivity
+            li.style.cursor = 'default';
+            li.style.opacity = '0.7';
+        } else {
+             label.style.cursor = 'pointer';
+             li.style.cursor = 'pointer'; // Allow clicking LI to toggle checkbox
+             li.style.opacity = '1';
+             li.addEventListener('click', (e) => {
+                // Prevent double toggle if clicking label/checkbox directly
+                if (e.target !== checkbox && e.target !== label) {
+                     checkbox.checked = !checkbox.checked;
+                     // Manually trigger change event
+                     checkbox.dispatchEvent(new Event('change', { bubbles: true }));
+                 }
+             });
+        }
 
-        checkbox.addEventListener('change', (event) => {
-            const patternName = event.target.value;
-            const isEnabled = event.target.checked;
-
-            if (isMultiplayer) {
-                // In MP, the host changes settings via events
-                if (state.isHost) {
-                    const currentEnabled = state.settings.enabledPatterns || [];
-                    let newEnabled;
-                    if (isEnabled) {
-                        newEnabled = [...currentEnabled, patternName];
-                    } else {
-                        newEnabled = currentEnabled.filter(p => p !== patternName);
-                    }
-                    // Dispatch event for lobby.js to handle room state update
-                    window.dispatchEvent(new CustomEvent('ui-setting-changed', { detail: { setting: 'enabledPatterns', value: newEnabled } }));
-                } else {
-                    // Non-hosts cannot change settings, revert checkbox (optional)
-                    // event.target.checked = !isEnabled;
-                    // Or just rely on the next state update to fix the UI
-                }
-
-            } else {
-                // Single Player: Update the config directly
-                setPatternEnabled(patternName, isEnabled);
-                // Update the stored settings in the game state
-                state.settings.enabledPatterns = getEnabledPatternNames();
-                // Validate and potentially re-enable start button
-                const isValid = validatePatternSelection(false);
-                enableStartButton(state.audioLoaded && isValid);
-            }
-        });
 
         li.appendChild(checkbox);
         li.appendChild(label);
         listElement.appendChild(li);
     });
-    // Initial validation after populating
-    validatePatternSelection(isMultiplayer);
+    validatePatternSelection(isMp); // Validate after populating
 }
 
-// Update the SP settings UI elements to match the values in state.settings
-export function updateSettingsDisplay() {
-    if (uiElements.difficultySlider) {
-        uiElements.difficultySlider.value = state.settings.baseDifficulty;
-        uiElements.difficultyValue.textContent = state.settings.baseDifficulty.toFixed(1);
+// Validates SP or MP pattern selection
+export function validatePatternSelection(isMp) {
+    const noteElement = isMp ? uiElements.mpPatternNoteElement : uiElements.patternNoteElement;
+    const startButton = isMp ? uiElements.startMatchButton : uiElements.startButton;
+    // const audioInput = isMp ? uiElements.matchAudioUpload : uiElements.audioUpload; // Not directly needed for validation logic
+
+    let enabledCount = 0;
+    let isValid = false;
+
+    if (isMp) {
+        // MP: Check match state settings for enabled patterns
+        const currentMatchSettings = state.room?.roomState?.matches?.[state.currentMatchId]?.settings;
+        enabledCount = currentMatchSettings?.enabledPatterns?.length ?? 0;
+        // If host, the UI checkboxes *could* be momentarily different if changes are pending
+        // But rely on roomState as the source of truth for validation logic.
+        // If host is modifying, the dispatchEvent should trigger a roomState update.
+
+    } else {
+        // SP: Check global config state (updated directly by UI)
+        enabledCount = getEnabledPatternNames().length;
     }
-    if (uiElements.bulletDensitySlider) {
-        uiElements.bulletDensitySlider.value = state.settings.bulletDensity;
-        uiElements.bulletDensityValue.textContent = state.settings.bulletDensity.toFixed(1);
+
+    isValid = enabledCount > 0;
+
+    if (noteElement) {
+        const isHostOrSp = !isMp || state.isHost; // Only show warning to host or SP
+        const showError = isHostOrSp && !isValid;
+        noteElement.style.color = showError ? 'var(--danger-color)' : '';
+        noteElement.style.fontWeight = showError ? 'bold' : '';
+        noteElement.style.textShadow = showError ? '0 0 3px var(--danger-color)' : '';
+        if (isValid || !isHostOrSp) {
+            noteElement.removeAttribute('style'); // Remove styles if valid or not relevant player
+        }
     }
-    if (uiElements.patternComplexitySlider) {
-        uiElements.patternComplexitySlider.value = state.settings.patternComplexity;
-        uiElements.patternComplexityValue.textContent = state.settings.patternComplexity.toFixed(1);
+
+    // SP Start button validation
+    if (!isMp && startButton) {
+        const audioReady = state.audioLoaded; // Check state flag
+        const isLoading = uiElements.loadingMessage?.style.display !== 'none';
+        startButton.disabled = !isValid || !audioReady || isLoading;
+         if (!isValid) startButton.title = "Select at least one pattern";
+         else if (!audioReady) startButton.title = "Upload an audio file";
+         else startButton.title = "Start Game";
     }
-    if (uiElements.startHealthSlider) {
-        uiElements.startHealthSlider.value = state.settings.startHealth;
-        uiElements.startHealthValue.textContent = state.settings.startHealth;
-    }
-    if (uiElements.regenRateSlider) {
-        uiElements.regenRateSlider.value = state.settings.regenMultiplier;
-        uiElements.regenRateValue.textContent = state.settings.regenMultiplier.toFixed(1);
-    }
-    if (uiElements.controlSchemeRadios) {
-        uiElements.controlSchemeRadios.forEach(radio => {
-            radio.checked = radio.value === state.settings.controlScheme;
-        });
-    }
-    // Repopulate pattern list based on current state.settings.enabledPatterns
-    if (uiElements.patternList) {
-        populatePatternList(uiElements.patternList, state.settings.enabledPatterns || [], false);
-    }
+    // MP Start button state is handled by checkHostCanStart()
+
+    return isValid; // Return validation result for use in checkHostCanStart()
 }
 
-// --- Multiplayer Lobby UI ---
+// Enables/disables settings controls (SP or MP container)
+export function setSettingsEnabled(enabled, isMp) {
+    const container = isMp ? uiElements.matchGameSettingsContainer : uiElements.gameSettingsContainer;
+    if (!container) return;
 
-export function updateConnectionStatus(message, isError = false) {
-    if (!uiElements.connectionStatus) return;
-    uiElements.connectionStatus.textContent = message;
-    uiElements.connectionStatus.classList.toggle('error', isError);
-    uiElements.connectionStatus.classList.toggle('connected', !isError && message.startsWith('Connected'));
-    // Enable/disable create match button based on connection status
+    const sliders = container.querySelectorAll('input[type="range"]');
+    const checkboxes = container.querySelectorAll('input[type="checkbox"]'); // Patterns
+    const radios = isMp ? null : uiElements.controlSchemeRadios; // Only SP has control scheme radio for now
+    const uploadInput = isMp ? uiElements.matchAudioUpload : uiElements.audioUpload;
+    const uploadLabel = isMp ? uiElements.matchAudioUploadLabel : uiElements.audioUploadLabel;
+
+    sliders?.forEach(el => el.disabled = !enabled);
+    checkboxes?.forEach(el => el.disabled = !enabled);
+    radios?.forEach(el => el.disabled = !enabled);
+
+    // File upload needs special handling for label style
+    if (uploadInput) uploadInput.disabled = !enabled;
+    if (uploadLabel) {
+        uploadLabel.style.opacity = enabled ? '1' : '0.6';
+        uploadLabel.style.cursor = enabled ? 'pointer' : 'not-allowed';
+        uploadLabel.style.pointerEvents = enabled ? 'auto' : 'none';
+        // Add/remove disabled class for potential extra styling
+        uploadLabel.classList.toggle('disabled', !enabled);
+    }
+
+    // Adjust container opacity for visual feedback
+    container.style.opacity = enabled ? '1' : '0.6';
+    container.style.pointerEvents = enabled ? 'auto' : 'none';
+
+     // Also disable pattern list items visually if not enabled (MP non-host or match not in lobby)
+     const patternList = isMp ? uiElements.mpPatternListElement : uiElements.patternListElement;
+     if (patternList) {
+         const listItems = patternList.querySelectorAll('li');
+         listItems?.forEach(li => {
+             const checkbox = li.querySelector('input[type="checkbox"]');
+             const label = li.querySelector('label');
+             // Disable list item interaction if the checkbox itself is disabled
+             if (checkbox?.disabled) {
+                li.style.cursor = 'default';
+                li.style.pointerEvents = 'none';
+                li.style.opacity = '0.7';
+                if (label) label.style.cursor = 'default';
+             } else {
+                li.style.cursor = 'pointer';
+                li.style.pointerEvents = 'auto';
+                li.style.opacity = '1';
+                if (label) label.style.cursor = 'pointer';
+             }
+         });
+     }
+}
+
+// --- Multiplayer UI Update Functions ---
+
+export function updateConnectionStatus(status, isError = false) {
+    if (uiElements.connectionStatus) {
+        uiElements.connectionStatus.textContent = status;
+        uiElements.connectionStatus.className = 'status-message'; // Reset class
+        if (isError) {
+            uiElements.connectionStatus.classList.add('error');
+        } else if (status.toLowerCase().includes('connected')) {
+            uiElements.connectionStatus.classList.add('connected');
+        }
+    }
+    // Enable create match button only when connected
     if (uiElements.createMatchButton) {
-        uiElements.createMatchButton.disabled = isError || !message.startsWith('Connected');
+        uiElements.createMatchButton.disabled = !status.toLowerCase().includes('connected');
     }
 }
 
-export function updateLobbyPlayerList(peers, selfClientId) {
-    if (!uiElements.playersUl) return;
-    uiElements.playersUl.innerHTML = ''; // Clear list
+export function updateLobbyPlayerList(peers, selfId) {
+    if (!uiElements.lobbyPlayersUl) return;
+    uiElements.lobbyPlayersUl.innerHTML = ''; // Clear list
+    const sortedPeers = Object.values(peers).sort((a, b) => a.username.localeCompare(b.username));
 
-    if (!peers || Object.keys(peers).length === 0) {
+    sortedPeers.forEach(peer => {
         const li = document.createElement('li');
-        li.textContent = 'No players connected.';
-        li.style.fontStyle = 'italic';
-        li.style.color = 'var(--text-dark)';
-        uiElements.playersUl.appendChild(li);
-        return;
-    }
-
-    Object.values(peers).forEach(peer => {
-        const li = document.createElement('li');
-        const avatar = document.createElement('img');
-        avatar.src = peer.avatarUrl || `https://api.dicebear.com/8.x/pixel-art/svg?seed=${peer.id}`; // Fallback avatar
-        avatar.alt = "Avatar";
-        avatar.classList.add('avatar');
-
-        const usernameSpan = document.createElement('span');
-        usernameSpan.classList.add('username');
-        usernameSpan.textContent = peer.username || 'Unknown User';
-
-        li.appendChild(avatar);
-        li.appendChild(usernameSpan);
-
-        if (peer.id === selfClientId) {
+        li.dataset.clientId = peer.id;
+        if (peer.id === selfId) {
             li.classList.add('is-self');
-            usernameSpan.textContent += ' (You)';
         }
 
-        uiElements.playersUl.appendChild(li);
+        const img = document.createElement('img');
+        img.src = peer.avatarUrl || 'avatar-placeholder.png'; // Add a placeholder image?
+        img.alt = 'Avatar';
+        img.classList.add('avatar');
+
+        const nameSpan = document.createElement('span');
+        nameSpan.classList.add('username');
+        nameSpan.textContent = peer.username || `User ${peer.id.substring(0, 4)}`;
+        if (peer.id === selfId) {
+            nameSpan.textContent += ' (You)';
+        }
+
+        // Optional: Display client ID for debugging
+        // const idSpan = document.createElement('span');
+        // idSpan.classList.add('client-id');
+        // idSpan.textContent = `ID: ${peer.id}`;
+
+        li.appendChild(img);
+        li.appendChild(nameSpan);
+        // li.appendChild(idSpan);
+        uiElements.lobbyPlayersUl.appendChild(li);
     });
 }
 
-export function updateLobbyMatchList(matches, selfClientId) {
-    if (!uiElements.matchesUl || !uiElements.noMatchesLi) return;
-    uiElements.matchesUl.innerHTML = ''; // Clear list but keep the "no matches" template
+export function updateLobbyMatchList(matches, selfId) {
+    if (!uiElements.lobbyMatchesUl || !uiElements.noMatchesLi) return;
+    uiElements.lobbyMatchesUl.innerHTML = ''; // Clear list, except the "no matches" item template
 
-    const matchEntries = matches ? Object.values(matches).filter(match => match && match.id) : []; // Filter out null/deleted matches
+    const matchIds = Object.keys(matches || {}); // Handle null matches
 
-    if (matchEntries.length === 0) {
-        uiElements.noMatchesLi.style.display = 'flex'; // Show the message
-        uiElements.matchesUl.appendChild(uiElements.noMatchesLi); // Re-add it if it was removed
+    if (matchIds.length === 0) {
+        uiElements.noMatchesLi.style.display = 'flex';
         return;
     }
 
-    uiElements.noMatchesLi.style.display = 'none'; // Hide the message
+    uiElements.noMatchesLi.style.display = 'none';
+    // Sort matches by creation time? (Newest first)
+    const sortedMatchIds = matchIds.sort((a, b) => (matches[b]?.creationTime || 0) - (matches[a]?.creationTime || 0));
 
-    // Sort matches, maybe by creation time?
-    matchEntries.sort((a, b) => (b.creationTime || 0) - (a.creationTime || 0));
+    sortedMatchIds.forEach(matchId => {
+        const match = matches[matchId];
+        if (!match || !match.hostId) return; // Skip invalid match data
 
-    matchEntries.forEach(match => {
         const li = document.createElement('li');
         li.classList.add('match-item');
-        li.dataset.matchId = match.id;
+        li.dataset.matchId = matchId;
 
         const infoDiv = document.createElement('div');
         infoDiv.classList.add('match-info');
@@ -358,316 +812,283 @@ export function updateLobbyMatchList(matches, selfClientId) {
         const hostSpan = document.createElement('span');
         hostSpan.classList.add('match-host');
         hostSpan.textContent = `Host: ${match.hostUsername || 'Unknown'}`;
+        if (match.hostId === selfId) {
+            hostSpan.textContent += ' (You)';
+        }
 
-        const players = match.playerSlots ? Object.keys(match.playerSlots).length : 0;
-        const spectators = match.spectatorSlots ? Object.keys(match.spectatorSlots).length : 0;
-        const countSpan = document.createElement('span');
-        countSpan.classList.add('match-player-count');
-        countSpan.textContent = `Players: ${players}, Spectators: ${spectators}`;
+        const playersSpan = document.createElement('span');
+        playersSpan.classList.add('match-player-count');
+        const playerCount = Object.keys(match.playerSlots || {}).length;
+        const spectatorCount = Object.keys(match.spectatorSlots || {}).length;
+        playersSpan.textContent = `Players: ${playerCount}, Spectators: ${spectatorCount}`;
 
         const statusSpan = document.createElement('span');
-        statusSpan.classList.add('match-status');
+        statusSpan.classList.add('match-status', match.status || 'unknown');
         statusSpan.textContent = `Status: ${match.status || 'Unknown'}`;
-        statusSpan.classList.toggle('playing', match.status === 'playing');
-        statusSpan.classList.toggle('lobby', match.status === 'lobby');
-        statusSpan.classList.toggle('finished', match.status === 'finished');
 
         infoDiv.appendChild(hostSpan);
-        infoDiv.appendChild(countSpan);
+        infoDiv.appendChild(playersSpan);
         infoDiv.appendChild(statusSpan);
 
         const actionsDiv = document.createElement('div');
         actionsDiv.classList.add('match-actions');
 
-        if (match.status === 'lobby') {
+        // Add buttons based on status and whether player is already in
+        const isInThisMatch = state.room?.presence[selfId]?.currentMatchId === matchId;
+        const isInAnyMatch = !!state.room?.presence[selfId]?.currentMatchId;
+        const canJoin = match.status === 'lobby' && !isInAnyMatch; // Can only join if not in *any* match
+        const canSpectate = !isInAnyMatch; // Can only spectate if not in *any* match
+
+        if (canJoin) {
             const joinButton = document.createElement('button');
+            joinButton.textContent = 'Join';
             joinButton.classList.add('button', 'secondary-action');
-            joinButton.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="14" height="14"><path d="M11 14.0619V20H13V14.0619C16.9463 14.554 20 17.9204 20 22H4C4 17.9204 7.05369 14.554 11 14.0619ZM12 13C8.685 13 6 10.315 6 7C6 3.685 8.685 1 12 1C15.315 1 18 3.685 18 7C18 10.315 15.315 13 12 13Z"></path></svg> Join`;
-            joinButton.onclick = () => window.dispatchEvent(new CustomEvent('ui-join-match', { detail: { matchId: match.id } }));
+            joinButton.onclick = () => {
+                window.dispatchEvent(new CustomEvent('ui-join-match', { detail: { matchId: matchId } }));
+            };
             actionsDiv.appendChild(joinButton);
         }
-
-        const spectateButton = document.createElement('button');
-        spectateButton.classList.add('button', 'secondary-action'); // Use secondary style
-        spectateButton.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="14" height="14"><path d="M12 3C17.5228 3 22 7.47715 22 13C22 18.5228 17.5228 23 12 23C6.47715 23 2 18.5228 2 13C2 7.47715 6.47715 3 12 3ZM12 1C5.92487 1 1 5.92487 1 13C1 20.0751 5.92487 25 12 25C18.0751 25 23 20.0751 23 13C23 5.92487 18.0751 1 12 1ZM12 10C13.6569 10 15 11.3431 15 13C15 14.6569 13.6569 16 12 16C10.3431 16 9 14.6569 9 13C9 11.3431 10.3431 10 12 10ZM12 8C9.79086 8 8 9.79086 8 13C8 16.2111 12 21 12 21C12 21 16 16.2111 16 13C16 9.79086 14.2091 8 12 8Z"></path></svg> Spectate`;
-        spectateButton.onclick = () => window.dispatchEvent(new CustomEvent('ui-spectate-match', { detail: { matchId: match.id } }));
-        actionsDiv.appendChild(spectateButton);
+        if (canSpectate) {
+            const spectateButton = document.createElement('button');
+            spectateButton.textContent = 'Spectate';
+            spectateButton.classList.add('button', 'secondary-action');
+            spectateButton.style.borderColor = 'var(--warning-color)'; // Style differently maybe
+            spectateButton.style.color = 'var(--warning-color)';
+            spectateButton.onclick = () => {
+                window.dispatchEvent(new CustomEvent('ui-spectate-match', { detail: { matchId: matchId } }));
+            };
+            actionsDiv.appendChild(spectateButton);
+        }
+        if (isInThisMatch) { // Check if specifically in *this* match
+            const currentMatchSpan = document.createElement('span');
+            currentMatchSpan.textContent = "(Current)";
+            currentMatchSpan.style.color = 'var(--accent-color)';
+            currentMatchSpan.style.fontStyle = 'italic';
+            currentMatchSpan.style.marginLeft = '10px';
+            actionsDiv.appendChild(currentMatchSpan);
+        }
 
         li.appendChild(infoDiv);
         li.appendChild(actionsDiv);
-        uiElements.matchesUl.appendChild(li);
+        uiElements.lobbyMatchesUl.appendChild(li);
     });
 }
 
-// --- Match Room UI ---
+// --- Match Room UI Update Functions ---
 
-export function updateMatchRoomView(matchData, presenceData, selfClientId) {
-    if (!matchData || !presenceData || !selfClientId || !uiElements.matchRoomOverlay) return;
+export function updateMatchRoomView(matchData, presenceData, selfId) {
+    if (!matchData || !uiElements.matchRoomOverlay || uiElements.matchRoomOverlay.style.display === 'none' || !selfId) return; // Only update if visible and we know who we are
 
-    const isHost = matchData.hostId === selfClientId;
-    const amISpectator = !!matchData.spectatorSlots?.[selfClientId];
-    const amIPlayer = !!matchData.playerSlots?.[selfClientId];
-    const myPresence = presenceData[selfClientId];
-
+    const isHost = matchData.hostId === selfId;
     state.isHost = isHost; // Update game state flag
-    state.currentMatchId = matchData.id; // Ensure game state has current match ID
 
-    // Title
-    uiElements.matchRoomTitle.textContent = `Match: ${matchData.hostUsername}'s Room`;
+    // Update Title and Status
+    uiElements.matchRoomTitle.textContent = `Match Room (Host: ${matchData.hostUsername || '...'})`;
+    // Set a more descriptive status message based on the match status
+    let statusText = `Status: ${matchData.status}`;
+    if (matchData.status === 'lobby') statusText = "Waiting for players...";
+    else if (matchData.status === 'playing') statusText = "Match in progress!";
+    else if (matchData.status === 'finished') statusText = "Match Finished!";
+    uiElements.matchStatus.textContent = statusText;
 
-    // Status Message
-    updateMatchStatus(matchData, presenceData, selfClientId);
+    // Update Player/Spectator Lists (using full presence data)
+    updateMatchPlayerList(matchData.playerSlots || {}, matchData.hostId, presenceData || {});
+    updateMatchSpectatorList(matchData.spectatorSlots || {});
 
-    // Show/Hide Host/Non-Host Controls
-    uiElements.hostOnlyElements?.forEach(el => el.style.display = isHost ? 'block' : 'none'); // Use block or flex depending on element? Block is safer default. Revisit if layout breaks.
-    uiElements.nonHostOnlyElements?.forEach(el => el.style.display = !isHost && amIPlayer ? 'inline-flex' : 'none'); // Only show Ready button if a non-host player
+    // Update Song Info
+    updateMatchSongInfo(matchData.songName || (matchData.songUrl ? "Song Loaded" : "No song selected"));
 
-    // Players List
+    // Update Settings display for all players (inputs only enabled for host in lobby)
+    syncMatchSettingsUI(matchData.settings); // Apply settings from matchData to UI display
+    setSettingsEnabled(isHost && matchData.status === 'lobby', true); // Settings only editable by host in lobby
+
+    // --- Control Buttons Visibility ---
+    const isInLobby = matchData.status === 'lobby';
+    const isPlayer = !!matchData.playerSlots?.[selfId]; // Check if self is in player slots
+    const isSpectator = !!matchData.spectatorSlots?.[selfId];
+
+    // Show controls container only if player is in the lobby
+    uiElements.matchControlsContainer.style.display = (isPlayer && isInLobby) ? 'flex' : 'none';
+
+    // Show Ready button only if player is in the lobby
+    uiElements.playerReadyButton.style.display = (isPlayer && isInLobby) ? 'inline-flex' : 'none';
+
+    // Show Start button only if HOST and player is in the lobby
+    uiElements.startMatchButton.style.display = (isHost && isPlayer && isInLobby) ? 'inline-flex' : 'none';
+
+    // Update Player Ready Button state (for self) if player in lobby
+    if (isPlayer && isInLobby && uiElements.playerReadyButton) {
+        const selfPresence = presenceData[selfId];
+        setPlayerReadyButtonState(selfPresence?.isReady || false);
+    }
+
+    // Update Host Start Button state (checks conditions internally)
+    if (isHost && isInLobby) {
+        checkHostCanStart();
+    } else {
+        // Ensure start button is disabled if not host or not in lobby
+         enableStartMatchButton(false);
+    }
+
+     // Host Upload button visibility (only host, only in lobby)
+     if (uiElements.matchAudioUploadLabel) {
+         uiElements.matchAudioUploadLabel.style.display = (isHost && isInLobby) ? 'inline-flex' : 'none';
+     }
+
+}
+
+
+function updateMatchPlayerList(playerSlots, hostId, presenceData) {
+    if (!uiElements.matchPlayersUl || !uiElements.playerCountSpan) return;
     uiElements.matchPlayersUl.innerHTML = '';
-    const playerIds = matchData.playerSlots ? Object.keys(matchData.playerSlots) : [];
+    const playerIds = Object.keys(playerSlots);
     uiElements.playerCountSpan.textContent = playerIds.length;
-    playerIds.forEach(pId => {
-        const playerInfo = matchData.playerSlots[pId];
-        const playerPresence = presenceData[pId];
-        const peerInfo = state.room?.peers[pId]; // Get username/avatar from peers object
-        const li = document.createElement('li');
 
-        const avatar = document.createElement('img');
-        avatar.src = playerInfo?.avatarUrl || peerInfo?.avatarUrl || `https://api.dicebear.com/8.x/pixel-art/svg?seed=${pId}`;
-        avatar.alt = "Avatar";
-        avatar.classList.add('avatar');
+    // Sort players, maybe host first?
+    playerIds.sort((a, b) => {
+        if (a === hostId) return -1;
+        if (b === hostId) return 1;
+        return (playerSlots[a]?.username || '').localeCompare(playerSlots[b]?.username || '');
+    });
+
+    playerIds.forEach(pId => {
+        const playerInfo = playerSlots[pId];
+        if (!playerInfo) return; // Skip if player info is missing (e.g., null after leaving)
+        const playerPresence = presenceData[pId]; // Get presence data for this player
+        // Determine ready state from presence, default to false if no presence found (shouldn't happen in lobby)
+        const isReady = playerPresence?.isReady || false;
+        const isHost = pId === hostId;
+
+        const li = document.createElement('li');
+        const img = document.createElement('img');
+        img.src = playerInfo.avatarUrl || 'avatar-placeholder.png';
+        img.alt = 'Avatar';
+        img.classList.add('avatar');
 
         const nameSpan = document.createElement('span');
         nameSpan.classList.add('player-name');
-        nameSpan.textContent = playerInfo?.username || peerInfo?.username || 'Player';
+        nameSpan.textContent = playerInfo.username || `User ${pId.substring(0, 4)}`;
 
         const statusSpan = document.createElement('span');
         statusSpan.classList.add('player-status');
-
-        if (pId === matchData.hostId) {
-            statusSpan.textContent = 'Host';
+        // Use presence data for ready status, playerSlots for host status
+        if (isHost) {
             statusSpan.classList.add('host');
-            // Host is implicitly ready
-        } else if (playerPresence?.isReady) {
-            statusSpan.textContent = 'Ready';
-            statusSpan.classList.add('ready');
+            // Show ready status for host too
+            statusSpan.textContent = `Host ${isReady ? '(Ready)' : '(Not Ready)'}`;
         } else {
-            statusSpan.textContent = 'Not Ready';
-            statusSpan.classList.add('not-ready');
+            statusSpan.classList.add(isReady ? 'ready' : 'not-ready');
+            statusSpan.textContent = isReady ? 'Ready' : 'Not Ready';
         }
 
-        li.appendChild(avatar);
+        li.appendChild(img);
         li.appendChild(nameSpan);
         li.appendChild(statusSpan);
         uiElements.matchPlayersUl.appendChild(li);
     });
+}
 
-    // Spectators List
+function updateMatchSpectatorList(spectatorSlots) {
+    if (!uiElements.matchSpectatorsUl || !uiElements.spectatorCountSpan) return;
     uiElements.matchSpectatorsUl.innerHTML = '';
-    const spectatorIds = matchData.spectatorSlots ? Object.keys(matchData.spectatorSlots) : [];
+    const spectatorIds = Object.keys(spectatorSlots);
     uiElements.spectatorCountSpan.textContent = spectatorIds.length;
-    spectatorIds.forEach(pId => {
-        const spectatorInfo = matchData.spectatorSlots[pId];
-        const peerInfo = state.room?.peers[pId];
-        const li = document.createElement('li');
 
-        const avatar = document.createElement('img');
-        avatar.src = spectatorInfo?.avatarUrl || peerInfo?.avatarUrl || `https://api.dicebear.com/8.x/pixel-art/svg?seed=${pId}`;
-        avatar.alt = "Avatar";
-        avatar.classList.add('avatar');
+    // Sort spectators alphabetically
+     spectatorIds.sort((a, b) => (spectatorSlots[a]?.username || '').localeCompare(spectatorSlots[b]?.username || ''));
+
+
+    spectatorIds.forEach(sId => {
+        const spectatorInfo = spectatorSlots[sId];
+         if (!spectatorInfo) return; // Skip if spectator info is missing
+
+        const li = document.createElement('li');
+        const img = document.createElement('img');
+        img.src = spectatorInfo.avatarUrl || 'avatar-placeholder.png';
+        img.alt = 'Avatar';
+        img.classList.add('avatar');
 
         const nameSpan = document.createElement('span');
-        nameSpan.classList.add('player-name');
-        nameSpan.textContent = spectatorInfo?.username || peerInfo?.username || 'Spectator';
+        nameSpan.classList.add('player-name'); // Reuse class
+        nameSpan.textContent = spectatorInfo.username || `User ${sId.substring(0, 4)}`;
 
-        li.appendChild(avatar);
+        li.appendChild(img);
         li.appendChild(nameSpan);
         uiElements.matchSpectatorsUl.appendChild(li);
     });
+}
 
-    // Song Info & Upload
-    uiElements.matchSongName.textContent = matchData.songName || (isHost ? "Upload a song" : "No song selected");
-    uiElements.matchAudioUploadLabel.style.display = isHost ? 'inline-flex' : 'none';
-    // Disable upload button visually if song already uploaded? Optional UX improvement.
-    if (matchData.songUrl) {
-        uiElements.matchAudioUploadLabel.style.opacity = '0.6';
-        uiElements.matchAudioUploadLabel.style.cursor = 'not-allowed';
-        uiElements.matchAudioUploadLabel.title = 'Song already uploaded';
-    } else {
-        uiElements.matchAudioUploadLabel.style.opacity = '1';
-        uiElements.matchAudioUploadLabel.style.cursor = 'pointer';
-        uiElements.matchAudioUploadLabel.title = 'Upload Song';
+export function updateMatchSongInfo(songName) {
+    if (uiElements.matchSongName) {
+        uiElements.matchSongName.textContent = songName;
+        uiElements.matchSongName.style.fontStyle = songName === "No song selected" ? 'italic' : 'normal';
+        uiElements.matchSongName.style.color = songName === "No song selected" ? 'var(--text-dark)' : 'var(--accent-color)';
     }
-
-    // Settings (Sync UI with match state if host, or just display if client/spectator)
-    if (isHost) {
-        // Ensure UI matches the current match settings
-        syncMatchSettingsUI(matchData.settings || defaultSettings);
-        // Enable/disable settings inputs
-        enableMatchSettingsInputs(true);
-    } else {
-        // Display settings but disable inputs
-        syncMatchSettingsUI(matchData.settings || defaultSettings);
-        enableMatchSettingsInputs(false);
-    }
-
-    // Player Ready Button State
-    if (amIPlayer && !isHost && uiElements.playerReadyButton) {
-        const isReady = myPresence?.isReady || false;
-        setReadyButtonState(isReady);
-    }
-
-    // Start Match Button State (Host only) - Let checkHostCanStart handle enabling/disabling
-    if (isHost) {
-        checkHostCanStart(); // Check and update start button based on current state
-    } else {
-        enableStartMatchButton(false); // Ensure non-hosts can't see it enabled
+    // If song is loaded by host, potentially enable start button
+    if (state.isHost) {
+        checkHostCanStart();
     }
 }
 
-// Update the text of the status message in the match room
-export function updateMatchStatus(matchData, presenceData, selfClientId) {
-    if (!uiElements.matchStatus || !matchData) return;
+// Updates the MP settings UI elements based on provided settings object
+function syncMatchSettingsUI(settings) {
+    const effectiveSettings = { ...defaultSettings, ...settings }; // Merge with defaults
 
-    const isHost = matchData.hostId === selfClientId;
-    const amISpectator = !!matchData.spectatorSlots?.[selfClientId];
-    const amIPlayer = !!matchData.playerSlots?.[selfClientId];
-    const myPresence = presenceData ? presenceData[selfClientId] : null;
+    const elements = { // MP Elements
+        difficultySlider: uiElements.mpDifficultySlider,
+        bulletDensitySlider: uiElements.mpBulletDensitySlider,
+        patternComplexitySlider: uiElements.mpPatternComplexitySlider,
+        startHealthSlider: uiElements.mpStartHealthSlider,
+        regenRateSlider: uiElements.mpRegenRateSlider,
+        patternListElement: uiElements.mpPatternListElement,
+        // Value spans handled by updateSettingsDisplay
+    };
 
-    let statusText = "Status: Unknown";
+    // Update slider values
+    if (elements.difficultySlider) elements.difficultySlider.value = effectiveSettings.baseDifficulty;
+    if (elements.bulletDensitySlider) elements.bulletDensitySlider.value = effectiveSettings.bulletDensity;
+    if (elements.patternComplexitySlider) elements.patternComplexitySlider.value = effectiveSettings.patternComplexity;
+    if (elements.startHealthSlider) elements.startHealthSlider.value = effectiveSettings.startHealth;
+    if (elements.regenRateSlider) elements.regenRateSlider.value = effectiveSettings.regenMultiplier;
 
-    switch (matchData.status) {
-        case 'lobby':
-            if (isHost) {
-                if (!matchData.songUrl) {
-                    statusText = "Waiting for host (You) to upload song...";
-                } else if (!checkHostCanStart()) { // Re-use the check logic
-                    statusText = uiElements.startMatchButton?.title || "Waiting for players to be ready..."; // Use the reason from the button if available
-                } else {
-                    statusText = "Ready to start!";
-                }
-            } else if (amIPlayer) {
-                if (!matchData.songUrl) {
-                    statusText = "Waiting for host to upload song...";
-                } else if (!myPresence?.isReady) {
-                    statusText = "Press 'Ready' when you're set!";
-                } else {
-                    statusText = "Ready! Waiting for host to start...";
-                }
-            } else if (amISpectator) {
-                statusText = "Spectating. Waiting for host to start...";
-            } else {
-                statusText = "Joining..."; // Should not happen if view is updated correctly
-            }
-            break;
-        case 'playing':
-            if (amISpectator) {
-                statusText = "Spectating Match in Progress...";
-            } else if (amIPlayer) {
-                statusText = "Match in Progress!"; // Game screen should be visible now
-            } else {
-                statusText = "Match has started.";
-            }
-            break;
-        case 'finished':
-            statusText = "Match Finished!";
-            break;
-        default:
-            statusText = `Status: ${matchData.status}`;
+    // Update pattern checkboxes
+    if (elements.patternListElement) {
+        const enabledPatterns = effectiveSettings.enabledPatterns || []; // Use merged settings
+        const checkboxes = elements.patternListElement.querySelectorAll('input[type="checkbox"]');
+        checkboxes.forEach(cb => {
+            const patternName = cb.dataset.patternName;
+            cb.checked = enabledPatterns.includes(patternName);
+            // Disable state handled by setSettingsEnabled based on host/status
+            // cb.disabled = !state.isHost || (state.room?.roomState?.matches?.[state.currentMatchId]?.status !== 'lobby');
+        });
+        validatePatternSelection(true); // Validate after updating checkboxes
     }
 
-    uiElements.matchStatus.textContent = statusText;
-}
-
-// Sync the Match Room settings UI with provided settings object
-export function syncMatchSettingsUI(settings) {
-    if (!uiElements.matchSettingsContainer) return;
-
-    // Sliders
-    if (uiElements.mpDifficultySlider) {
-        uiElements.mpDifficultySlider.value = settings.baseDifficulty ?? defaultSettings.baseDifficulty;
-        uiElements.mpDifficultyValue.textContent = (settings.baseDifficulty ?? defaultSettings.baseDifficulty).toFixed(1);
-    }
-    if (uiElements.mpBulletDensitySlider) {
-        uiElements.mpBulletDensitySlider.value = settings.bulletDensity ?? defaultSettings.bulletDensity;
-        uiElements.mpBulletDensityValue.textContent = (settings.bulletDensity ?? defaultSettings.bulletDensity).toFixed(1);
-    }
-    if (uiElements.mpPatternComplexitySlider) {
-        uiElements.mpPatternComplexitySlider.value = settings.patternComplexity ?? defaultSettings.patternComplexity;
-        uiElements.mpPatternComplexityValue.textContent = (settings.patternComplexity ?? defaultSettings.patternComplexity).toFixed(1);
-    }
-    if (uiElements.mpStartHealthSlider) {
-        uiElements.mpStartHealthSlider.value = settings.startHealth ?? defaultSettings.startHealth;
-        uiElements.mpStartHealthValue.textContent = settings.startHealth ?? defaultSettings.startHealth;
-    }
-    if (uiElements.mpRegenRateSlider) {
-        uiElements.mpRegenRateSlider.value = settings.regenMultiplier ?? defaultSettings.regenMultiplier;
-        uiElements.mpRegenRateValue.textContent = (settings.regenMultiplier ?? defaultSettings.regenMultiplier).toFixed(1);
-    }
-
-    // Patterns
-    if (uiElements.mpPatternList) {
-        populatePatternList(uiElements.mpPatternList, settings.enabledPatterns || [], true);
-    }
-}
-
-// Enable or disable inputs within the match settings section
-function enableMatchSettingsInputs(enabled) {
-    if (!uiElements.matchSettingsContainer) return;
-    const inputs = uiElements.matchSettingsContainer.querySelectorAll('input, select, button');
-    inputs.forEach(input => {
-        input.disabled = !enabled;
-    });
-    // Also adjust opacity / styling?
-    uiElements.matchSettingsContainer.style.opacity = enabled ? '1' : '0.7';
-    uiElements.matchSettingsContainer.style.pointerEvents = enabled ? 'auto' : 'none';
-}
-
-// Set visual state of the Ready button
-function setReadyButtonState(isReady) {
-    if (!uiElements.playerReadyButton) return;
-    if (isReady) {
-        uiElements.playerReadyButton.textContent = 'Ready!';
-        uiElements.playerReadyButton.classList.remove('not-ready');
-        uiElements.playerReadyButton.classList.add('ready');
-        // Optionally change icon?
-        uiElements.playerReadyButton.innerHTML = `
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M9.9997 15.1709L19.1921 5.97852L20.6063 7.39273L9.9997 17.9993L3.63574 11.6354L5.04996 10.2212L9.9997 15.1709Z"></path></svg>
-            Ready!`;
-    } else {
-        uiElements.playerReadyButton.textContent = 'Set Ready';
-        uiElements.playerReadyButton.classList.add('not-ready');
-        uiElements.playerReadyButton.classList.remove('ready');
-        // Restore original icon
-        uiElements.playerReadyButton.innerHTML = `
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M9.9997 15.1709L19.1921 5.97852L20.6063 7.39273L9.9997 17.9993L3.63574 11.6354L5.04996 10.2212L9.9997 15.1709Z"></path></svg>
-             Set Ready`;
-    }
-}
-
-// Enable/disable the host's start match button
-export function enableStartMatchButton(enabled, reason = "") {
-    if (uiElements.startMatchButton) {
-        uiElements.startMatchButton.disabled = !enabled;
-        uiElements.startMatchButton.title = enabled ? "Start the match!" : reason || "Cannot start match";
-    }
+    // Update the display spans
+    updateSettingsDisplay(true);
 }
 
 // Checks if the host can start the match (song loaded, players ready?)
-// Moved from lobby.js to UI since it primarily manipulates UI elements based on state.
 export function checkHostCanStart() {
-    // Ensure essential elements and state exist before proceeding
+    // Ensure button exists and we have necessary state info
     if (!state.isHost || !state.currentMatchId || !uiElements.startMatchButton || !state.room) {
-        enableStartMatchButton(false); // Default to disabled if prerequisites missing
-        return false; // Indicate check failed or conditions not met
+        enableStartMatchButton(false); // Cannot start if not host or button doesn't exist
+        return false; // Indicate check failed preconditions
     }
 
     const matchData = state.room.roomState?.matches?.[state.currentMatchId];
-    const presenceData = state.room.presence; // Use the latest presence
+    const presenceData = state.room.presence; // Get full presence
+    const selfId = state.room.clientId;
 
-    // Handle missing data gracefully
-    if (!matchData || !presenceData) {
+    // Ensure match and presence data are available
+    if (!matchData || !presenceData || !selfId) {
         enableStartMatchButton(false, "Waiting for match data...");
+        return false;
+    }
+
+    // Condition 0: Match must be in lobby state
+    if (matchData.status !== 'lobby') {
+        enableStartMatchButton(false, "Match already started or finished.");
         return false;
     }
 
@@ -678,329 +1099,200 @@ export function checkHostCanStart() {
         return false;
     }
 
-    // Condition 2: At least one pattern selected (use match state settings)
-    const patternsValid = matchData.settings?.enabledPatterns?.length > 0;
+    // Condition 2: At least one pattern selected (check match state settings)
+    const patternsValid = validatePatternSelection(true); // Use validation function
     if (!patternsValid) {
         enableStartMatchButton(false, "Select at least one pattern");
-        // Visually update the pattern note if the overlay is visible
-        if (uiElements.matchRoomOverlay?.style.display === 'flex') {
-            validatePatternSelection(true); // Update visual feedback
-        }
         return false;
     }
 
-    // Condition 3: All players (excluding host) must be ready
+    // Condition 3: All players (including host) in playerSlots must be ready
     const playerSlots = matchData.playerSlots || {};
-    let allPlayersReady = true;
-    let waitingForPlayers = []; // Track which players are not ready
-
+    let allReady = true;
+    let playersNotReady = []; // Keep track of who isn't ready
     for (const pId in playerSlots) {
-        // Skip the host's own readiness check
-        if (pId === state.room.clientId) {
-            continue;
-        }
-        // Check if player exists in presence and is ready
+        // Check the presence data for the player's ready state
         if (!presenceData[pId]?.isReady) {
-            allPlayersReady = false;
-            // Get username for clearer message
-            const username = state.room.peers[pId]?.username || `User ${pId.substring(0, 4)}`;
-            waitingForPlayers.push(username);
-            // Optimization: No need to check further if one player isn't ready
-            // break; // Keep iterating to list all unready players
+            allReady = false;
+            playersNotReady.push(playerSlots[pId]?.username || pId.substring(0,4));
         }
     }
 
-    if (!allPlayersReady) {
-        const waitingList = waitingForPlayers.length > 0 ? `Waiting for: ${waitingForPlayers.join(', ')}` : "Waiting for players to be ready";
-        enableStartMatchButton(false, waitingList);
+    if (!allReady) {
+         const waitingOn = playersNotReady.length > 0 ? `Waiting for: ${playersNotReady.join(', ')}` : "Waiting for players to be ready";
+        enableStartMatchButton(false, waitingOn);
         return false;
     }
 
     // All conditions met
     enableStartMatchButton(true, "Start the match!");
-    return true;
+    return true; // Indicate all checks passed
 }
 
-// --- In-Game UI ---
+
+// Set visual state of the player ready button (for self)
+function setPlayerReadyButtonState(isReady) {
+    const button = uiElements.playerReadyButton;
+    if (!button) return;
+    button.classList.toggle('ready', isReady);
+    button.classList.toggle('not-ready', !isReady);
+    // More descriptive text
+    const buttonText = isReady ? 'Ready!' : 'Click when Ready';
+    // Keep icon consistent with ready/not ready status
+    button.innerHTML = isReady
+        ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M9.9997 15.1709L19.1921 5.97852L20.6063 7.39273L9.9997 17.9993L3.63574 11.6354L5.04996 10.2212L9.9997 15.1709Z"></path></svg> ${buttonText}`
+        : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M11.9997 10.8284L16.9495 5.87866L18.3637 7.29287L13.4139 12.2426L18.3637 17.1924L16.9495 18.6066L11.9997 13.6569L7.04996 18.6066L5.63574 17.1924L10.5855 12.2426L5.63574 7.29287L7.04996 5.87866L11.9997 10.8284Z"></path></svg> ${buttonText}`;
+
+    // Ensure title reflects action
+    button.title = isReady ? "Click to mark yourself as Not Ready" : "Click to mark yourself as Ready";
+}
+
+
+export function updateMatchStatus(message) {
+    if (uiElements.matchStatus) {
+        uiElements.matchStatus.textContent = message;
+    }
+}
+
+// --- Game State UI Updates ---
+
 export function updateGameStatsUI() {
-    if (!uiElements.statsContainer) return;
+    const { timeSurvivedDisplay, intensityDisplay, playerHealthDisplay } = uiElements;
+    const { elapsedTime, audioData, playerHealth } = state;
 
-    if (uiElements.playerHealth) {
-        uiElements.playerHealth.textContent = Math.max(0, Math.round(state.playerHealth)); // Ensure non-negative integer
-    }
-    if (uiElements.timeSurvived) {
-        uiElements.timeSurvived.textContent = state.elapsedTime.toFixed(2);
-    }
-    if (uiElements.intensity) {
-        // Use smoothed intensity for a more stable display
-        uiElements.intensity.textContent = state.audioData?.smoothedIntensity.toFixed(2) || '0.00';
-    }
+    if (timeSurvivedDisplay) timeSurvivedDisplay.textContent = elapsedTime.toFixed(2);
+    // Use raw intensity for display, smoothed for gameplay
+    if (intensityDisplay) intensityDisplay.textContent = (audioData?.overallIntensity ?? 0).toFixed(2);
+    // Ensure player health display shows the rounded value (regen rounds it)
+    if (playerHealthDisplay) playerHealthDisplay.textContent = Math.max(0, Math.round(playerHealth)).toString();
 }
 
+// Functions to control replay UI visibility
 export function showReplayControls() {
-    if (uiElements.replayControls) uiElements.replayControls.style.display = 'flex';
+    if (uiElements.replayControlsContainer) {
+        uiElements.replayControlsContainer.style.display = 'flex';
+    }
+    hideSpectatorIndicator();
 }
 
 export function hideReplayControls() {
-    if (uiElements.replayControls) uiElements.replayControls.style.display = 'none';
+    if (uiElements.replayControlsContainer) {
+        uiElements.replayControlsContainer.style.display = 'none';
+    }
 }
 
+// Functions for Spectator Indicator (placeholder)
 export function showSpectatorIndicator() {
-    // Placeholder - Implement a dedicated spectator UI element if needed
-    console.log("Spectator mode active");
-    if (uiElements.replayControls) { // Reuse replay controls for now
-        uiElements.replayControls.style.display = 'flex';
-        uiElements.replayControls.querySelector('span').textContent = 'SPECTATING';
-        uiElements.exitReplayButton.textContent = 'Leave Match'; // Change button text
-        // Note: exitReplayButton listener needs to handle leaving the match context
-    }
+    console.log("Spectator Mode Active");
+    // If a dedicated element exists:
+    // if (uiElements.spectatorIndicator) {
+    //     uiElements.spectatorIndicator.style.display = 'block';
+    // }
+    hideReplayControls(); // Ensure replay controls are hidden
 }
-
 export function hideSpectatorIndicator() {
-    if (uiElements.replayControls) {
-        uiElements.replayControls.style.display = 'none';
-        // Restore replay controls text if needed
-        uiElements.replayControls.querySelector('span').textContent = 'REPLAY MODE';
-        uiElements.exitReplayButton.textContent = 'Exit Replay';
-    }
+    // if (uiElements.spectatorIndicator) {
+    //     uiElements.spectatorIndicator.style.display = 'none';
+    // }
 }
 
-// Update health vignette effect
 export function updateHealthVisuals() {
-    if (!uiElements.gameContainer) return;
-    const healthPercent = (state.maxHealth > 0) ? Math.max(0, state.playerHealth) / state.maxHealth : 0;
-    const vignetteIntensity = 1 - Math.pow(healthPercent, 1.5); // Stronger effect at low health
+    const { gameContainer } = uiElements;
+    // Use state.maxHealth which should be updated from settings
+    const maxHealth = state.maxHealth || defaultSettings.startHealth;
+    const currentHealth = state.playerHealth ?? maxHealth; // Default to max if undefined
 
-    uiElements.gameContainer.style.setProperty('--vignette-blur', `${(vignetteIntensity * 60).toFixed(1)}px`);
-    uiElements.gameContainer.style.setProperty('--vignette-spread', `${(vignetteIntensity * 50).toFixed(1)}px`);
-    uiElements.gameContainer.style.setProperty('--vignette-alpha', `${(vignetteIntensity * 0.6).toFixed(2)}`);
+    // Use defaults from config if not found in state.settings
+    const VIGNETTE_MAX_BLUR = state.settings?.VIGNETTE_MAX_BLUR ?? 60;
+    const VIGNETTE_MAX_SPREAD = state.settings?.VIGNETTE_MAX_SPREAD ?? 50;
+    const VIGNETTE_MAX_ALPHA = state.settings?.VIGNETTE_MAX_ALPHA ?? 0.6;
+
+    if (!gameContainer) return;
+
+    // Prevent division by zero if maxHealth is 0 or less
+    const healthRatio = (maxHealth > 0) ? Math.max(0, Math.min(1, currentHealth / maxHealth)) : 1;
+
+    // Use a non-linear curve (e.g., power) for a more noticeable effect at lower health
+    const effectIntensity = Math.pow(1 - healthRatio, 1.5);
+
+    // Calculate current effect values based on health ratio
+    const blur = effectIntensity * VIGNETTE_MAX_BLUR;
+    const spread = effectIntensity * VIGNETTE_MAX_SPREAD;
+    const alpha = effectIntensity * VIGNETTE_MAX_ALPHA;
+
+    // Apply styles using CSS variables
+    gameContainer.style.setProperty('--vignette-blur', `${blur.toFixed(1)}px`);
+    gameContainer.style.setProperty('--vignette-spread', `${spread.toFixed(1)}px`);
+    gameContainer.style.setProperty('--vignette-alpha', alpha.toFixed(2));
 }
 
-// Update background color/effects based on audio
 export function updateEnvironmentVisuals(deltaTime) {
-    if (!uiElements.gameContainer || !state.audioData) return;
+    const { gameContainer } = uiElements;
+    // Use current game settings (could be from SP state or MP match state)
+    const currentSettings = state.settings || defaultSettings;
+    const { audioData, difficultyFactor } = state;
 
-    const { smoothedIntensity, smoothedBass, smoothedTreble, smoothedLowMid, smoothedHighMid } = state.audioData;
-    const difficultyFactor = state.difficultyFactor;
-    const currentTime = state.elapsedTime; // Use game elapsed time for consistency
+    if (!audioData || !gameContainer) return;
+
+    const { smoothedIntensity, smoothedBass, smoothedLowMid, smoothedHighMid, smoothedTreble } = audioData;
+    const time = performance.now();
 
     // --- Background Color ---
-    // Hue based on treble/bass balance
-    const hueShift = (smoothedTreble - smoothedBass) * 0.1;
-    const targetHue = (0.6 + hueShift + 1.0) % 1.0; // Base hue 0.6 (blue/purple), ensure wrap
+    const baseHue = currentSettings.BACKGROUND_HUE_BASE ?? 0.6;
+    const hueShiftFactor = currentSettings.BACKGROUND_HUE_SHIFT_FACTOR ?? 0.1;
+    const hueShift = (smoothedTreble - smoothedBass) * hueShiftFactor;
 
-    // Lightness pulsation
-    const baseLightness = 0.02 + difficultyFactor * 0.03;
-    const pulseSpeedFactor = 0.006 + smoothedBass * 1.5 + smoothedLowMid * 0.5;
-    const pulseMagnitude = (
-        smoothedIntensity * 0.06 +
-        smoothedBass * 0.08 +
-        smoothedLowMid * 0.03 +
-        smoothedHighMid * 0.02
+    const baseLightness = (currentSettings.BACKGROUND_LIGHTNESS_BASE ?? 0.02) + difficultyFactor * (currentSettings.BACKGROUND_LIGHTNESS_DIFFICULTY_FACTOR ?? 0.03);
+    const pulseIntensity = currentSettings.BACKGROUND_LIGHTNESS_PULSE_INTENSITY ?? 0.06;
+    const pulseBass = currentSettings.BACKGROUND_LIGHTNESS_PULSE_BASS ?? 0.08;
+    const pulseLowMid = currentSettings.BACKGROUND_LIGHTNESS_PULSE_LOWMID ?? 0.03;
+    const pulseHighMid = currentSettings.BACKGROUND_LIGHTNESS_PULSE_HIGHMID ?? 0.02;
+    const speedBase = currentSettings.BACKGROUND_LIGHTNESS_PULSE_SPEED_FACTOR_BASE ?? 0.006;
+    const speedBass = currentSettings.BACKGROUND_LIGHTNESS_PULSE_SPEED_FACTOR_BASS ?? 1.5;
+    const speedLowMid = currentSettings.BACKGROUND_LIGHTNESS_PULSE_SPEED_FACTOR_LOWMID ?? 0.5;
+
+    const pulseLightness = (smoothedIntensity * pulseIntensity + smoothedBass * pulseBass + smoothedLowMid * pulseLowMid + smoothedHighMid * pulseHighMid)
+        * (1 + Math.sin(time * speedBase * (1 + smoothedBass * speedBass + smoothedLowMid * speedLowMid))) / 2;
+    const targetLightness = Math.min(currentSettings.BACKGROUND_LIGHTNESS_MAX ?? 0.35, baseLightness + pulseLightness);
+
+    const currentColorStr = gameContainer.style.backgroundColor;
+    let currentColor;
+    try {
+        // Ensure the string is a valid color before passing to THREE.Color
+        currentColor = new THREE.Color(currentColorStr && CSS.supports('color', currentColorStr) ? currentColorStr : '#020204');
+    } catch (e) {
+        // console.warn("Failed to parse background color:", currentColorStr, "Falling back to default.");
+        currentColor = new THREE.Color('#020204');
+    }
+
+    const targetColor = new THREE.Color().setHSL(
+        (baseHue + hueShift + 1.0) % 1.0,
+        0.75, // Fixed saturation
+        targetLightness
     );
-    const pulse = Math.sin(currentTime * pulseSpeedFactor * 100) * pulseMagnitude * 0.5 + pulseMagnitude * 0.5; // Create 0-1 pulse
-    const targetLightness = Math.min(0.35, baseLightness + pulse); // Clamp max lightness
 
-    // Saturation (keep relatively constant for now)
-    const targetSaturation = 0.85;
-
-    // Convert HSL to RGB
-    const targetColor = new THREE.Color().setHSL(targetHue, targetSaturation, targetLightness);
-
-    // Get current background color and lerp towards target
-    const currentBgColor = new THREE.Color(uiElements.gameContainer.style.backgroundColor || '#020204');
-    currentBgColor.lerp(targetColor, Math.min(1, deltaTime * 10)); // Lerp factor
-
-    uiElements.gameContainer.style.backgroundColor = currentBgColor.getStyle();
+    const lerpFactor = currentSettings.BACKGROUND_LERP_FACTOR ?? 10;
+    currentColor.lerp(targetColor, Math.min(1, lerpFactor * deltaTime));
+    gameContainer.style.backgroundColor = currentColor.getStyle();
 
     // --- Ambient Light ---
     if (state.ambientLight) {
-        // Intensity based on overall intensity and difficulty
-        const targetAmbientIntensity = Math.min(2.0, 0.7 + smoothedIntensity * 0.5 + difficultyFactor * 0.25);
-        state.ambientLight.intensity = THREE.MathUtils.lerp(state.ambientLight.intensity, targetAmbientIntensity, Math.min(1, deltaTime * 3));
+        const intensityBase = currentSettings.AMBIENT_LIGHT_INTENSITY_BASE ?? 0.7;
+        const intensityFactor = currentSettings.AMBIENT_LIGHT_INTENSITY_FACTOR ?? 0.5;
+        const difficultyFactorLight = currentSettings.AMBIENT_LIGHT_DIFFICULTY_FACTOR ?? 0.25;
+        const targetAmbientIntensity = intensityBase + smoothedIntensity * intensityFactor + difficultyFactor * difficultyFactorLight;
+        const lerpFactorLight = currentSettings.AMBIENT_LIGHT_LERP_FACTOR ?? 3;
 
-        // Color based on audio frequencies
-        const targetAmbientColor = new THREE.Color(0.5, 0.5, 0.5); // Start mid-gray
-        targetAmbientColor.lerp(new THREE.Color(0.7, 0.7, 1.0), smoothedTreble * 0.6); // More blue with treble
-        targetAmbientColor.lerp(new THREE.Color(0.8, 1.0, 0.7), smoothedLowMid * 0.4); // More green/yellow with low-mid
-        targetAmbientColor.lerp(new THREE.Color(1.0, 0.7, 0.7), smoothedBass * 0.3); // More red/orange with bass
+        state.ambientLight.intensity = THREE.MathUtils.lerp(state.ambientLight.intensity, targetAmbientIntensity, Math.min(1, lerpFactorLight * deltaTime));
 
-        state.ambientLight.color.lerp(targetAmbientColor, Math.min(1, deltaTime * 3));
+        const trebleFactor = currentSettings.AMBIENT_LIGHT_COLOR_TREBLE_FACTOR ?? 0.6;
+        const lowMidFactor = currentSettings.AMBIENT_LIGHT_COLOR_LOWMID_FACTOR ?? 0.4;
+        const bassFactor = currentSettings.AMBIENT_LIGHT_COLOR_BASS_FACTOR ?? 0.3;
+        const ambientTargetColor = new THREE.Color(0x404060)
+            .lerp(new THREE.Color(0x554070), smoothedTreble * trebleFactor)
+            .lerp(new THREE.Color(0x405560), smoothedLowMid * lowMidFactor)
+            .lerp(new THREE.Color(0x604050), smoothedBass * bassFactor);
+
+        state.ambientLight.color.lerp(ambientTargetColor, Math.min(1, lerpFactorLight * deltaTime));
     }
-}
-
-// --- Event Listeners Setup ---
-export function setupUIEventListeners() {
-    // --- Mode Selection ---
-    uiElements.singlePlayerButton?.addEventListener('click', () => {
-        showOverlay('single-player');
-        // Ensure SP settings UI matches the default or last used state
-        updateSettingsDisplay();
-    });
-
-    uiElements.multiplayerButton?.addEventListener('click', () => {
-        showOverlay('multiplayer-lobby');
-        // Trigger connection attempt when MP overlay is shown
-        window.dispatchEvent(new CustomEvent('ui-connect-multiplayer'));
-    });
-
-    // --- Back Buttons ---
-    uiElements.backButtonSP?.addEventListener('click', () => {
-        stopGame("Back to Mode Select"); // Use stopGame to handle cleanup if needed
-        showOverlay('mode-select');
-    });
-
-    uiElements.backButtonMPLobby?.addEventListener('click', () => {
-        window.dispatchEvent(new CustomEvent('ui-disconnect-multiplayer'));
-        showOverlay('mode-select');
-    });
-
-    uiElements.backButtonMatch?.addEventListener('click', () => {
-        // Leaving a match requires more complex logic (updating presence/state)
-        window.dispatchEvent(new CustomEvent('ui-leave-match'));
-        showOverlay('multiplayer-lobby', "Left the match."); // Go back to lobby
-        // Game stopping logic (if running) should be handled within leaveCurrentMatch/stopGame
-        if (state.gameRunning) {
-            stopGame("Back to Lobby");
-        }
-    });
-
-    // --- Single Player Controls ---
-    uiElements.audioUpload?.addEventListener('change', async (event) => {
-        const file = event.target.files[0];
-        if (file) {
-            // For single player, just create a blob URL
-            const objectURL = URL.createObjectURL(file);
-            // Revoke previous URL if one exists to prevent memory leaks
-            if (state.currentSongUrl && state.currentSongUrl.startsWith('blob:')) {
-                URL.revokeObjectURL(state.currentSongUrl);
-            }
-            loadAudio(objectURL, false); // Load for single player
-        } else {
-            loadAudio(null, false); // Clear audio if no file selected
-        }
-    });
-
-    uiElements.startButton?.addEventListener('click', startSinglePlayerGame);
-
-    uiElements.replayButton?.addEventListener('click', () => {
-        if (state.replayData && state.replayData.length > 0) {
-            startReplay();
-        } else {
-            alert("No replay data available for the last game.");
-        }
-    });
-
-    // --- Single Player Settings Listeners ---
-    uiElements.difficultySlider?.addEventListener('input', (e) => {
-        state.settings.baseDifficulty = parseFloat(e.target.value);
-        uiElements.difficultyValue.textContent = state.settings.baseDifficulty.toFixed(1);
-    });
-
-    uiElements.bulletDensitySlider?.addEventListener('input', (e) => {
-        state.settings.bulletDensity = parseFloat(e.target.value);
-        uiElements.bulletDensityValue.textContent = state.settings.bulletDensity.toFixed(1);
-    });
-
-    uiElements.patternComplexitySlider?.addEventListener('input', (e) => {
-        state.settings.patternComplexity = parseFloat(e.target.value);
-        uiElements.patternComplexityValue.textContent = state.settings.patternComplexity.toFixed(1);
-    });
-
-    uiElements.startHealthSlider?.addEventListener('input', (e) => {
-        state.settings.startHealth = parseInt(e.target.value, 10);
-        uiElements.startHealthValue.textContent = state.settings.startHealth;
-        state.maxHealth = state.settings.startHealth; // Update max health immediately
-    });
-
-    uiElements.regenRateSlider?.addEventListener('input', (e) => {
-        state.settings.regenMultiplier = parseFloat(e.target.value);
-        uiElements.regenRateValue.textContent = state.settings.regenMultiplier.toFixed(1);
-    });
-
-    uiElements.controlSchemeRadios?.forEach(radio => {
-        radio.addEventListener('change', (e) => {
-            if (e.target.checked) {
-                state.settings.controlScheme = e.target.value;
-            }
-        });
-    });
-
-    // --- Multiplayer Lobby Controls ---
-    uiElements.createMatchButton?.addEventListener('click', () => {
-        // Dispatch event for lobby.js to handle
-        window.dispatchEvent(new CustomEvent('ui-create-match'));
-    });
-
-    // --- Match Room Controls ---
-    uiElements.matchAudioUpload?.addEventListener('change', async (event) => {
-        const file = event.target.files[0];
-        if (file && state.isHost && state.room) {
-            uiElements.matchLoadingMessage.style.display = 'inline-flex';
-            uiElements.matchAudioUploadLabel.style.opacity = '0.6';
-            uiElements.matchAudioUploadLabel.style.cursor = 'not-allowed';
-            try {
-                // Upload to cloud storage
-                const url = await websim.upload(file);
-                console.log("Uploaded song to:", url);
-                // Dispatch event with URL and name for lobby.js
-                window.dispatchEvent(new CustomEvent('ui-song-uploaded', { detail: { url: url, name: file.name } }));
-                uiElements.matchSongName.textContent = file.name; // Update UI immediately
-            } catch (error) {
-                console.error('Error uploading file:', error);
-                alert(`Error uploading song: ${error.message}`);
-                uiElements.matchAudioUploadLabel.style.opacity = '1';
-                uiElements.matchAudioUploadLabel.style.cursor = 'pointer';
-            } finally {
-                uiElements.matchLoadingMessage.style.display = 'none';
-            }
-        }
-    });
-
-    // --- Match Room Settings Listeners (dispatch events) ---
-    const setupMatchSettingListener = (slider, valueSpan, settingName) => {
-        slider?.addEventListener('input', (e) => {
-            const value = slider.type === 'range' ? parseFloat(e.target.value) : parseInt(e.target.value, 10);
-            const displayValue = slider.type === 'range' ? value.toFixed(1) : value;
-            if (valueSpan) valueSpan.textContent = displayValue;
-            // Dispatch event for lobby.js to update room state
-            window.dispatchEvent(new CustomEvent('ui-setting-changed', { detail: { setting: settingName, value: value } }));
-        });
-    };
-
-    setupMatchSettingListener(uiElements.mpDifficultySlider, uiElements.mpDifficultyValue, 'baseDifficulty');
-    setupMatchSettingListener(uiElements.mpBulletDensitySlider, uiElements.mpBulletDensityValue, 'bulletDensity');
-    setupMatchSettingListener(uiElements.mpPatternComplexitySlider, uiElements.mpPatternComplexityValue, 'patternComplexity');
-    setupMatchSettingListener(uiElements.mpStartHealthSlider, uiElements.mpStartHealthValue, 'startHealth');
-    setupMatchSettingListener(uiElements.mpRegenRateSlider, uiElements.mpRegenRateValue, 'regenMultiplier');
-    // Note: Pattern checkboxes have their own specific listener setup in populatePatternList
-
-    uiElements.playerReadyButton?.addEventListener('click', () => {
-        const currentPresence = state.room?.presence[state.room?.clientId];
-        const currentlyReady = currentPresence?.isReady || false;
-        // Dispatch event for lobby.js to update presence
-        window.dispatchEvent(new CustomEvent('ui-set-ready', { detail: { isReady: !currentlyReady } }));
-        // Immediately update button visually for responsiveness (will be confirmed by presence update)
-        setReadyButtonState(!currentlyReady);
-    });
-
-    uiElements.startMatchButton?.addEventListener('click', () => {
-        // Dispatch event for lobby.js to handle
-        window.dispatchEvent(new CustomEvent('ui-start-match'));
-    });
-
-    // --- In-Game Controls ---
-    uiElements.exitReplayButton?.addEventListener('click', () => {
-        if (state.replayMode && state.isMultiplayer) {
-            // If spectating MP, leave the match
-            window.dispatchEvent(new CustomEvent('ui-leave-match'));
-            showOverlay('multiplayer-lobby', "Left the match.");
-            stopGame("Back to Lobby"); // Also ensure game loop stops
-        } else if (state.replayMode) {
-            // If replaying SP, just stop the replay
-            stopGame("Replay Exited"); // Stop the game loop and show SP overlay
-        }
-    });
-
-    console.log("UI Event Listeners Setup.");
 }
