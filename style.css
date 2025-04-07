@@ -40,8 +40,6 @@ body {
 #control-scheme-select {
     display: flex;
     gap: 1em;
-    margin-top: 1em; /* Add margin above */
-    margin-bottom: 1em; /* Add margin below */
     color: #ccc;
 }
 
@@ -50,6 +48,7 @@ body {
     display: flex;
     align-items: center;
     gap: 0.3em;
+    font-size: 0.9em; /* Match other setting text */
 }
 
 #control-scheme-select input[type="radio"] {
@@ -80,6 +79,77 @@ button:disabled {
 #loading-message {
     margin-top: 1em;
     color: #aaa;
+    order: 1; /* Adjust order if needed within the flex container */
+}
+
+#game-settings {
+    margin-top: 2em;
+    padding: 1.5em;
+    border: 1px solid #444;
+    border-radius: 8px;
+    background-color: rgba(20, 20, 20, 0.6);
+    display: flex;
+    flex-direction: column;
+    gap: 0.8em; /* Spacing between setting rows */
+    width: 80%;
+    max-width: 450px;
+    order: 2; /* Ensure settings appear below controls/loading */
+}
+
+#game-settings h3 {
+    margin: 0 0 1em 0;
+    text-align: center;
+    color: #ddd;
+}
+
+.setting-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1em;
+}
+
+.setting-row label {
+    flex-shrink: 0; /* Prevent label from shrinking */
+    color: #bbb;
+    font-size: 0.9em;
+}
+
+.setting-row input[type="range"] {
+    flex-grow: 1;
+    cursor: pointer;
+    accent-color: #68a; /* Customize slider color */
+    height: 6px;
+    background: #444;
+    border-radius: 3px;
+    outline: none;
+}
+
+.setting-row input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; /* Override default */
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    background: #9ac;
+    border-radius: 50%;
+    cursor: pointer;
+}
+
+.setting-row input[type="range"]::-moz-range-thumb {
+    width: 16px;
+    height: 16px;
+    background: #9ac;
+    border-radius: 50%;
+    cursor: pointer;
+    border: none;
+}
+
+.setting-row span {
+    min-width: 35px; /* Ensure space for value */
+    text-align: right;
+    font-weight: bold;
+    color: #eee;
+    font-size: 0.9em;
 }
 
 #game-container {
@@ -98,7 +168,6 @@ button:disabled {
     overflow: hidden; /* Ensure vignette doesn't cause scrollbars */
 }
 
-/* Pseudo-element for the low-health vignette effect */
 #game-container::after {
     content: '';
     position: absolute;

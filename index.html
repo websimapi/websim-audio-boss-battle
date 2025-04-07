@@ -10,21 +10,54 @@
     <!-- Overlay shown initially and on game over -->
     <div id="overlay">
         <h2>Audio Boss Battle</h2>
-        <p>Upload an audio file and press Start!</p>
+        <p>Upload an audio file, adjust settings, and press Start!</p>
         <div id="controls">
             <label for="audio-upload" class="button">Upload Audio</label>
             <input type="file" id="audio-upload" accept="audio/*" style="display: none;">
             <button id="start-button" disabled>Start Game</button>
         </div>
-        <div id="control-scheme-select">
-             <label>
-                <input type="radio" name="control-scheme" value="wasd" checked> WASD Keys
-            </label>
-            <label>
-                <input type="radio" name="control-scheme" value="mouse"> Mouse Follow
-            </label>
-        </div>
         <div id="loading-message" style="display: none;">Loading audio...</div>
+
+        <div id="game-settings">
+            <h3>Settings</h3>
+            <div class="setting-row">
+                <label for="control-scheme">Control Scheme:</label>
+                <div id="control-scheme-select">
+                     <label>
+                        <input type="radio" name="control-scheme" value="wasd" checked> WASD Keys
+                    </label>
+                    <label>
+                        <input type="radio" name="control-scheme" value="mouse"> Mouse Follow
+                    </label>
+                </div>
+            </div>
+            <div class="setting-row">
+                <label for="difficulty-slider">Base Difficulty:</label>
+                <input type="range" id="difficulty-slider" name="difficulty" min="0.5" max="1.5" step="0.1" value="1.0">
+                <span id="difficulty-value">1.0</span>
+            </div>
+             <div class="setting-row">
+                <label for="bullet-density-slider">Bullet Density:</label>
+                <input type="range" id="bullet-density-slider" name="bullet-density" min="0.5" max="1.5" step="0.1" value="1.0">
+                <span id="bullet-density-value">1.0</span>
+            </div>
+             <div class="setting-row">
+                <label for="pattern-complexity-slider">Pattern Complexity:</label>
+                <input type="range" id="pattern-complexity-slider" name="pattern-complexity" min="0.5" max="1.5" step="0.1" value="1.0">
+                <span id="pattern-complexity-value">1.0</span>
+            </div>
+            <div class="setting-row">
+                <label for="start-health-slider">Starting Health:</label>
+                <input type="range" id="start-health-slider" name="start-health" min="50" max="150" step="10" value="100">
+                <span id="start-health-value">100</span>
+            </div>
+            <div class="setting-row">
+                <label for="regen-rate-slider">Health Regen Multiplier:</label>
+                <input type="range" id="regen-rate-slider" name="regen-rate" min="0" max="2.5" step="0.1" value="1.0">
+                <span id="regen-rate-value">1.0</span>
+            </div>
+        </div>
+
     </div>
 
     <!-- Game container shown during gameplay -->
