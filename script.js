@@ -14,6 +14,8 @@ const overlay = document.getElementById('overlay');
 const loadingMessage = document.getElementById('loading-message');
 const overlayMessage = overlay.querySelector('p');
 const controlSchemeRadios = document.querySelectorAll('input[name="control-scheme"]');
+const patternListElement = document.getElementById('pattern-list');
+const patternNoteElement = document.querySelector('.pattern-note');
 
 // --- Settings Elements ---
 const difficultySlider = document.getElementById('difficulty-slider');
@@ -79,6 +81,20 @@ const MAX_DIFFICULTY_TIME = 240;
 const DIFFICULTY_POWER_SCALE = 1.2; 
 
 const keys = {};
+
+// --- Game State Variables ---
+let availablePatterns = [ 
+    { name: 'randomSpread', label: 'Random Spread', enabled: true, minDifficulty: 0, minIntensity: 0 },
+    { name: 'targetedStream', label: 'Targeted Stream', enabled: true, minDifficulty: 0.15, minIntensity: 0.3 },
+    { name: 'spiralOut', label: 'Spiral Out', enabled: true, minDifficulty: 0.35, minIntensity: 0.4 },
+    { name: 'wallSweep', label: 'Wall Sweep', enabled: true, minDifficulty: 0.3, minIntensity: 0.35 },
+    { name: 'bassPulse', label: 'Bass Pulse', enabled: true, minDifficulty: 0.2, minIntensity: 0.6, requires: 'bass' }, 
+    { name: 'midBurst', label: 'Mid Burst', enabled: true, minDifficulty: 0.25, minIntensity: 0.5, requires: 'mid' }, 
+    { name: 'crossfire', label: 'Crossfire', enabled: true, minDifficulty: 0.45, minIntensity: 0.4 },
+    { name: 'wave', label: 'Wave', enabled: true, minDifficulty: 0.5, minIntensity: 0.45 },
+    { name: 'shotgun', label: 'Shotgun Blast', enabled: true, minDifficulty: 0.4, minIntensity: 0.55 },
+];
+let enabledPatternNames = []; 
 
 // --- Initialization and Setup ---
 function init() {
@@ -180,6 +196,9 @@ function init() {
     MAX_HEALTH = setting_startHealth; 
     setting_regenMultiplier = parseFloat(regenRateSlider.value);
 
+    populatePatternList(); 
+    patternListElement.addEventListener('change', handlePatternSelectionChange);
+
     overlay.style.display = 'flex';
     gameContainer.style.display = 'none';
     if (overlayMessage) overlayMessage.textContent = "Upload an audio file, adjust settings, and press Start!";
@@ -270,7 +289,7 @@ function handleAudioUpload(event) {
         audioPlayer.onloadedmetadata = () => {
             setupAudioContext();
             if (audioContext) {
-                startButton.disabled = false;
+                startButton.disabled = !validatePatternSelection(); 
                 if (overlayMessage) overlayMessage.textContent = `Ready to play: ${file.name}`;
                 console.log("Audio loaded and context ready:", file.name);
             } else {
@@ -359,14 +378,30 @@ function readAndApplySettings() {
 
     MAX_HEALTH = setting_startHealth; 
 
+    enabledPatternNames = availablePatterns
+        .filter(p => p.enabled)
+        .map(p => p.name);
+
     console.log("Applying settings:", {
         baseDifficulty: setting_baseDifficulty,
         bulletDensity: setting_bulletDensity,
         patternComplexity: setting_patternComplexity,
         startHealth: setting_startHealth,
         regenMultiplier: setting_regenMultiplier,
-        controlScheme: controlScheme
+        controlScheme: controlScheme,
+        enabledPatterns: enabledPatternNames
     });
+
+    if (enabledPatternNames.length === 0) {
+        console.warn("No bullet patterns enabled! Defaulting to 'randomSpread'");
+        enabledPatternNames = ['randomSpread'];
+        const firstCheckbox = patternListElement.querySelector('input[type="checkbox"]');
+        if (firstCheckbox) {
+            firstCheckbox.checked = true;
+            const pattern = availablePatterns.find(p => p.name === firstCheckbox.dataset.patternName);
+            if(pattern) pattern.enabled = true;
+        }
+    }
 }
 
 function setSettingsEnabled(enabled) {
@@ -376,11 +411,65 @@ function setSettingsEnabled(enabled) {
     startHealthSlider.disabled = !enabled;
     regenRateSlider.disabled = !enabled;
     controlSchemeRadios.forEach(radio => radio.disabled = !enabled);
+
+    const patternCheckboxes = patternListElement.querySelectorAll('input[type="checkbox"]');
+    patternCheckboxes.forEach(checkbox => checkbox.disabled = !enabled);
+    if (patternListElement) {
+        patternListElement.style.opacity = enabled ? '1' : '0.6';
+        patternListElement.style.pointerEvents = enabled ? 'auto' : 'none';
+    }
+
     const settingsContainer = document.getElementById('game-settings');
     if (settingsContainer) {
         settingsContainer.style.opacity = enabled ? '1' : '0.6';
-        settingsContainer.style.pointerEvents = enabled ? 'auto' : 'none';
     }
+}
+
+// --- Pattern List UI ---
+function populatePatternList() {
+    if (!patternListElement) return;
+    patternListElement.innerHTML = ''; 
+    availablePatterns.forEach(pattern => {
+        const li = document.createElement('li');
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.id = `pattern-${pattern.name}`;
+        checkbox.checked = pattern.enabled;
+        checkbox.dataset.patternName = pattern.name;
+
+        const label = document.createElement('label');
+        label.htmlFor = `pattern-${pattern.name}`;
+        label.textContent = pattern.label;
+
+        li.appendChild(checkbox);
+        li.appendChild(label);
+        patternListElement.appendChild(li);
+    });
+    validatePatternSelection(); 
+}
+
+function handlePatternSelectionChange(event) {
+    if (event.target.type === 'checkbox') {
+        const patternName = event.target.dataset.patternName;
+        const isEnabled = event.target.checked;
+        const pattern = availablePatterns.find(p => p.name === patternName);
+        if (pattern) {
+            pattern.enabled = isEnabled;
+        }
+        validatePatternSelection();
+    }
+}
+
+function validatePatternSelection() {
+    const enabledCount = availablePatterns.filter(p => p.enabled).length;
+    const isValid = enabledCount > 0;
+    if (patternNoteElement) {
+        patternNoteElement.style.color = isValid ? '#999' : '#ff6666'; 
+    }
+    if (startButton) {
+         startButton.disabled = !isValid || !audioPlayer.src || audioPlayer.readyState < audioPlayer.HAVE_METADATA || loadingMessage.style.display === 'block';
+    }
+    return isValid;
 }
 
 function resetGameState() {
@@ -433,7 +522,7 @@ function resetGameState() {
 
     lastBulletSpawnTime = 0;
     lastPatternChangeTime = 0;
-    currentBulletPattern = 'randomSpread';
+    currentBulletPattern = enabledPatternNames.length > 0 ? enabledPatternNames[0] : 'randomSpread'; 
     spiralAngle = 0;
     wallDirection = Math.random() > 0.5 ? 1 : -1; 
 
@@ -480,6 +569,13 @@ function startGame() {
 
     readAndApplySettings();
     setSettingsEnabled(false); 
+
+    if (enabledPatternNames.length === 0) {
+         console.error("Cannot start game: No bullet patterns selected.");
+         if (overlayMessage) overlayMessage.textContent = "Please enable at least one bullet pattern in the settings.";
+         setSettingsEnabled(true); 
+         return;
+    }
 
     console.log("Starting game with control scheme:", controlScheme);
     overlay.style.display = 'none';
@@ -782,19 +878,26 @@ function spawnBullet(audioData, spawnConfig, difficultyFactor) {
     if (!boss) return;
 
     const intensity = audioData.overallIntensity;
-    const averageVolume = audioData.average;
     const bass = audioData.bass;
     const lowMid = audioData.lowMid;
     const highMid = audioData.highMid;
     const treble = audioData.treble;
+    let bulletsToSpawn = 1;
+    const aspect = renderer.domElement.width / renderer.domElement.height;
+    const frustumHeight = camera.top - camera.bottom;
+    const frustumWidth = frustumHeight * aspect;
 
-    const sizeDensityMultiplier = 1.0 + (setting_bulletDensity - 1.0) * 0.15; 
+    if (!boss || !boss.geometry.boundingSphere) return;
+
+    const difficultyMultiplier = 1.0 + difficultyFactor * 1.2;
+    const intensityMultiplier = 1.0 + intensity * 1.0;
+    const densitySpawnMultiplier = setting_bulletDensity;
 
     const minBulletSizeBase = 0.06; 
     const maxBulletSizeBase = 0.32;
     const sizeDifficultyBonus = difficultyFactor * 0.03;
-    const minBulletSize = (minBulletSizeBase + sizeDifficultyBonus) * sizeDensityMultiplier;
-    const maxBulletSize = (maxBulletSizeBase + sizeDifficultyBonus * 1.5) * sizeDensityMultiplier;
+    const minBulletSize = (minBulletSizeBase + sizeDifficultyBonus) * densitySpawnMultiplier;
+    const maxBulletSize = (maxBulletSizeBase + sizeDifficultyBonus * 1.5) * densitySpawnMultiplier;
 
     const bulletSize = THREE.MathUtils.lerp(minBulletSize, maxBulletSize,
         bass * 0.4 + lowMid * 0.4 + intensity * 0.2 
@@ -803,7 +906,7 @@ function spawnBullet(audioData, spawnConfig, difficultyFactor) {
     const hueVariance = 0.18; 
     const hue = 0.0 + (treble - bass) * hueVariance;
     const saturation = 0.75 + (lowMid + highMid) * 0.25;
-    const lightness = 0.5 + averageVolume * 0.15 + intensity * 0.1;
+    const lightness = 0.5 + average * 0.15 + intensity * 0.1;
     const bulletColor = new THREE.Color().setHSL(
         (hue + 1.0) % 1.0, 
         Math.min(1.0, saturation),
@@ -940,92 +1043,86 @@ function updateBullets(audioData, elapsedTime, deltaTime, difficultyFactor) {
     const timeSinceLastSpawn = elapsedTime - (lastBulletSpawnTime || 0);
     const currentTime = performance.now() / 1000; 
 
-    const complexityIntervalMultiplier = 1.0 / Math.max(0.5, setting_patternComplexity); 
-    const patternChangeIntervalBase = Math.max(6, 13 - difficultyFactor * 6);
+    const complexityIntervalMultiplier = 1.0 / Math.max(0.5, setting_patternComplexity);
+    const patternChangeIntervalBase = Math.max(5, 12 - difficultyFactor * 5); 
     const patternChangeInterval = patternChangeIntervalBase * complexityIntervalMultiplier;
 
-    if (elapsedTime - (lastPatternChangeTime || 0) > patternChangeInterval) {
-        const patterns = ['randomSpread', 'targetedStream', 'spiralOut', 'wallSweep', 'bassPulse', 'midBurst'];
-        const hardPatterns = ['spiralOut', 'wallSweep'];
-        const mediumPatterns = ['targetedStream', 'midBurst'];
-        const easyPatterns = ['randomSpread'];
-
+    if (elapsedTime - (lastPatternChangeTime || 0) > patternChangeInterval && enabledPatternNames.length > 1) {
         const effectiveDifficultyForPatterns = difficultyFactor * setting_patternComplexity;
 
-        let availablePatterns = [...easyPatterns];
-        if (elapsedTime > 15 * (1/setting_baseDifficulty) || effectiveDifficultyForPatterns > 0.08 * setting_patternComplexity) {
-            availablePatterns.push(...mediumPatterns);
-        }
-        if (elapsedTime > 40 * (1/setting_baseDifficulty) || effectiveDifficultyForPatterns > 0.25 * setting_patternComplexity) {
-            availablePatterns.push(...hardPatterns);
-             if (bass > 0.55) availablePatterns.push('bassPulse'); 
-        }
-        if (elapsedTime > 75 * (1/setting_baseDifficulty) || effectiveDifficultyForPatterns > 0.5 * setting_patternComplexity) {
-            availablePatterns.push(...hardPatterns);
-            availablePatterns.push(...mediumPatterns);
-            if (bass > 0.5) availablePatterns.push('bassPulse');
-        }
+        let possibleNextPatterns = availablePatterns.filter(p =>
+            enabledPatternNames.includes(p.name) && 
+            p.name !== currentBulletPattern && 
+            effectiveDifficultyForPatterns >= (p.minDifficulty ?? 0) && 
+            intensity >= (p.minIntensity ?? 0)
+        );
 
-        const intensityBias = Math.random() < (intensity * 0.45 + effectiveDifficultyForPatterns * 0.35);
-        let nextPattern;
+        possibleNextPatterns = possibleNextPatterns.filter(p => {
+            if (p.requires === 'bass') return bass > 0.65;
+            if (p.requires === 'mid') return lowMid > 0.6 || highMid > 0.5;
+            return true;
+        });
 
-        if (intensityBias && (lowMid > 0.6 || highMid > 0.5) && availablePatterns.includes('midBurst') && Math.random() > (0.6 - effectiveDifficultyForPatterns * 0.3)) {
-             nextPattern = 'midBurst'; 
-        } else if (intensityBias && availablePatterns.includes('spiralOut') && effectiveDifficultyForPatterns > 0.5 && Math.random() > 0.4) {
-            nextPattern = 'spiralOut';
-        } else if (intensityBias && availablePatterns.includes('wallSweep') && effectiveDifficultyForPatterns > 0.4 && Math.random() > 0.4) {
-            nextPattern = 'wallSweep';
-        } else if (bass > 0.7 && availablePatterns.includes('bassPulse') && Math.random() > (0.65 - effectiveDifficultyForPatterns * 0.35)) {
-             nextPattern = 'bassPulse'; 
-        } else if (availablePatterns.includes('targetedStream') && (effectiveDifficultyForPatterns > 0.15 || intensity > 0.45) && Math.random() > 0.45) { 
-             nextPattern = 'targetedStream';
-        } else {
-             if (availablePatterns.includes('randomSpread')) {
-                 nextPattern = 'randomSpread';
-             } else {
-                let choicePool = availablePatterns.filter(p => p !== currentBulletPattern);
-                if (choicePool.length === 0) choicePool = availablePatterns;
-                nextPattern = choicePool[Math.floor(Math.random() * choicePool.length)];
-             }
-        }
-
-        if (nextPattern && nextPattern !== currentBulletPattern) {
-            currentBulletPattern = nextPattern;
-            console.log(`Time: ${elapsedTime.toFixed(1)}s, DiffFactor: ${difficultyFactor.toFixed(2)}, EffectivePatternDiff: ${effectiveDifficultyForPatterns.toFixed(2)}, Intensity: ${intensity.toFixed(2)}, Pattern: ${currentBulletPattern}`);
+        if (possibleNextPatterns.length > 0) {
+            const nextPatternMeta = possibleNextPatterns[Math.floor(Math.random() * possibleNextPatterns.length)];
+            currentBulletPattern = nextPatternMeta.name;
+            console.log(`Time: ${elapsedTime.toFixed(1)}s, Diff: ${difficultyFactor.toFixed(2)}, EffPatternDiff: ${effectiveDifficultyForPatterns.toFixed(2)}, Int: ${intensity.toFixed(2)}, Pattern: ${currentBulletPattern}`);
             lastPatternChangeTime = elapsedTime;
             if (currentBulletPattern === 'spiralOut') spiralAngle = 0;
             if (currentBulletPattern === 'wallSweep') wallDirection = Math.random() > 0.5 ? 1 : -1;
-            if (currentBulletPattern === 'midBurst') { /* Reset burst state if needed */ }
+            if (currentBulletPattern === 'wave') { /* reset wave state if needed */ }
+        } else {
+            if (enabledPatternNames.includes('randomSpread') && currentBulletPattern !== 'randomSpread') {
+                currentBulletPattern = 'randomSpread';
+                 console.log(`Time: ${elapsedTime.toFixed(1)}s, Falling back to randomSpread`);
+                 lastPatternChangeTime = elapsedTime;
+            } else if (enabledPatternNames.length === 1 && enabledPatternNames[0] !== currentBulletPattern) {
+                 currentBulletPattern = enabledPatternNames[0]; 
+                 console.log(`Time: ${elapsedTime.toFixed(1)}s, Switching to only enabled pattern: ${currentBulletPattern}`);
+                 lastPatternChangeTime = elapsedTime;
+            }
         }
     }
 
     const maxSpawnIntervalBase = 0.65; 
-    const minSpawnIntervalBase = 0.07; 
-    const difficultySpawnMultiplier = 1.0 - difficultyFactor * 0.65;
+    const minSpawnIntervalBase = 0.06; 
+    const difficultySpawnMultiplier = 1.0 - difficultyFactor * 0.7;
     const densityIntervalMultiplier = 1.0 / Math.max(0.5, setting_bulletDensity);
     const maxSpawnInterval = maxSpawnIntervalBase * difficultySpawnMultiplier * densityIntervalMultiplier;
-    const minSpawnInterval = minSpawnIntervalBase * Math.max(0.55, difficultySpawnMultiplier) * densityIntervalMultiplier;
+    const minSpawnInterval = minSpawnIntervalBase * Math.max(0.45, difficultySpawnMultiplier) * densityIntervalMultiplier; 
 
-    const dynamicSpawnInterval = Math.max(minSpawnInterval, maxSpawnInterval - (maxSpawnInterval - minSpawnInterval) * Math.pow(intensity, 1.8));
+    const dynamicSpawnInterval = Math.max(minSpawnInterval, maxSpawnInterval - (maxSpawnInterval - minSpawnInterval) * Math.pow(intensity, 1.6)); 
 
     let shouldSpawn = false;
     if (timeSinceLastSpawn >= dynamicSpawnInterval) {
         shouldSpawn = true;
     }
-    if (currentBulletPattern === 'bassPulse' && bass > 0.7 && Math.random() > (0.65 - difficultyFactor * 0.4)) {
-        shouldSpawn = true;
+    const activePatternMeta = availablePatterns.find(p => p.name === currentBulletPattern);
+    if (activePatternMeta) {
+        if (activePatternMeta.requires === 'bass' && bass > 0.7 && timeSinceLastSpawn > 0.08 && Math.random() > (0.5 - difficultyFactor * 0.3)) { 
+             shouldSpawn = true;
+        } else if (activePatternMeta.requires === 'mid' && (lowMid > 0.6 || highMid > 0.5) && timeSinceLastSpawn > 0.08 && Math.random() > (0.4 - difficultyFactor * 0.3)) { 
+             shouldSpawn = true;
+        } else if (currentBulletPattern === 'shotgun' && intensity > 0.6 && timeSinceLastSpawn > 0.25 && Math.random() > 0.3) { 
+             shouldSpawn = true;
+        }
     }
-    if (currentBulletPattern === 'midBurst' && (lowMid > 0.65 || highMid > 0.55) && timeSinceLastSpawn > 0.1 && Math.random() > (0.5 - difficultyFactor * 0.3)) { 
-         shouldSpawn = true;
-     }
 
-    const baseMaxBullets = 350;
-    const difficultyMaxBulletBonus = 180;
+    const baseMaxBullets = 380; 
+    const difficultyMaxBulletBonus = 200; 
     const MAX_BULLETS = Math.floor((baseMaxBullets + difficultyFactor * difficultyMaxBulletBonus) * setting_bulletDensity);
 
-    if (shouldSpawn && bullets.length < MAX_BULLETS) {
-        executeBulletPattern(currentBulletPattern, audioData, elapsedTime, deltaTime, difficultyFactor); 
-        lastBulletSpawnTime = elapsedTime;
+    if (shouldSpawn && bullets.length < MAX_BULLETS && enabledPatternNames.length > 0) {
+        if (enabledPatternNames.includes(currentBulletPattern)) {
+             executeBulletPattern(currentBulletPattern, audioData, elapsedTime, deltaTime, difficultyFactor);
+             lastBulletSpawnTime = elapsedTime;
+        } else if (enabledPatternNames.length > 0) {
+             currentBulletPattern = enabledPatternNames[Math.floor(Math.random() * enabledPatternNames.length)];
+             console.warn("Current pattern was disabled, switching randomly to:", currentBulletPattern);
+             lastPatternChangeTime = elapsedTime; 
+             executeBulletPattern(currentBulletPattern, audioData, elapsedTime, deltaTime, difficultyFactor);
+             lastBulletSpawnTime = elapsedTime;
+        }
     }
 
     const removalMargin = 2;
@@ -1044,30 +1141,30 @@ function updateBullets(audioData, elapsedTime, deltaTime, difficultyFactor) {
         bullet.position.y += bullet.userData.velocity.y * deltaTime;
 
         if (bullet.material instanceof THREE.ShaderMaterial) {
-            bullet.material.uniforms.u_time.value = currentTime;
-            bullet.material.uniforms.u_intensity.value = intensity;
-            bullet.material.uniforms.u_bass.value = bass;
-            bullet.material.uniforms.u_treble.value = treble;
+             bullet.material.uniforms.u_time.value = currentTime;
+             bullet.material.uniforms.u_intensity.value = intensity;
+             bullet.material.uniforms.u_bass.value = bass;
+             bullet.material.uniforms.u_treble.value = treble;
         }
 
         if (bullet.position.x > removeX || bullet.position.x < -removeX ||
             bullet.position.y > removeY || bullet.position.y < removeYneg) {
-            if (bullet.material.uniforms) {
-                Object.values(bullet.material.uniforms).forEach(uniform => {
-                    if (uniform.value && typeof uniform.value.dispose === 'function') {
-                        uniform.value.dispose();
-                    }
-                });
-            }
-            if (bullet.parent) scene.remove(bullet);
-            if (bullet.geometry) bullet.geometry.dispose();
-            if (bullet.material) bullet.material.dispose();
-            bullets.splice(i, 1);
+             if (bullet.material.uniforms) {
+                 Object.values(bullet.material.uniforms).forEach(uniform => {
+                     if (uniform.value && typeof uniform.value.dispose === 'function') {
+                         uniform.value.dispose();
+                     }
+                 });
+             }
+             if (bullet.parent) scene.remove(bullet);
+             if (bullet.geometry) bullet.geometry.dispose();
+             if (bullet.material) bullet.material.dispose();
+             bullets.splice(i, 1);
         }
     }
 }
 
-function executeBulletPattern(patternName, audioData, elapsedTime, deltaTime, difficultyFactor) {
+function executeBulletPattern(patternName, audioData, elapsedTime, deltaTime, difficultyFactor) { 
     const intensity = audioData.overallIntensity;
     const bass = audioData.bass;
     const lowMid = audioData.lowMid;
@@ -1080,39 +1177,40 @@ function executeBulletPattern(patternName, audioData, elapsedTime, deltaTime, di
 
     if (!boss || !boss.geometry.boundingSphere) return;
 
-    const difficultyMultiplier = 1.0 + difficultyFactor * 1.2;
-    const intensityMultiplier = 1.0 + intensity * 1.0;
+    const difficultyMultiplier = 1.0 + difficultyFactor * 1.3; 
+    const intensityMultiplier = 1.0 + intensity * 1.1; 
     const densitySpawnMultiplier = setting_bulletDensity;
+    const complexityMultiplier = setting_patternComplexity; 
 
     switch (patternName) {
         case 'randomSpread':
-            bulletsToSpawn = Math.floor((1 + intensity * 3 + treble * 2) * difficultyMultiplier * densitySpawnMultiplier);
+            bulletsToSpawn = Math.floor((1 + intensity * 3 + treble * 2) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
             bulletsToSpawn = Math.max(1, bulletsToSpawn);
             for (let i = 0; i < bulletsToSpawn; i++) {
                 spawnBullet(audioData, {
                     targetPlayer: false,
                     direction: new THREE.Vector3(Math.random() - 0.5, -1, 0),
                     spread: Math.PI / 1.4
-                }, difficultyFactor); 
+                }, difficultyFactor);
             }
             break;
 
         case 'targetedStream':
-            bulletsToSpawn = Math.floor((1 + intensity * 1.5) * difficultyMultiplier * densitySpawnMultiplier);
+            bulletsToSpawn = Math.floor((1 + intensity * 1.5) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
             bulletsToSpawn = Math.max(1, bulletsToSpawn);
-            const streamSpread = Math.PI / (7 + intensity * 8 + difficultyFactor * 5);
+            const streamSpread = Math.PI / (6 + intensity * 7 + difficultyFactor * 4 * complexityMultiplier); 
             for (let i = 0; i < bulletsToSpawn; i++) {
                 spawnBullet(audioData, {
                     targetPlayer: true,
                     spread: streamSpread,
                     speedBonus: (0.4 + intensity * 0.6 + highMid * 0.5) * (1.0 + difficultyFactor * 0.4)
-                }, difficultyFactor); 
+                }, difficultyFactor);
             }
             break;
 
         case 'spiralOut':
-            const spiralSpeed = (0.1 + intensity * 0.25 + highMid * 0.1 + treble * 0.1 + difficultyFactor * 0.15) * Math.PI * 2 / 60;
-            bulletsToSpawn = Math.floor((1 + Math.floor(intensity * 2.5)) * difficultyMultiplier * densitySpawnMultiplier);
+            const spiralSpeed = (0.1 + intensity * 0.25 + highMid * 0.1 + treble * 0.1 + difficultyFactor * 0.15 * complexityMultiplier) * Math.PI * 2 / 60; 
+            bulletsToSpawn = Math.floor((1 + Math.floor(intensity * 2.5)) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
             bulletsToSpawn = Math.max(1, bulletsToSpawn);
             const spiralOffsetY = -boss.geometry.boundingSphere.radius * 0.2 * boss.scale.y;
             for (let i = 0; i < bulletsToSpawn; i++) {
@@ -1120,40 +1218,41 @@ function executeBulletPattern(patternName, audioData, elapsedTime, deltaTime, di
                 const direction = new THREE.Vector3(Math.cos(angle), Math.sin(angle), 0);
                 spawnBullet(audioData, {
                     direction: direction,
-                    speedBonus: -0.8,
+                    speedBonus: -0.8 + difficultyFactor * 0.2, 
                     offsetY: spiralOffsetY,
                     offsetX: 0
-                }, difficultyFactor); 
+                }, difficultyFactor);
             }
             spiralAngle += spiralSpeed * (deltaTime * 60); 
             if (spiralAngle > Math.PI * 2) spiralAngle -= Math.PI * 2;
             break;
 
         case 'wallSweep':
-            bulletsToSpawn = Math.floor((4 + Math.floor(intensity * 6 + lowMid * 4)) * difficultyMultiplier * densitySpawnMultiplier);
-            bulletsToSpawn = Math.max(3, bulletsToSpawn);
-            const wallWidth = frustumWidth * 0.9; 
-            const wallOffsetY = -0.5 * boss.scale.y;
-            const wallSpeedBonus = -1.0 + difficultyFactor * 0.4;
-            for (let i = 0; i < bulletsToSpawn; i++) {
-                const fraction = (bulletsToSpawn <= 1) ? 0.5 : i / (bulletsToSpawn - 1);
-                const offsetX = (-wallWidth / 2 + fraction * wallWidth);
-                const direction = new THREE.Vector3(wallDirection * (0.08 + difficultyFactor * 0.15), -1, 0).normalize();
-                spawnBullet(audioData, {
-                    offsetX: offsetX,
-                    offsetY: wallOffsetY,
-                    direction: direction,
-                    speedBonus: wallSpeedBonus
-                }, difficultyFactor); 
-            }
-            if (Math.random() < (0.03 + difficultyFactor * 0.05)) {
-                wallDirection *= -1;
-            }
+             bulletsToSpawn = Math.floor((4 + Math.floor(intensity * 6 + lowMid * 4)) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
+             bulletsToSpawn = Math.max(3, bulletsToSpawn);
+             const wallWidth = frustumWidth * (0.8 + intensity * 0.15); 
+             const wallOffsetY = -0.5 * boss.scale.y;
+             const wallSpeedBonus = -1.0 + difficultyFactor * 0.5; 
+             for (let i = 0; i < bulletsToSpawn; i++) {
+                 const fraction = (bulletsToSpawn <= 1) ? 0.5 : i / (bulletsToSpawn - 1);
+                 const offsetX = (-wallWidth / 2 + fraction * wallWidth);
+                 const driftFactor = wallDirection * (0.08 + difficultyFactor * 0.15 * complexityMultiplier); 
+                 const direction = new THREE.Vector3(driftFactor, -1, 0).normalize();
+                 spawnBullet(audioData, {
+                     offsetX: offsetX,
+                     offsetY: wallOffsetY,
+                     direction: direction,
+                     speedBonus: wallSpeedBonus
+                 }, difficultyFactor);
+             }
+             if (Math.random() < (0.03 + difficultyFactor * 0.05 * complexityMultiplier)) { 
+                 wallDirection *= -1;
+             }
             break;
 
         case 'bassPulse':
             if (bass < 0.68) break; 
-            bulletsToSpawn = Math.floor((4 + Math.floor(bass * 9)) * difficultyMultiplier * densitySpawnMultiplier);
+            bulletsToSpawn = Math.floor((4 + Math.floor(bass * 9)) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
             bulletsToSpawn = Math.max(4, bulletsToSpawn);
             const pulseSpeedBonus = (0.6 + bass * 2.0) * (1.0 + difficultyFactor * 0.5);
             const pulseOffsetY = 0;
@@ -1165,41 +1264,101 @@ function executeBulletPattern(patternName, audioData, elapsedTime, deltaTime, di
                     speedBonus: pulseSpeedBonus,
                     offsetY: pulseOffsetY,
                     offsetX: 0
-                }, difficultyFactor); 
+                }, difficultyFactor);
             }
             shakeCamera((bass * 0.15 + difficultyFactor * 0.06), 130);
             break;
 
         case 'midBurst':
              if (lowMid < 0.5 && highMid < 0.4) break; 
-             bulletsToSpawn = Math.floor((2 + Math.floor(lowMid * 4 + highMid * 3)) * difficultyMultiplier * densitySpawnMultiplier);
+             bulletsToSpawn = Math.floor((2 + Math.floor(lowMid * 4 + highMid * 3)) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
              bulletsToSpawn = Math.max(2, bulletsToSpawn);
-             const burstSpread = Math.PI / (2.5 + difficultyFactor * 2);
+             const burstSpread = Math.PI / (2.5 + difficultyFactor * 2 * complexityMultiplier); 
              const burstSpeedBonus = 0.2 + lowMid * 0.5 + highMid * 0.3;
              const burstOffsetY = -boss.geometry.boundingSphere.radius * 0.5 * boss.scale.y; 
 
              for(let i = 0; i < bulletsToSpawn; i++) {
-                 const angleOffset = (i / (bulletsToSpawn -1) - 0.5) * burstSpread; 
+                 const angleOffset = (i / Math.max(1, bulletsToSpawn -1) - 0.5) * burstSpread; 
                  spawnBullet(audioData, {
                      targetPlayer: false, 
                      direction: new THREE.Vector3(0, -1, 0), 
                      angleOffset: angleOffset, 
                      offsetY: burstOffsetY,
                      speedBonus: burstSpeedBonus
-                 }, difficultyFactor); 
+                 }, difficultyFactor);
              }
              shakeCamera((lowMid * 0.03 + highMid * 0.02), 80);
              break;
 
+        case 'crossfire':
+            bulletsToSpawn = Math.floor((2 + Math.floor(intensity * 3 + highMid * 3)) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
+            bulletsToSpawn = Math.max(2, Math.min(10, bulletsToSpawn)); 
+            const crossOffsetY = -0.2 * boss.scale.y;
+            const crossSpeedBonus = 0.3 + difficultyFactor * 0.5;
+            const crossWidth = frustumWidth * (0.4 + lowMid * 0.3); 
+            for (let i = 0; i < bulletsToSpawn; i++) {
+                const side = (i % 2 === 0) ? 1 : -1; 
+                const offsetX = side * crossWidth * (0.8 + Math.random() * 0.4); 
+                const targetX = player ? player.position.x * (0.5 + Math.random() * 0.4) : 0; 
+                const direction = new THREE.Vector3(targetX - offsetX, player.position.y - (boss.position.y + crossOffsetY), 0).normalize();
+                spawnBullet(audioData, {
+                    offsetX: offsetX,
+                    offsetY: crossOffsetY,
+                    direction: direction,
+                    speedBonus: crossSpeedBonus
+                }, difficultyFactor);
+            }
+            break;
+
+        case 'wave':
+            bulletsToSpawn = Math.floor((5 + Math.floor(intensity * 5 + treble * 5)) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
+            bulletsToSpawn = Math.max(4, Math.min(15, bulletsToSpawn)); 
+            const waveWidth = frustumWidth * (0.6 + bass * 0.3);
+            const waveAmplitude = 0.15 + highMid * 0.3 + difficultyFactor * 0.15 * complexityMultiplier; 
+            const waveFrequency = 2.5 + lowMid * 3 + difficultyFactor * 1 * complexityMultiplier; 
+            const waveSpeedBonus = -0.5 + intensity * 0.5;
+            const waveOffsetY = -0.6 * boss.scale.y;
+            for (let i = 0; i < bulletsToSpawn; i++) {
+                const fraction = (bulletsToSpawn <= 1) ? 0.5 : i / (bulletsToSpawn - 1);
+                const baseX = -waveWidth / 2 + fraction * waveWidth;
+                const waveAngle = Math.sin(elapsedTime * waveFrequency + fraction * Math.PI * 1.5) * waveAmplitude;
+                const direction = new THREE.Vector3(Math.sin(waveAngle), -Math.cos(waveAngle), 0).normalize(); 
+                spawnBullet(audioData, {
+                    offsetX: baseX,
+                    offsetY: waveOffsetY,
+                    direction: direction,
+                    speedBonus: waveSpeedBonus
+                }, difficultyFactor);
+            }
+            break;
+
+        case 'shotgun':
+            bulletsToSpawn = Math.floor((3 + Math.floor(bass * 4 + lowMid * 4)) * densitySpawnMultiplier * complexityMultiplier); 
+            bulletsToSpawn = Math.max(3, Math.min(8, bulletsToSpawn)); 
+            const shotgunSpread = Math.PI / (8 + difficultyFactor * 4 * complexityMultiplier); 
+            const shotgunSpeedBonus = 1.0 + intensity * 1.0 + difficultyFactor * 0.6; 
+            const shotgunOffsetY = -boss.geometry.boundingSphere.radius * 0.3 * boss.scale.y; 
+             for (let i = 0; i < bulletsToSpawn; i++) {
+                 spawnBullet(audioData, {
+                     targetPlayer: true, 
+                     spread: shotgunSpread * (0.8 + Math.random() * 0.4), 
+                     offsetY: shotgunOffsetY,
+                     speedBonus: shotgunSpeedBonus * (0.9 + Math.random() * 0.2) 
+                 }, difficultyFactor);
+             }
+             shakeCamera((bass * 0.05 + lowMid * 0.03), 90); 
+             break;
+
         default: 
+            console.warn("Unknown pattern name:", patternName, "defaulting to randomSpread");
             bulletsToSpawn = Math.floor((1 + intensity * 3 + treble * 2) * difficultyMultiplier * densitySpawnMultiplier);
-             bulletsToSpawn = Math.max(1, bulletsToSpawn);
+            bulletsToSpawn = Math.max(1, bulletsToSpawn);
             for (let i = 0; i < bulletsToSpawn; i++) {
                 spawnBullet(audioData, {
                     targetPlayer: false,
                     direction: new THREE.Vector3(Math.random() - 0.5, -1, 0),
                     spread: Math.PI / 1.4
-                }, difficultyFactor); 
+                }, difficultyFactor);
             }
             break;
     }
@@ -1373,7 +1532,7 @@ function updateEnvironment(audioData, elapsedTime, deltaTime) {
     const time = performance.now();
 
     const baseHue = 0.6; 
-    const hueShift = (treble * 1.2 - bass * 0.8 - lowMid * 0.4) * 0.1;
+    const hueShift = (treble - bass) * 0.1;
     const baseLightness = 0.02 + difficultyFactor * 0.03; 
     const pulseLightness = (intensity * 0.06 + bass * 0.08 + lowMid * 0.03 + highMid * 0.02) * (1 + Math.sin(time * 0.006 * (1 + bass * 1.5 + lowMid * 0.5)));
     const targetLightness = Math.min(0.35, baseLightness + pulseLightness); 
