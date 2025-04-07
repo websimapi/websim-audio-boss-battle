@@ -100,6 +100,10 @@ export function cacheUIElements() {
     if (!uiElements.canvas || !uiElements.modeSelectOverlay || !uiElements.gameContainer) {
         console.error("Essential UI elements (canvas, modeSelectOverlay, gameContainer) not found! Check HTML IDs.");
     }
+    // Ensure match audio upload elements are found
+    if (!uiElements.matchAudioUpload || !uiElements.matchAudioUploadLabel) {
+        console.warn("Match audio upload elements not found. MP host song upload will not work.");
+    }
 }
 
 export function setupUIEventListeners() {
@@ -210,8 +214,21 @@ function handleAudioUpload(event) {
 
 // Multiplayer Audio Upload (Host only)
 function handleMatchAudioUpload(event) {
+    console.log("handleMatchAudioUpload triggered"); // Log entry
     const file = event.target.files[0];
+    if (!file) {
+        console.log("No file selected.");
+        return;
+    }
+    if (!state.isHost) {
+        console.warn("Non-host tried to upload audio.");
+        alert("Only the host can upload a song.");
+        // Clear the input
+        event.target.value = null;
+        return;
+    }
     if (file && state.isHost) {
+        console.log(`Host uploading file: ${file.name}, Type: ${file.type}, Size: ${file.size}`);
         setMatchLoadingMessage(true, "Uploading...");
         // Disable start button while uploading
         enableStartMatchButton(false, "Uploading song...");
@@ -231,9 +248,15 @@ function handleMatchAudioUpload(event) {
             console.error('Error uploading file:', error);
             alert(`Error uploading song: ${error.message || error}`);
             setMatchLoadingMessage(false);
+            // Clear file input on error
+            event.target.value = null;
             // Re-enable start button check (might still be possible if previous song exists?)
             checkHostCanStart();
         });
+    } else {
+         console.log("Conditions not met for upload (file or host status).");
+         // Clear the input if something went wrong before upload started
+         event.target.value = null;
     }
 }
 
@@ -685,14 +708,23 @@ export function setSettingsEnabled(enabled, isMp) {
     const sliders = container.querySelectorAll('input[type="range"]');
     const checkboxes = container.querySelectorAll('input[type="checkbox"]'); // Patterns
     const radios = isMp ? null : uiElements.controlSchemeRadios; // Only SP has control scheme radio for now
-    const uploadInput = isMp ? uiElements.matchAudioUpload : uiElements.audioUpload;
-    const uploadLabel = isMp ? uiElements.matchAudioUploadLabel : uiElements.audioUploadLabel;
+    
+    // Target MP upload elements separately as they are not in the settings container
+    const mpUploadInput = isMp ? uiElements.matchAudioUpload : null;
+    const mpUploadLabel = isMp ? uiElements.matchAudioUploadLabel : null;
+    // Target SP upload elements (assuming they are handled by SP logic)
+    const spUploadInput = !isMp ? uiElements.audioUpload : null;
+    const spUploadLabel = !isMp ? uiElements.audioUploadLabel : null;
+
 
     sliders?.forEach(el => el.disabled = !enabled);
     checkboxes?.forEach(el => el.disabled = !enabled);
     radios?.forEach(el => el.disabled = !enabled);
 
     // File upload needs special handling for label style
+    const uploadInput = isMp ? mpUploadInput : spUploadInput;
+    const uploadLabel = isMp ? mpUploadLabel : spUploadLabel;
+
     if (uploadInput) uploadInput.disabled = !enabled;
     if (uploadLabel) {
         uploadLabel.style.opacity = enabled ? '1' : '0.6';
@@ -702,7 +734,7 @@ export function setSettingsEnabled(enabled, isMp) {
         uploadLabel.classList.toggle('disabled', !enabled);
     }
 
-    // Adjust container opacity for visual feedback
+    // Adjust settings container opacity for visual feedback
     container.style.opacity = enabled ? '1' : '0.6';
     container.style.pointerEvents = enabled ? 'auto' : 'none';
 
@@ -881,6 +913,7 @@ export function updateMatchRoomView(matchData, presenceData, selfId) {
 
     const isHost = matchData.hostId === selfId;
     state.isHost = isHost; // Update game state flag
+    const isInLobby = matchData.status === 'lobby';
 
     // Update Title and Status
     uiElements.matchRoomTitle.textContent = `Match Room (Host: ${matchData.hostUsername || '...'})`;
@@ -900,10 +933,24 @@ export function updateMatchRoomView(matchData, presenceData, selfId) {
 
     // Update Settings display for all players (inputs only enabled for host in lobby)
     syncMatchSettingsUI(matchData.settings); // Apply settings from matchData to UI display
-    setSettingsEnabled(isHost && matchData.status === 'lobby', true); // Settings only editable by host in lobby
+    // Enable the settings container itself only for host in lobby
+    setSettingsEnabled(isHost && isInLobby, true); 
+
+    // Host Upload button visibility (only host, only in lobby)
+    const showUpload = isHost && isInLobby;
+    console.log(`Setting upload button visibility: isHost=${isHost}, isInLobby=${isInLobby} => Show=${showUpload}`); // Log visibility decision
+    if (uiElements.matchAudioUploadLabel) {
+        uiElements.matchAudioUploadLabel.style.display = showUpload ? 'inline-flex' : 'none';
+    }
+     if (uiElements.matchAudioUpload) {
+         // Ensure input is enabled/disabled correctly along with label visibility
+         uiElements.matchAudioUpload.disabled = !showUpload;
+         // Clear the input if hiding it, prevents stale file selection
+         if (!showUpload) uiElements.matchAudioUpload.value = null;
+     }
+
 
     // --- Control Buttons Visibility ---
-    const isInLobby = matchData.status === 'lobby';
     const isPlayer = !!matchData.playerSlots?.[selfId]; // Check if self is in player slots
     const isSpectator = !!matchData.spectatorSlots?.[selfId];
 
@@ -929,14 +976,7 @@ export function updateMatchRoomView(matchData, presenceData, selfId) {
         // Ensure start button is disabled if not host or not in lobby
          enableStartMatchButton(false);
     }
-
-     // Host Upload button visibility (only host, only in lobby)
-     if (uiElements.matchAudioUploadLabel) {
-         uiElements.matchAudioUploadLabel.style.display = (isHost && isInLobby) ? 'inline-flex' : 'none';
-     }
-
 }
-
 
 function updateMatchPlayerList(playerSlots, hostId, presenceData) {
     if (!uiElements.matchPlayersUl || !uiElements.playerCountSpan) return;
@@ -967,7 +1007,7 @@ function updateMatchPlayerList(playerSlots, hostId, presenceData) {
 
         const nameSpan = document.createElement('span');
         nameSpan.classList.add('player-name');
-        nameSpan.textContent = playerInfo.username || `User ${pId.substring(0, 4)}`;
+        nameSpan.textContent = playerInfo.username || `User ${pId.substring(0,4)}`;
 
         const statusSpan = document.createElement('span');
         statusSpan.classList.add('player-status');
@@ -1010,7 +1050,7 @@ function updateMatchSpectatorList(spectatorSlots) {
 
         const nameSpan = document.createElement('span');
         nameSpan.classList.add('player-name'); // Reuse class
-        nameSpan.textContent = spectatorInfo.username || `User ${sId.substring(0, 4)}`;
+        nameSpan.textContent = spectatorInfo.username || `User ${sId.substring(0,4)}`;
 
         li.appendChild(img);
         li.appendChild(nameSpan);
