@@ -253,7 +253,7 @@ export function populatePatternList() {
 }
 
 export function validatePatternSelection() {
-    const { patternNoteElement, startButton, audioPlayer, loadingMessage) } = uiElements;
+    const { patternNoteElement, startButton, audioPlayer, loadingMessage } = uiElements;
     const enabledCount = availablePatterns.filter(p => p.enabled).length;
     const isValid = enabledCount > 0;
     if (patternNoteElement) {
@@ -277,7 +277,7 @@ export function setSettingsEnabled(enabled) {
         startHealthSlider, regenRateSlider
     ];
     controlSchemeRadios?.forEach(radio => elementsToToggle.push(radio));
-    patternListElement?.querySelectorAll('input[type="checkbox"}')).forEach(cb => elementsToToggle.push(cb));
+    patternListElement?.querySelectorAll('input[type="checkbox"]').forEach(cb => elementsToToggle.push(cb));
     if (audioUpload) elementsToToggle.push(audioUpload); 
 
     elementsToToggle.forEach(el => { if (el) el.disabled = !enabled; });
@@ -288,7 +288,7 @@ export function setSettingsEnabled(enabled) {
         gameSettingsContainer.style.pointerEvents = enabled ? 'auto' : 'none';
     }
      // Make file upload label look disabled too
-    const uploadLabel = document.querySelector('label[for="audio-upload"]'));
+    const uploadLabel = document.querySelector('label[for="audio-upload"]');
     if (uploadLabel) {
         uploadLabel.style.opacity = enabled ? '1' : '0.6';
         uploadLabel.style.cursor = enabled ? 'pointer' : 'not-allowed';
@@ -308,11 +308,11 @@ export function updateGameStatsUI() {
      if (timeSurvivedDisplay) timeSurvivedDisplay.textContent = elapsedTime.toFixed(2);
      // Use raw intensity for display, smoothed for gameplay
      if (intensityDisplay) intensityDisplay.textContent = (audioData?.overallIntensity ?? 0).toFixed(2);
-     if (playerHealthDisplay) playerHealthDisplay.textContent = Math.max(0, playerHealth).toString(); 
+     if (playerHealthDisplay) playerHealthDisplay.textContent = Math.max(0, Math.round(playerHealth)).toString(); 
 }
 
 export function showOverlay(message) {
-     const { overlay, overlayMessage, gameContainer } = ui;
+     const { overlay, overlayMessage, gameContainer } = uiElements;
      if (overlay) overlay.style.display = 'flex';
      if (overlayMessage) overlayMessage.textContent = message;
      if (gameContainer) gameContainer.style.display = 'none';
@@ -321,7 +321,7 @@ export function showOverlay(message) {
 
 export function hideOverlay() {
      const { overlay, gameContainer } = uiElements;
-     if (overlay) overlay.style.display = 'none');
+     if (overlay) overlay.style.display = 'none';
      if (gameContainer) gameContainer.style.display = 'block';
      setSettingsEnabled(false); 
 }
