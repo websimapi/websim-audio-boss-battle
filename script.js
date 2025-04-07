@@ -603,9 +603,15 @@ function startGame() {
 function stopGame(reason = "Game Over") {
     console.log(`Stopping game: ${reason}`);
     const wasRunning = gameRunning; 
-    if (!gameRunning && !wasRunning) {
-        console.log("stopGame called but game already stopped.");
-        return; 
+    if (!gameRunning && !wasRunning && reason !== "Song Finished" && reason !== "Player defeated") {
+        console.log("stopGame called but game already stopped or wasn't running properly.");
+        overlay.style.display = 'flex';
+        gameContainer.style.display = 'none';
+        setSettingsEnabled(true);
+        if (overlayMessage && !overlayMessage.textContent.includes("survived")) {
+             overlayMessage.textContent = "Ready. Upload audio, choose settings, and click Start.";
+        }
+        return;
     }
 
     gameRunning = false; 
@@ -617,6 +623,11 @@ function stopGame(reason = "Game Over") {
 
     if (audioPlayer && !audioPlayer.paused) {
         audioPlayer.pause();
+        audioPlayer.currentTime = 0; 
+        console.log("Audio paused and reset to start.");
+    } else if (audioPlayer) {
+        audioPlayer.currentTime = 0;
+        console.log("Audio already paused, reset to start.");
     }
 
     overlay.style.display = 'flex';
@@ -624,18 +635,54 @@ function stopGame(reason = "Game Over") {
     setSettingsEnabled(true); 
 
     if (overlayMessage) {
-        if (wasRunning && startTime) { 
+        if (wasRunning && startTime && (reason === "Player defeated" || reason === "Song Finished")) { 
             const finalTime = ((performance.now() - startTime) / 1000).toFixed(2);
-            overlayMessage.textContent = `${reason}! You survived for ${finalTime} seconds. Upload new audio or try again!`;
+            overlayMessage.textContent = `${reason}! You survived for ${finalTime} seconds. Try again or upload new audio!`;
+        } else if (reason.includes("Error")) {
+             overlayMessage.textContent = `${reason}. Please check the console or try a different file.`;
         } else {
-            overlayMessage.textContent = `${reason}. Upload audio, choose controls, and click Start.`;
+            overlayMessage.textContent = `Ready! Upload audio, adjust settings, and press Start.`;
         }
     }
 
     if (timeSurvivedDisplay) timeSurvivedDisplay.textContent = '0.00';
     if (intensityDisplay) intensityDisplay.textContent = '0.00';
-    if (playerHealthDisplay) playerHealthDisplay.textContent = MAX_HEALTH.toString();
+    if (playerHealthDisplay) playerHealthDisplay.textContent = MAX_HEALTH.toString(); 
     updateHealthVisuals(); 
+
+    bullets.forEach(bullet => {
+        if (bullet.parent) scene.remove(bullet);
+        if (bullet.geometry) bullet.geometry.dispose();
+        if (bullet.material) {
+             if (bullet.material.uniforms) {
+                 Object.values(bullet.material.uniforms).forEach(uniform => {
+                     if (uniform.value && typeof uniform.value.dispose === 'function') {
+                         uniform.value.dispose();
+                     }
+                 });
+             }
+            bullet.material.dispose();
+        }
+    });
+    bullets = [];
+
+    if (camera && originalCameraPos) {
+        camera.position.copy(originalCameraPos);
+        cameraShakeDuration = 0;
+        cameraShakeIntensity = 0;
+        cameraShakeStartTime = 0;
+    }
+
+    if (boss && boss.material) {
+         boss.material.color.set(BOSS_COLOR_BASE);
+         boss.material.emissive.set(BOSS_COLOR_BASE);
+         boss.material.emissiveIntensity = 0.2;
+    }
+     if(bossLight) {
+         bossLight.intensity = 0;
+     }
+
+    console.log("Game stopped, overlay shown, audio reset.");
 }
 
 function getAudioIntensity() {
@@ -1425,28 +1472,41 @@ function checkCollisions() {
 }
 
 function applyDamage(amount, source) {
-    if (!player || playerHealth <= 0) return;
+    if (!player || playerHealth <= 0 || !gameRunning) return; // Added check for gameRunning
 
     playerHealth -= amount;
     playerHealth = Math.max(0, playerHealth);
-    if (playerHealthDisplay) playerHealthDisplay.textContent = playerHealth;
+    if (playerHealthDisplay) playerHealthDisplay.textContent = playerHealth.toString(); 
 
-    console.log(`Hit! Source: ${source}, Damage: ${amount}, Health Left: ${playerHealth}`);
-    updateHealthVisuals(); 
+    updateHealthVisuals();
 
     player.material.color.set(PLAYER_COLOR_HIT);
-    setTimeout(() => {
+    player.userData.hitTimeout = setTimeout(() => {
         if (gameRunning && player && player.material && playerHealth > 0) {
             player.material.color.set(PLAYER_COLOR_NORMAL);
         }
+        player.userData.hitTimeout = null; 
     }, PLAYER_HIT_DURATION);
 
     const shakeIntensity = (source === 'boss') ? 0.15 : 0.1;
     const shakeDuration = (source === 'boss') ? 150 : 120;
     shakeCamera(shakeIntensity, shakeDuration);
 
-    if (playerHealth <= 0 && gameRunning) {
-        setTimeout(() => stopGame("Player defeated"), 50);
+    if (playerHealth <= 0) {
+        console.log("Player health reached zero. Stopping game.");
+        if (player.userData.hitTimeout) {
+            clearTimeout(player.userData.hitTimeout);
+            player.userData.hitTimeout = null;
+        }
+        if (gameRunning) { 
+             if (!player.userData.isStopping) {
+                 player.userData.isStopping = true;
+                 setTimeout(() => {
+                     stopGame("Player defeated");
+                      if (player.userData) player.userData.isStopping = false; 
+                 }, 50); 
+             }
+        }
     }
 }
 
