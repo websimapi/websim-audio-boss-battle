@@ -1,7 +1,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { state, prepareMultiplayerGame, triggerStartGameFlow, prepareSpectatorMode, stopGame } from './game.js';
 import * as UI from './ui.js';
-import { defaultSettings } from './config.js';
+import { defaultSettings, availablePatterns } from './config.js';
 
 console.log("Lobby script loaded.");
 
@@ -110,6 +110,9 @@ function setupSubscriptions() {
                 UI.updateMatchRoomView(currentMatch, room.presence, room.clientId);
             }
         }
+        if (state.isHost && state.currentMatchId === myMatchId) {
+            UI.checkHostCanStart();
+        }
     });
 
     presenceUpdateReqUnsubscribe = room.subscribePresenceUpdateRequests((updateRequest, fromClientId) => {
@@ -129,6 +132,7 @@ function setupSubscriptions() {
         }
     };
 
+    console.log("Subscriptions setup.");
 }
 
 function createMatch() {
@@ -139,23 +143,25 @@ function createMatch() {
 
     const matchId = uuidv4(); 
     const hostInfo = room.peers[room.clientId];
+
     const initialSettings = {
-        ...defaultSettings, 
+        ...defaultSettings,
+        enabledPatterns: availablePatterns.filter(p => p.enabled).map(p => p.name) 
     };
 
-
     const newMatch = {
+        id: matchId, 
         hostId: room.clientId,
         hostUsername: hostInfo?.username || 'Host',
-        status: "lobby",
+        status: "lobby", 
         songUrl: null,
         songName: null,
         songDuration: 0,
-        currentSongTime: 0,
-        seed: null,
-        settings: initialSettings,
+        currentSongTime: 0, 
+        seed: null, 
+        settings: initialSettings, 
         playerSlots: {
-            [room.clientId]: { 
+            [room.clientId]: {
                  username: hostInfo?.username || 'Host',
                  avatarUrl: hostInfo?.avatarUrl || '',
             }
@@ -169,7 +175,7 @@ function createMatch() {
     const update = { matches: { [matchId]: newMatch } };
     room.updateRoomState(update);
 
-    room.updatePresence({ currentMatchId: matchId, isPlaying: true, isReady: true }); 
+    room.updatePresence({ currentMatchId: matchId, isPlaying: false, isReady: true }); 
 
     UI.showOverlay('match-room');
     UI.updateMatchRoomView(newMatch, room.presence, room.clientId);
@@ -197,10 +203,11 @@ function joinMatch(matchId) {
     const update = { matches: { [matchId]: { playerSlots: playerUpdate } } };
     room.updateRoomState(update);
 
-    room.updatePresence({ currentMatchId: matchId, isPlaying: true, isReady: false }); 
+    room.updatePresence({ currentMatchId: matchId, isPlaying: false, isReady: false }); 
 
     UI.showOverlay('match-room');
-    UI.updateMatchRoomView(currentMatch, room.presence, room.clientId);
+    const updatedMatchData = { ...currentMatch, playerSlots: {...currentMatch.playerSlots, ...playerUpdate} };
+    UI.updateMatchRoomView(updatedMatchData, room.presence, room.clientId);
 }
 
 function spectateMatch(matchId) {
@@ -231,7 +238,8 @@ function spectateMatch(matchId) {
         prepareSpectatorMode(currentMatch, room); 
     } else {
         UI.showOverlay('match-room');
-        UI.updateMatchRoomView(currentMatch, room.presence, room.clientId);
+        const updatedMatchData = { ...currentMatch, spectatorSlots: {...currentMatch.spectatorSlots, ...spectatorUpdate} };
+        UI.updateMatchRoomView(updatedMatchData, room.presence, room.clientId);
     }
 }
 
@@ -255,22 +263,16 @@ function leaveCurrentMatch(reason = "User left") {
         const isSpectator = !!currentMatch.spectatorSlots?.[room.clientId];
         let matchUpdate = null;
 
-        if (isPlayer) {
-            matchUpdate = { playerSlots: { [room.clientId]: null } }; 
-        } else if (isSpectator) {
-            matchUpdate = { spectatorSlots: { [room.clientId]: null } };
-        }
-
-        let fullUpdate = {};
         if (currentMatch.hostId === room.clientId) {
-            console.log("Host is leaving match. Deleting match state.");
-            fullUpdate = { matches: { [matchId]: null } };
-        } else if (matchUpdate) {
-            fullUpdate = { matches: { [matchId]: matchUpdate } };
+            matchUpdate = { [matchId]: null }; 
+        } else if (isPlayer) {
+            matchUpdate = { [matchId]: { playerSlots: { [room.clientId]: null } } }; 
+        } else if (isSpectator) {
+            matchUpdate = { [matchId]: { spectatorSlots: { [room.clientId]: null } } };
         }
 
-        if (Object.keys(fullUpdate).length > 0) {
-            room.updateRoomState(fullUpdate);
+        if (matchUpdate) {
+            room.updateRoomState({ matches: matchUpdate });
         }
     }
     state.currentMatchId = null; 
@@ -292,30 +294,39 @@ function hostStartMatch() {
     const matchId = state.currentMatchId;
     const currentMatch = room.roomState?.matches?.[matchId];
 
-    if (!currentMatch || !currentMatch.songUrl || currentMatch.status !== 'lobby') {
-        console.error("Cannot start match: Invalid state or no song.");
-        alert("Cannot start match. Ensure a song is uploaded and the match is in the lobby.");
+    if (!currentMatch || currentMatch.status !== 'lobby') {
+        console.error("Cannot start match: Invalid state (not lobby?).");
+        alert("Cannot start match. Match must be in lobby status.");
         return;
     }
+    if (!currentMatch.songUrl) {
+         console.error("Cannot start match: No song selected.");
+         alert("Cannot start match. Upload a song first.");
+         return;
+    }
+
+    const patternsValid = currentMatch.settings?.enabledPatterns?.length > 0;
+    if (!patternsValid) {
+        console.error("Cannot start match: No patterns selected in match settings.");
+        alert("Cannot start match: Select at least one bullet pattern.");
+        UI.validatePatternSelection(true); 
+        return;
+    }
+
     const presenceData = room.presence;
     const playerSlots = currentMatch.playerSlots || {};
     let allReady = true;
     for (const pId in playerSlots) {
-        if (pId !== room.clientId && !presenceData[pId]?.isReady) {
-            allReady = false;
-            break;
+        if (pId !== room.clientId) { 
+             if (presenceData[pId] && !presenceData[pId]?.isReady) {
+                allReady = false;
+                break;
+            }
         }
     }
     if (!allReady) {
         console.error("Cannot start match: Not all players are ready.");
         alert("Cannot start match: Waiting for all players to be ready.");
-        return;
-    }
-
-    const patternsValid = UI.validatePatternSelection(true);
-    if (!patternsValid) {
-        console.error("Cannot start match: No patterns selected.");
-        alert("Cannot start match: Select at least one bullet pattern.");
         return;
     }
 
@@ -327,15 +338,13 @@ function hostStartMatch() {
         status: 'playing',
         seed: seed,
         currentSongTime: 0, 
-        settings: currentMatch.settings, 
     };
 
     room.updateRoomState({ matches: { [matchId]: matchUpdate } });
-
 }
 
 function handleMatchUpdate(matchData) {
-    if (!room || !room.clientId) return;
+    if (!room || !room.clientId || !matchData || !matchData.id) return;
 
     const myPresence = room.presence[room.clientId];
     const myMatchId = myPresence?.currentMatchId;
@@ -343,7 +352,7 @@ function handleMatchUpdate(matchData) {
     if (matchData.id !== myMatchId) return;
 
     const previousStatus = state.currentMatchStatus; 
-    state.currentMatchStatus = matchData.status;
+    state.currentMatchStatus = matchData.status; 
 
     if (UI.uiElements.matchRoomOverlay?.style.display === 'flex') {
         UI.updateMatchRoomView(matchData, room.presence, room.clientId);
@@ -359,29 +368,38 @@ function handleMatchUpdate(matchData) {
         } else if (isSpectator) {
             prepareSpectatorMode(matchData, room); 
         } else {
-            console.warn("Match started, but I'm not a player or spectator?");
+            console.warn("Match started, but client is neither player nor spectator?");
             leaveCurrentMatch("Not in started match");
-            stopGame("Back to Lobby");
+            UI.showOverlay('multiplayer-lobby', "Error joining match.");
         }
 
     } else if (matchData.status === 'finished' && previousStatus !== 'finished') {
         console.log(`Match ${matchData.id} finished!`);
         if (state.gameRunning) {
             stopGame("Match Finished"); 
+        } else {
+            UI.updateMatchStatus("Match Finished");
         }
     } else if (matchData.status === 'lobby' && previousStatus === 'playing') {
         console.log(`Match ${matchData.id} returned to lobby.`);
         if (state.gameRunning) {
-            stopGame("Match Reset");
+            stopGame("Match Reset"); 
         }
         UI.showOverlay('match-room');
-        UI.updateMatchRoomView(matchData, room.presence, room.clientId);
+        UI.updateMatchRoomView(matchData, room.presence, room.clientId); 
     }
 
     if (matchData.settings) {
-        state.settings = { ...matchData.settings }; 
-        state.maxHealth = state.settings.startHealth;
-        if (!state.gameRunning) state.playerHealth = state.maxHealth;
+        if (JSON.stringify(state.settings) !== JSON.stringify(matchData.settings)) {
+            console.log("Match settings updated:", matchData.settings);
+            state.settings = { ...matchData.settings };
+            state.maxHealth = state.settings.startHealth;
+            if (!state.gameRunning) state.playerHealth = state.maxHealth;
+            if (UI.uiElements.matchRoomOverlay?.style.display === 'flex') {
+                UI.syncMatchSettingsUI(state.settings);
+                if (state.isHost) UI.checkHostCanStart();
+            }
+        }
     }
 }
 
@@ -418,20 +436,25 @@ window.addEventListener('ui-song-uploaded', (event) => {
         console.log(`Updating match ${state.currentMatchId} with song: ${name}`);
         const update = { matches: { [state.currentMatchId]: { songUrl: url, songName: name } } };
         room.updateRoomState(update);
+        UI.checkHostCanStart();
     }
 });
 
 window.addEventListener('ui-setting-changed', (event) => {
     if (state.isHost && state.currentMatchId && room) {
         const { setting, value } = event.detail;
-        console.log(`Updating match ${state.currentMatchId} setting: ${setting} = ${value}`);
+        console.log(`Host updating match ${state.currentMatchId} setting: ${setting} =`, value);
         const settingUpdate = { [setting]: value };
         const update = { matches: { [state.currentMatchId]: { settings: settingUpdate } } };
         room.updateRoomState(update);
         state.settings[setting] = value;
         if (setting === 'enabledPatterns') {
             UI.validatePatternSelection(true);
-            UI.checkHostCanStart(); 
+            UI.checkHostCanStart();
+        }
+        if (setting === 'startHealth') {
+            state.maxHealth = value;
+            if (!state.gameRunning) state.playerHealth = state.maxHealth;
         }
     }
 });
