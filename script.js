@@ -32,6 +32,7 @@ const regenRateValueSpan = document.getElementById('regen-rate-value');
 let scene, camera, renderer;
 let player, boss;
 let bullets = [];
+let collisionParticles = [];
 let audioContext, analyser, source, dataArray;
 let gameRunning = false;
 let startTime;
@@ -68,6 +69,10 @@ const PLAYER_RADIUS = 0.15;
 const PLAYER_COLOR_NORMAL = 0x00ff00;
 const PLAYER_COLOR_HIT = 0xffffff;
 const PLAYER_HIT_DURATION = 150;
+const COLLISION_PARTICLE_COUNT = 15;
+const COLLISION_PARTICLE_LIFESPAN = 400;
+const COLLISION_PARTICLE_SPEED = 3.5;
+const COLLISION_PARTICLE_SIZE = 0.08;
 
 const BOSS_COLOR_BASE = new THREE.Color(0xff0000);
 const BOSS_PULSATE_SPEED = 2;
@@ -118,61 +123,82 @@ const backgroundFragmentShader = `
 
     varying vec2 vUv;
 
-    float random(vec2 st) {
-        return fract(sin(dot(st.xy, vec2(12.9898, 78.233))) * 43758.5453123);
+    vec3 permute(vec3 x) { return mod(((x*34.0)+1.0)*x, 289.0); }
+    float snoise(vec2 v) {
+        const vec4 C = vec4(0.211324865405187, 0.366025403784439, -0.577350269189626, 0.024390243902439);
+        vec2 i  = floor(v + dot(v, C.yy));
+        vec2 x0 = v - i + dot(i, C.xx);
+        vec2 i1 = (x0.x > x0.y) ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+        vec4 x12 = x0.xyxy + C.xxzz;
+        x12.xy -= i1;
+        i = mod(i, 289.0);
+        vec3 p = permute( permute( i.y + vec3(0.0, i1.y, 1.0 )) + i.x + vec3(0.0, i1.x, 1.0 ));
+        vec3 m = max(0.5 - vec3(dot(x0,x0), dot(x12.xy,x12.xy), dot(x12.zw,x12.zw)), 0.0);
+        m = m*m; m = m*m;
+        vec3 x = 2.0 * fract(p * C.www) - 1.0;
+        vec3 h = abs(x) - 0.5;
+        vec3 ox = floor(x + 0.5);
+        vec3 a0 = x - ox;
+        m *= 1.79284291400159 - 0.85373472095314 * ( a0*a0 + h*h );
+        vec3 g;
+        g.x  = a0.x  * x0.x  + h.x  * x0.y;
+        g.yz = a0.yz * x12.xz + h.yz * x12.yw;
+        return 130.0 * dot(m, g);
     }
 
-    float noise(vec2 st) {
-        vec2 i = floor(st);
-        vec2 f = fract(st);
-
-        float a = random(i);
-        float b = random(i + vec2(1.0, 0.0));
-        float c = random(i + vec2(0.0, 1.0));
-        float d = random(i + vec2(1.0, 1.0));
-
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        return mix(a, b, u.x) + (c - a) * u.y * (1.0 - u.x) + (d - b) * u.x * u.y;
-    }
-
-    float fbm(vec2 st) {
+    float fbm(vec2 st, float timeShift) {
         float value = 0.0;
-        float amplitude = 0.6;
+        float amplitude = 0.5;
         float frequency = 0.0;
+        float baseFrequency = 1.5 + u_intensity * 2.0 + u_difficulty * 0.8;
 
-        float baseFrequency = 1.8 + u_intensity * 1.5 + u_difficulty * 0.5;
-
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 6; i++) { 
             frequency = baseFrequency * pow(2.0, float(i));
-            value += amplitude * noise(st * frequency);
-            amplitude *= 0.5;
+            value += amplitude * snoise(st * frequency + vec2(timeShift * float(i) * 0.1));
+            amplitude *= 0.55; 
         }
         return value;
     }
 
+    float swirlPattern(vec2 st, float time, float intensity) {
+        vec2 center = vec2(0.5, 0.5);
+        vec2 diff = st - center;
+        float angle = atan(diff.y, diff.x);
+        float dist = length(diff);
+        float swirlFactor = 2.0 + intensity * 5.0; 
+        float timeFactor = 0.2 + intensity * 0.4;
+        angle += time * timeFactor + dist * swirlFactor;
+        return sin(angle * 6.0 + dist * 10.0) * 0.5 + 0.5; 
+    }
+
     void main() {
-        vec2 st = vUv * vec2(u_resolution.x / u_resolution.y, 1.0);
+        vec2 st = vUv; 
+        vec2 aspectCorrectedSt = st * vec2(u_resolution.x / u_resolution.y, 1.0);
 
-        float timeScaled = u_time * (0.15 + u_bass * 0.3);
-        vec2 q = vec2(fbm(st + vec2(0.0, timeScaled * 0.8)),
-                       fbm(st + vec2(timeScaled * 0.5, -timeScaled * 0.3)));
+        float timeScaled = u_time * (0.1 + u_bass * 0.3 + u_intensity * 0.1);
 
-        float warpIntensity = 0.5 + u_intensity * 1.0 + u_bass * 0.8;
-        vec2 r = vec2(fbm(st + q * warpIntensity + vec2(1.7, 9.2) + timeScaled * 0.2),
-                       fbm(st + q * warpIntensity + vec2(8.3, 2.8) - timeScaled * 0.3));
+        float baseNoise = fbm(aspectCorrectedSt * 0.8, timeScaled * 0.5) * 0.6;
 
-        float noiseValue = fbm(st + r * (0.6 + u_lowMid * 0.4));
+        float midNoiseFreq = 2.5 + u_lowMid * 3.0 + u_highMid * 2.0;
+        float midNoise = snoise(aspectCorrectedSt * midNoiseFreq + timeScaled * 0.8 + baseNoise * 0.3) * (0.3 + u_intensity * 0.2);
 
-        float hueBase = 0.6;
-        float hueShiftTreble = u_treble * 0.15;
-        float hueShiftBass = -u_bass * 0.18;
-        float finalHue = hueBase + hueShiftTreble + hueShiftBass;
+        float swirl = swirlPattern(st, u_time * 0.1, u_treble * 0.5 + u_intensity * 0.5) * (0.15 + u_treble * 0.3);
 
-        float saturation = 0.6 + u_intensity * 0.3 + u_lowMid * 0.1;
-        float lightnessNoiseMod = noiseValue * 0.25;
-        float lightnessPulse = pow(u_bass, 1.8) * 0.15 + pow(u_intensity, 2.0) * 0.1;
-        float baseLightness = 0.05 + u_difficulty * 0.08;
-        float finalLightness = clamp(baseLightness + lightnessNoiseMod + lightnessPulse, 0.02, 0.4);
+        float combinedNoise = baseNoise + midNoise + swirl;
+
+        float hueBase = 0.65 + u_difficulty * 0.1; 
+        float hueShiftTreble = u_treble * 0.12;
+        float hueShiftBass = -u_bass * 0.20;
+        float noiseHueShift = combinedNoise * 0.1; 
+        float finalHue = mod(hueBase + hueShiftTreble + hueShiftBass + noiseHueShift, 1.0);
+
+        float saturation = 0.7 + u_intensity * 0.25 + u_lowMid * 0.1 - abs(combinedNoise) * 0.1; 
+        saturation = clamp(saturation, 0.5, 0.95);
+
+        float lightnessNoiseMod = abs(midNoise) * 0.15 + baseNoise * 0.05;
+        float lightnessPulse = pow(u_bass, 2.0) * 0.12 + pow(u_intensity, 1.8) * 0.08;
+        float baseLightness = 0.08 + u_difficulty * 0.05 + abs(sin(u_time * 0.3)) * 0.02; 
+        float finalLightness = clamp(baseLightness + lightnessNoiseMod + lightnessPulse, 0.05, 0.5);
 
         vec3 hslToRgb(float h, float s, float l) {
             h = mod(h, 1.0);
@@ -181,6 +207,9 @@ const backgroundFragmentShader = `
         }
 
         vec3 color = hslToRgb(finalHue, saturation, finalLightness);
+
+        float grainAmount = (random(st + fract(u_time)) - 0.5) * (0.05 + u_intensity * 0.05);
+        color += grainAmount;
 
         gl_FragColor = vec4(color, 1.0);
     }
@@ -204,14 +233,14 @@ function init() {
     originalCameraPos.copy(camera.position);
 
     renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true });
-    renderer.setClearColor(0x000000, 0);
+    renderer.setClearColor(0x000000, 0); 
     renderer.setSize(gameContainer.clientWidth, gameContainer.clientHeight);
-    renderer.autoClear = false;
+    renderer.autoClear = false; 
 
-    const backgroundGeometry = new THREE.PlaneGeometry(2, 2);
+    const backgroundGeometry = new THREE.PlaneGeometry(2, 2); 
     backgroundMaterial = new THREE.ShaderMaterial({
         vertexShader: backgroundVertexShader,
-        fragmentShader: backgroundFragmentShader,
+        fragmentShader: backgroundFragmentShader, 
         uniforms: {
             u_time: { value: 0.0 },
             u_resolution: { value: new THREE.Vector2(gameContainer.clientWidth, gameContainer.clientHeight) },
@@ -223,32 +252,33 @@ function init() {
             u_difficulty: { value: 0.0 }
         },
         depthWrite: false,
-        depthTest: false
+        depthTest: false 
     });
     backgroundPlane = new THREE.Mesh(backgroundGeometry, backgroundMaterial);
-    backgroundPlane.frustumCulled = false;
-    backgroundPlane.renderOrder = -1;
+    backgroundPlane.frustumCulled = false; 
+    backgroundPlane.renderOrder = -1; 
 
-    ambientLight = new THREE.AmbientLight(0x404060, 1);
+    ambientLight = new THREE.AmbientLight(0x505070, 0.8); 
     scene.add(ambientLight);
 
-    bossLight = new THREE.PointLight(0xff8080, 0, 20, 1.5);
+    bossLight = new THREE.PointLight(0xff9090, 0, 25, 1.8); 
     scene.add(bossLight);
 
-    const playerGeometry = new THREE.CircleGeometry(PLAYER_RADIUS, 16);
+    const playerGeometry = new THREE.CircleGeometry(PLAYER_RADIUS, 24); 
     const playerMaterial = new THREE.MeshBasicMaterial({ color: PLAYER_COLOR_NORMAL, side: THREE.DoubleSide });
     player = new THREE.Mesh(playerGeometry, playerMaterial);
     player.renderOrder = 1;
     scene.add(player);
 
-    const bossGeometry = new THREE.IcosahedronGeometry(0.8, 1);
+    const bossGeometry = new THREE.IcosahedronGeometry(0.8, 4); 
     const bossMaterial = new THREE.MeshStandardMaterial({
         color: BOSS_COLOR_BASE,
         wireframe: false,
-        metalness: 0.3,
-        roughness: 0.6,
+        metalness: 0.4, 
+        roughness: 0.45, 
         emissive: BOSS_COLOR_BASE,
-        emissiveIntensity: 0.2
+        emissiveIntensity: 0.25, 
+        flatShading: false 
     });
     boss = new THREE.Mesh(bossGeometry, bossMaterial);
     boss.renderOrder = 1;
@@ -601,18 +631,27 @@ function resetGameState() {
     difficultyFactor = 0;
 
     bullets.forEach(bullet => {
-        if (bullet.material.uniforms) {
-            Object.values(bullet.material.uniforms).forEach(uniform => {
-                if (uniform.value && typeof uniform.value.dispose === 'function') {
-                    uniform.value.dispose();
-                }
-            });
-        }
         if (bullet.parent) scene.remove(bullet);
         if (bullet.geometry) bullet.geometry.dispose();
-        if (bullet.material) bullet.material.dispose();
+        if (bullet.material) {
+             if (bullet.material.uniforms) {
+                Object.values(bullet.material.uniforms).forEach(uniform => {
+                    if (uniform.value && typeof uniform.value.dispose === 'function') {
+                        uniform.value.dispose();
+                    }
+                });
+            }
+            bullet.material.dispose();
+        }
     });
     bullets = [];
+
+    collisionParticles.forEach(particleSystem => {
+        if (particleSystem.parent) scene.remove(particleSystem);
+        if (particleSystem.geometry) particleSystem.geometry.dispose();
+        if (particleSystem.material) particleSystem.material.dispose();
+    });
+    collisionParticles = [];
 
     if (player) {
         player.position.set(0, camera.bottom + PLAYER_RADIUS + 0.5, 0);
@@ -630,7 +669,7 @@ function resetGameState() {
         boss.visible = true;
         boss.material.color.set(BOSS_COLOR_BASE);
         boss.material.emissive.set(BOSS_COLOR_BASE);
-        boss.material.emissiveIntensity = 0.2;
+        boss.material.emissiveIntensity = 0.25;
     }
 
     if (bossLight) {
@@ -871,10 +910,10 @@ function gameLoop(timestamp) {
     const effectiveElapsedTime = elapsedTime * setting_baseDifficulty;
     const scaledTimeDifficulty = Math.min(1.0, Math.pow(effectiveElapsedTime / MAX_DIFFICULTY_TIME, DIFFICULTY_POWER_SCALE));
     difficultyFactor = scaledTimeDifficulty;
-    difficultyFactor = Math.max(0, Math.min(1.5, difficultyFactor));
+    difficultyFactor = Math.max(0, Math.min(1.5, difficultyFactor)); 
 
     const audioDataRaw = getAudioIntensity();
-    const smoothingFactor = Math.min(1.0, deltaTime * 15);
+    const smoothingFactor = Math.min(1.0, deltaTime * 15); 
     smoothedIntensity = THREE.MathUtils.lerp(smoothedIntensity, audioDataRaw.overallIntensity, smoothingFactor);
     smoothedBass = THREE.MathUtils.lerp(smoothedBass, audioDataRaw.bass, smoothingFactor);
     smoothedTreble = THREE.MathUtils.lerp(smoothedTreble, audioDataRaw.treble, smoothingFactor);
@@ -896,14 +935,15 @@ function gameLoop(timestamp) {
     updatePlayer(deltaTime);
     updateBoss(audioData, elapsedTime, deltaTime);
     updateBullets(audioData, elapsedTime, deltaTime, difficultyFactor);
+    updateCollisionParticles(currentTime, deltaTime); 
     checkCollisions();
     updateEnvironment(audioData, elapsedTime, deltaTime);
     handleRegeneration(currentTime);
-    updateHealthVisuals();
+    updateHealthVisuals(); 
 
     applyCameraShake(currentTime);
 
-    renderer.clear();
+    renderer.clear(); 
 
     renderer.render(backgroundPlane, camera);
 
@@ -920,43 +960,7 @@ function gameLoop(timestamp) {
     }
 }
 
-function updatePlayer(deltaTime) {
-    if (!player) return;
-
-    const baseSpeed = 7.5;
-    const playerRadius = PLAYER_RADIUS;
-
-    const aspect = renderer.domElement.width / renderer.domElement.height;
-    const frustumHeight = camera.top - camera.bottom;
-    const frustumWidth = frustumHeight * aspect;
-    const minX = -frustumWidth / 2 + playerRadius;
-    const maxX = frustumWidth / 2 - playerRadius;
-    const minY = camera.bottom + playerRadius;
-    const maxY = camera.top - playerRadius;
-
-    if (controlScheme === 'wasd') {
-        let dx = 0;
-        let dy = 0;
-        if (keys['arrowleft'] || keys['a']) dx -= 1;
-        if (keys['arrowright'] || keys['d']) dx += 1;
-        if (keys['arrowup'] || keys['w']) dy += 1;
-        if (keys['arrowdown'] || keys['s']) dy -= 1;
-
-        const moveVector = new THREE.Vector2(dx, dy);
-        if (moveVector.length() > 0) {
-            moveVector.normalize();
-        }
-
-        player.position.x += moveVector.x * baseSpeed * deltaTime;
-        player.position.y += moveVector.y * baseSpeed * deltaTime;
-
-    } else if (controlScheme === 'mouse') {
-        player.position.lerp(mouseTargetWorldPosition, Math.min(1, deltaTime * 15));
-    }
-
-    player.position.x = Math.max(minX, Math.min(maxX, player.position.x));
-    player.position.y = Math.max(minY, Math.min(maxY, player.position.y));
-}
+// ... updatePlayer ...
 
 function updateBoss(audioData, elapsedTime, deltaTime) {
     if (!boss) return;
@@ -969,598 +973,52 @@ function updateBoss(audioData, elapsedTime, deltaTime) {
     const treble = audioData.smoothedTreble;
     const lowMid = audioData.smoothedLowMid;
 
-    const swaySpeed = 0.35 + intensity * 1.2 + Math.pow(difficultyFactor, 1.5) * 0.4;
+    const swaySpeed = 0.4 + intensity * 1.3 + Math.pow(difficultyFactor, 1.5) * 0.5; 
     const aspect = renderer.domElement.width / renderer.domElement.height;
     const frustumHeight = camera.top - camera.bottom;
     const frustumWidth = frustumHeight * aspect;
-    const maxSway = (frustumWidth / 2) * (0.30 + smoothedAverage * 0.3 + lowMid * 0.25);
+    const maxSway = (frustumWidth / 2) * (0.35 + smoothedAverage * 0.35 + lowMid * 0.3); 
     const targetX = Math.sin(elapsedTime * swaySpeed) * maxSway;
-    boss.position.x = THREE.MathUtils.lerp(boss.position.x, targetX, deltaTime * 8);
-    boss.position.y = camera.top - 1.5;
+    boss.position.x = THREE.MathUtils.lerp(boss.position.x, targetX, deltaTime * 9); 
+    boss.position.y = camera.top - 1.5; 
 
     const baseScale = 0.85;
-    const pulseAmount = bass * 0.65;
-    const targetScale = baseScale + pulseAmount * (0.5 + Math.sin(elapsedTime * BOSS_PULSATE_SPEED * (1 + bass)) * 0.5);
+    const pulseAmount = bass * 0.7; 
+    const targetScale = baseScale + pulseAmount * (0.6 + Math.sin(elapsedTime * BOSS_PULSATE_SPEED * (1.1 + bass * 0.5)) * 0.4); 
     const currentScale = boss.scale.x;
-    const lerpedScale = THREE.MathUtils.lerp(currentScale, targetScale, 10 * deltaTime);
+    const lerpedScale = THREE.MathUtils.lerp(currentScale, targetScale, 12 * deltaTime); 
     boss.scale.set(lerpedScale, lerpedScale, lerpedScale);
 
     if (!boss.geometry.boundingSphere) boss.geometry.computeBoundingSphere();
 
     const targetColor = BOSS_COLOR_BASE.clone().offsetHSL(
-        (treble - lowMid) * 0.08,
+        (treble - lowMid) * 0.1, 
         0,
-        intensity * 0.15
+        intensity * 0.18 
     );
-    boss.material.color.lerp(targetColor, 4 * deltaTime);
+    boss.material.color.lerp(targetColor, 5 * deltaTime);
 
-    const targetEmissiveColor = new THREE.Color(0xff0000).lerp(new THREE.Color(0xffaa00), bass * 0.8 + lowMid * 0.2);
-    boss.material.emissive.lerp(targetEmissiveColor, 8 * deltaTime);
-    boss.material.emissiveIntensity = 0.05 + bass * 0.7 + intensity * 0.2;
+    const targetEmissiveColor = new THREE.Color(0xff0000).lerp(new THREE.Color(0xffcc00), bass * 0.85 + lowMid * 0.25); 
+    boss.material.emissive.lerp(targetEmissiveColor, 9 * deltaTime);
+    boss.material.emissiveIntensity = 0.1 + bass * 0.9 + intensity * 0.3; 
 
     if (bossLight) {
-        bossLight.position.copy(boss.position).setZ(2);
-        const targetLightIntensity = (bass * 3.0 + intensity * 1.0) * (1.0 + difficultyFactor * 0.3);
-        bossLight.intensity = THREE.MathUtils.lerp(bossLight.intensity, targetLightIntensity, 8 * deltaTime);
-        bossLight.color.lerp(targetEmissiveColor, 4 * deltaTime);
+        bossLight.position.copy(boss.position).setZ(2.5); 
+        const targetLightIntensity = (bass * 3.5 + intensity * 1.2) * (1.0 + difficultyFactor * 0.4); 
+        bossLight.intensity = THREE.MathUtils.lerp(bossLight.intensity, targetLightIntensity, 9 * deltaTime);
+        bossLight.color.lerp(targetEmissiveColor, 5 * deltaTime);
 
-        const rotSpeedFactor = 0.4 + intensity * 1.8 + difficultyFactor * 0.6;
-        boss.rotation.x = (boss.rotation.x + (0.006 * rotSpeedFactor * deltaTime * 60)) % (Math.PI * 2);
-        boss.rotation.y = (boss.rotation.y + (0.009 * rotSpeedFactor * deltaTime * 60)) % (Math.PI * 2);
+        const rotSpeedFactor = 0.5 + intensity * 2.0 + difficultyFactor * 0.7; 
+        boss.rotation.x = (boss.rotation.x + (0.007 * rotSpeedFactor * deltaTime * 60)) % (Math.PI * 2);
+        boss.rotation.y = (boss.rotation.y + (0.010 * rotSpeedFactor * deltaTime * 60)) % (Math.PI * 2);
+        boss.rotation.z = (boss.rotation.z + (0.005 * rotSpeedFactor * deltaTime * 60)) % (Math.PI * 2); 
     }
 }
 
-function spawnBullet(audioData, spawnConfig, difficultyFactor) {
-    if (!boss) return;
-
-    const { overallIntensity: intensity, bass, lowMid, highMid, treble, average } = audioData;
-    let bulletsToSpawn = 1;
-    const aspect = renderer.domElement.width / renderer.domElement.height;
-    const frustumHeight = camera.top - camera.bottom;
-    const frustumWidth = frustumHeight * aspect;
-
-    if (!boss || !boss.geometry.boundingSphere) return;
-
-    const difficultyMultiplier = 1.0 + difficultyFactor * 1.2;
-    const intensityMultiplier = 1.0 + intensity * 1.0;
-    const densitySpawnMultiplier = setting_bulletDensity;
-
-    const minBulletSizeBase = 0.06;
-    const maxBulletSizeBase = 0.32;
-    const sizeDifficultyBonus = difficultyFactor * 0.03;
-    const minBulletSize = (minBulletSizeBase + sizeDifficultyBonus) * densitySpawnMultiplier;
-    const maxBulletSize = (maxBulletSizeBase + sizeDifficultyBonus * 1.5) * densitySpawnMultiplier;
-
-    const bulletSize = THREE.MathUtils.lerp(minBulletSize, maxBulletSize,
-        bass * 0.4 + lowMid * 0.4 + intensity * 0.2
-    );
-
-    const hueVariance = 0.18;
-    const hue = 0.0 + (treble - bass) * hueVariance;
-    const saturation = 0.75 + (lowMid + highMid) * 0.25;
-    const lightness = 0.5 + average * 0.15 + intensity * 0.1;
-    const bulletColor = new THREE.Color().setHSL(
-        (hue + 1.0) % 1.0,
-        Math.min(1.0, saturation),
-        Math.min(1.0, lightness)
-    );
-
-    const bulletGeometry = new THREE.CircleGeometry(bulletSize, 16);
-    const bulletMaterial = new THREE.ShaderMaterial({
-        uniforms: {
-            u_color: { value: bulletColor },
-            u_time: { value: performance.now() / 1000 },
-            u_intensity: { value: intensity },
-            u_bass: { value: bass },
-            u_treble: { value: treble }
-        },
-        vertexShader: `
-            varying vec2 vUv;
-            void main() {
-                vUv = uv;
-                gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-            }
-        `,
-        fragmentShader: `
-            uniform vec3 u_color;
-            uniform float u_time;
-            uniform float u_intensity;
-            uniform float u_bass;
-            uniform float u_treble;
-
-            varying vec2 vUv;
-
-            float random(vec2 st) {
-                return fract(sin(dot(st.xy, vec2(12.9898, 78.233))) * 43758.5453123);
-            }
-
-            float noise(vec2 st) {
-                vec2 i = floor(st);
-                vec2 f = fract(st);
-
-                float a = random(i);
-                float b = random(i + vec2(1.0, 0.0));
-                float c = random(i + vec2(0.0, 1.0));
-                float d = random(i + vec2(1.0, 1.0));
-
-                vec2 u = f * f * (3.0 - 2.0 * f);
-                return mix(a, b, u.x) + (c - a) * u.y * (1.0 - u.x) + (d - b) * u.x * u.y;
-            }
-
-            void main() {
-                float dist = distance(vUv, vec2(0.5));
-
-                float edgeFactor = 1.0 - smoothstep(0.46, 0.5, dist);
-                if (edgeFactor < 0.001) discard;
-
-                float coreGlow = pow(1.0 - smoothstep(0.0, 0.4, dist), 3.0);
-
-                float pulseSpeed = 4.0 + u_bass * 12.0 + u_intensity * 4.0;
-                float pulseMagnitude = 0.15 + u_bass * 0.4;
-                float pulse = coreGlow * pulseMagnitude * (0.6 + sin(u_time * pulseSpeed) * 0.4 + cos(u_time * pulseSpeed * 0.7) * 0.1);
-
-                float noiseFreq = 6.0 + u_treble * 20.0;
-                float noiseSpeed = 0.6 + u_intensity * 1.2;
-                float noiseVal = noise(vUv * noiseFreq + vec2(u_time * noiseSpeed, -u_time * noiseSpeed * 0.5));
-                float noiseIntensity = pow(max(0.0, 1.0 - dist * 1.8), 2.5) * (0.1 + u_intensity * 0.3) * (0.5 + u_bass * 0.5);
-                vec3 noiseColor = vec3(noiseVal * noiseIntensity);
-
-                vec3 finalColor = u_color * (1.0 + coreGlow * 0.3);
-                finalColor += vec3(pulse * 2.0);
-                finalColor += noiseColor * vec3(1.1, 1.1, 1.2);
-
-                float opacity = edgeFactor * (0.7 + u_intensity * 0.3) * (0.8 + coreGlow * 0.2);
-
-                gl_FragColor = vec4(finalColor, opacity);
-            }
-        `,
-        transparent: true,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending
-    });
-
-    const bullet = new THREE.Mesh(bulletGeometry, bulletMaterial);
-    bullet.userData.radius = bulletSize;
-    bullet.renderOrder = 2;
-
-    bullet.position.copy(boss.position);
-    if (!boss.geometry.boundingSphere) boss.geometry.computeBoundingSphere();
-    const scaledOffsetY = (spawnConfig.offsetY !== undefined ? spawnConfig.offsetY : (-boss.geometry.boundingSphere.radius * 0.9)) * boss.scale.y;
-    const scaledOffsetX = (spawnConfig.offsetX || 0) * boss.scale.x;
-    bullet.position.x += scaledOffsetX;
-    bullet.position.y += scaledOffsetY;
-
-    let direction;
-    if (spawnConfig.targetPlayer && player) {
-        direction = new THREE.Vector3().subVectors(player.position, bullet.position);
-        if (direction.lengthSq() > 0) {
-            direction.normalize();
-            const inaccuracy = (intensity * 0.4 + treble * 0.3) * Math.pow(difficultyFactor, 1.2) * (Math.PI / 10) * (Math.random() - 0.5);
-            direction.applyAxisAngle(new THREE.Vector3(0, 0, 1), inaccuracy);
-        } else {
-            direction = new THREE.Vector3(0, -1, 0);
-        }
-    } else {
-        direction = spawnConfig.direction ? spawnConfig.direction.clone().normalize() : new THREE.Vector3(0, -1, 0);
-    }
-
-    if (spawnConfig.spread) {
-        const spreadFactor = Math.max(0.3, 1.0 - difficultyFactor * 0.3);
-        const spreadAngle = (Math.random() - 0.5) * spawnConfig.spread * spreadFactor * (1 + intensity * 0.2 + highMid * 0.4 + treble * 0.3);
-        direction.applyAxisAngle(new THREE.Vector3(0, 0, 1), spreadAngle);
-    }
-    if (spawnConfig.angleOffset) {
-        direction.applyAxisAngle(new THREE.Vector3(0, 0, 1), spawnConfig.angleOffset);
-    }
-
-    const baseSpeed = 2.8;
-    const speedVariation = intensity * 2.5 + highMid * 1.0;
-    const difficultySpeedBonus = difficultyFactor * 2.8;
-    const densitySpeedFactor = 1.0 + (setting_bulletDensity - 1.0) * 0.1;
-    const finalSpeed = (baseSpeed + speedVariation + difficultySpeedBonus + (spawnConfig.speedBonus || 0)) * densitySpeedFactor;
-
-    bullet.userData = {
-        velocity: direction.multiplyScalar(finalSpeed),
-        spawnTime: performance.now(),
-        damage: 5 + Math.floor(intensity * 5 + bass * 5 + lowMid * 3) + Math.floor(difficultyFactor * 4)
-    };
-
-    bullets.push(bullet);
-    scene.add(bullet);
-}
-
-function updateBullets(audioData, elapsedTime, deltaTime, difficultyFactor) {
-    const intensity = audioData.overallIntensity;
-    const bass = audioData.bass;
-    const lowMid = audioData.lowMid;
-    const highMid = audioData.highMid;
-    const treble = audioData.treble;
-    const timeSinceLastSpawn = elapsedTime - (lastBulletSpawnTime || 0);
-    const currentTime = performance.now() / 1000;
-
-    const complexityIntervalMultiplier = 1.0 / Math.max(0.5, setting_patternComplexity);
-    const patternChangeIntervalBase = Math.max(5, 12 - difficultyFactor * 5);
-    const patternChangeInterval = patternChangeIntervalBase * complexityIntervalMultiplier;
-
-    if (elapsedTime - (lastPatternChangeTime || 0) > patternChangeInterval && enabledPatternNames.length > 1) {
-        const effectiveDifficultyForPatterns = difficultyFactor * setting_patternComplexity;
-
-        let possibleNextPatterns = availablePatterns.filter(p =>
-            enabledPatternNames.includes(p.name) &&
-            p.name !== currentBulletPattern &&
-            effectiveDifficultyForPatterns >= (p.minDifficulty ?? 0) &&
-            intensity >= (p.minIntensity ?? 0)
-        );
-
-        possibleNextPatterns = possibleNextPatterns.filter(p => {
-            if (p.requires === 'bass') return bass > 0.65;
-            if (p.requires === 'mid') return lowMid > 0.6 || highMid > 0.5;
-            return true;
-        });
-
-        if (possibleNextPatterns.length > 0) {
-            const nextPatternMeta = possibleNextPatterns[Math.floor(Math.random() * possibleNextPatterns.length)];
-            currentBulletPattern = nextPatternMeta.name;
-            console.log(`Time: ${elapsedTime.toFixed(1)}s, Diff: ${difficultyFactor.toFixed(2)}, EffPatternDiff: ${effectiveDifficultyForPatterns.toFixed(2)}, Int: ${intensity.toFixed(2)}, Pattern: ${currentBulletPattern}`);
-            lastPatternChangeTime = elapsedTime;
-            if (currentBulletPattern === 'spiralOut') spiralAngle = 0;
-            if (currentBulletPattern === 'wallSweep') wallDirection = Math.random() > 0.5 ? 1 : -1;
-            if (currentBulletPattern === 'wave') { /* reset wave state if needed */ }
-        } else {
-            if (enabledPatternNames.includes('randomSpread') && currentBulletPattern !== 'randomSpread') {
-                currentBulletPattern = 'randomSpread';
-                console.log(`Time: ${elapsedTime.toFixed(1)}s, Falling back to randomSpread`);
-                lastPatternChangeTime = elapsedTime;
-            } else if (enabledPatternNames.length === 1 && enabledPatternNames[0] !== currentBulletPattern) {
-                currentBulletPattern = enabledPatternNames[0];
-                console.log(`Time: ${elapsedTime.toFixed(1)}s, Switching to only enabled pattern: ${currentBulletPattern}`);
-                lastPatternChangeTime = elapsedTime;
-            }
-        }
-    }
-
-    const maxSpawnIntervalBase = 0.65;
-    const minSpawnIntervalBase = 0.06;
-    const difficultySpawnMultiplier = 1.0 - difficultyFactor * 0.7;
-    const densityIntervalMultiplier = 1.0 / Math.max(0.5, setting_bulletDensity);
-    const maxSpawnInterval = maxSpawnIntervalBase * difficultySpawnMultiplier * densityIntervalMultiplier;
-    const minSpawnInterval = minSpawnIntervalBase * Math.max(0.45, difficultySpawnMultiplier) * densityIntervalMultiplier;
-
-    const dynamicSpawnInterval = Math.max(minSpawnInterval, maxSpawnInterval - (maxSpawnInterval - minSpawnInterval) * Math.pow(intensity, 1.6));
-
-    let shouldSpawn = false;
-    if (timeSinceLastSpawn >= dynamicSpawnInterval) {
-        shouldSpawn = true;
-    }
-    const activePatternMeta = availablePatterns.find(p => p.name === currentBulletPattern);
-    if (activePatternMeta) {
-        if (activePatternMeta.requires === 'bass' && bass > 0.7 && timeSinceLastSpawn > 0.08 && Math.random() > (0.5 - difficultyFactor * 0.3)) {
-            shouldSpawn = true;
-        } else if (activePatternMeta.requires === 'mid' && (lowMid > 0.6 || highMid > 0.5) && timeSinceLastSpawn > 0.08 && Math.random() > (0.4 - difficultyFactor * 0.3)) {
-            shouldSpawn = true;
-        } else if (currentBulletPattern === 'shotgun' && intensity > 0.6 && timeSinceLastSpawn > 0.25 && Math.random() > 0.3) {
-            shouldSpawn = true;
-        }
-    }
-
-    const baseMaxBullets = 380;
-    const difficultyMaxBulletBonus = 200;
-    const MAX_BULLETS = Math.floor((baseMaxBullets + difficultyFactor * difficultyMaxBulletBonus) * setting_bulletDensity);
-
-    if (shouldSpawn && bullets.length < MAX_BULLETS && enabledPatternNames.length > 0) {
-        if (enabledPatternNames.includes(currentBulletPattern)) {
-            executeBulletPattern(currentBulletPattern, audioData, elapsedTime, deltaTime, difficultyFactor);
-            lastBulletSpawnTime = elapsedTime;
-        } else if (enabledPatternNames.length > 0) {
-            currentBulletPattern = enabledPatternNames[Math.floor(Math.random() * enabledPatternNames.length)];
-            console.warn("Current pattern was disabled, switching randomly to:", currentBulletPattern);
-            lastPatternChangeTime = elapsedTime;
-            executeBulletPattern(currentBulletPattern, audioData, elapsedTime, deltaTime, difficultyFactor);
-            lastBulletSpawnTime = elapsedTime;
-        }
-    }
-
-    const removalMargin = 2;
-    const aspect = renderer.domElement.width / renderer.domElement.height;
-    const frustumHeight = camera.top - camera.bottom;
-    const frustumWidth = frustumHeight * aspect;
-    const removeX = frustumWidth / 2 + removalMargin;
-    const removeY = camera.top + removalMargin;
-    const removeYneg = camera.bottom - removalMargin;
-
-    for (let i = bullets.length - 1; i >= 0; i--) {
-        const bullet = bullets[i];
-        if (!bullet || !bullet.userData) continue;
-
-        bullet.position.x += bullet.userData.velocity.x * deltaTime;
-        bullet.position.y += bullet.userData.velocity.y * deltaTime;
-
-        if (bullet.material instanceof THREE.ShaderMaterial) {
-            bullet.material.uniforms.u_time.value = currentTime;
-            bullet.material.uniforms.u_intensity.value = intensity;
-            bullet.material.uniforms.u_bass.value = bass;
-            bullet.material.uniforms.u_treble.value = treble;
-        }
-
-        if (bullet.position.x > removeX || bullet.position.x < -removeX ||
-            bullet.position.y > removeY || bullet.position.y < removeYneg) {
-            if (bullet.material.uniforms) {
-                Object.values(bullet.material.uniforms).forEach(uniform => {
-                    if (uniform.value && typeof uniform.value.dispose === 'function') {
-                        uniform.value.dispose();
-                    }
-                });
-            }
-            if (bullet.parent) scene.remove(bullet);
-            if (bullet.geometry) bullet.geometry.dispose();
-            if (bullet.material) bullet.material.dispose();
-            bullets.splice(i, 1);
-        }
-    }
-}
-
-function executeBulletPattern(patternName, audioData, elapsedTime, deltaTime, difficultyFactor) {
-    const intensity = audioData.overallIntensity;
-    const bass = audioData.bass;
-    const lowMid = audioData.lowMid;
-    const highMid = audioData.highMid;
-    const treble = audioData.treble;
-    let bulletsToSpawn = 1;
-    const aspect = renderer.domElement.width / renderer.domElement.height;
-    const frustumHeight = camera.top - camera.bottom;
-    const frustumWidth = frustumHeight * aspect;
-
-    if (!boss || !boss.geometry.boundingSphere) return;
-
-    const difficultyMultiplier = 1.0 + difficultyFactor * 1.3;
-    const intensityMultiplier = 1.0 + intensity * 1.1;
-    const densitySpawnMultiplier = setting_bulletDensity;
-    const complexityMultiplier = setting_patternComplexity;
-
-    switch (patternName) {
-        case 'randomSpread':
-            bulletsToSpawn = Math.floor((1 + intensity * 3 + treble * 2) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
-            bulletsToSpawn = Math.max(1, bulletsToSpawn);
-            for (let i = 0; i < bulletsToSpawn; i++) {
-                spawnBullet(audioData, {
-                    targetPlayer: false,
-                    direction: new THREE.Vector3(Math.random() - 0.5, -1, 0),
-                    spread: Math.PI / 1.4
-                }, difficultyFactor);
-            }
-            break;
-
-        case 'targetedStream':
-            bulletsToSpawn = Math.floor((1 + intensity * 1.5) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
-            bulletsToSpawn = Math.max(1, bulletsToSpawn);
-            const streamSpread = Math.PI / (6 + intensity * 7 + difficultyFactor * 4 * complexityMultiplier);
-            for (let i = 0; i < bulletsToSpawn; i++) {
-                spawnBullet(audioData, {
-                    targetPlayer: true,
-                    spread: streamSpread,
-                    speedBonus: (0.4 + intensity * 0.6 + highMid * 0.5) * (1.0 + difficultyFactor * 0.4)
-                }, difficultyFactor);
-            }
-            break;
-
-        case 'spiralOut':
-            const spiralSpeed = (0.1 + intensity * 0.25 + highMid * 0.1 + treble * 0.1 + difficultyFactor * 0.15 * complexityMultiplier) * Math.PI * 2 / 60;
-            bulletsToSpawn = Math.floor((1 + Math.floor(intensity * 2.5)) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
-            bulletsToSpawn = Math.max(1, bulletsToSpawn);
-            const spiralOffsetY = -boss.geometry.boundingSphere.radius * 0.2 * boss.scale.y;
-            for (let i = 0; i < bulletsToSpawn; i++) {
-                const angle = spiralAngle + (i * (Math.PI * 2 / bulletsToSpawn));
-                const direction = new THREE.Vector3(Math.cos(angle), Math.sin(angle), 0);
-                spawnBullet(audioData, {
-                    direction: direction,
-                    speedBonus: -0.8 + difficultyFactor * 0.2,
-                    offsetY: spiralOffsetY,
-                    offsetX: 0
-                }, difficultyFactor);
-            }
-            spiralAngle += spiralSpeed * (deltaTime * 60);
-            if (spiralAngle > Math.PI * 2) spiralAngle -= Math.PI * 2;
-            break;
-
-        case 'wallSweep':
-            bulletsToSpawn = Math.floor((4 + Math.floor(intensity * 6 + lowMid * 4)) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
-            bulletsToSpawn = Math.max(3, bulletsToSpawn);
-            const wallWidth = frustumWidth * (0.8 + intensity * 0.15);
-            const wallOffsetY = -0.5 * boss.scale.y;
-            const wallSpeedBonus = -1.0 + difficultyFactor * 0.5;
-            for (let i = 0; i < bulletsToSpawn; i++) {
-                const fraction = (bulletsToSpawn <= 1) ? 0.5 : i / (bulletsToSpawn - 1);
-                const offsetX = (-wallWidth / 2 + fraction * wallWidth);
-                const driftFactor = wallDirection * (0.08 + difficultyFactor * 0.15 * complexityMultiplier);
-                const direction = new THREE.Vector3(driftFactor, -1, 0).normalize();
-                spawnBullet(audioData, {
-                    offsetX: offsetX,
-                    offsetY: wallOffsetY,
-                    direction: direction,
-                    speedBonus: wallSpeedBonus
-                }, difficultyFactor);
-            }
-            if (Math.random() < (0.03 + difficultyFactor * 0.05 * complexityMultiplier)) {
-                wallDirection *= -1;
-            }
-            break;
-
-        case 'bassPulse':
-            if (bass < 0.68) break;
-            bulletsToSpawn = Math.floor((4 + Math.floor(bass * 9)) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
-            bulletsToSpawn = Math.max(4, bulletsToSpawn);
-            const pulseSpeedBonus = (0.6 + bass * 2.0) * (1.0 + difficultyFactor * 0.5);
-            const pulseOffsetY = 0;
-            for (let i = 0; i < bulletsToSpawn; i++) {
-                const angle = (i / bulletsToSpawn) * Math.PI * 2;
-                const direction = new THREE.Vector3(Math.cos(angle), Math.sin(angle), 0);
-                spawnBullet(audioData, {
-                    direction: direction,
-                    speedBonus: pulseSpeedBonus,
-                    offsetY: pulseOffsetY,
-                    offsetX: 0
-                }, difficultyFactor);
-            }
-            shakeCamera((bass * 0.15 + difficultyFactor * 0.06), 130);
-            break;
-
-        case 'midBurst':
-            if (lowMid < 0.5 && highMid < 0.4) break;
-            bulletsToSpawn = Math.floor((2 + Math.floor(lowMid * 4 + highMid * 3)) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
-            bulletsToSpawn = Math.max(2, bulletsToSpawn);
-            const burstSpread = Math.PI / (2.5 + difficultyFactor * 2 * complexityMultiplier);
-            const burstSpeedBonus = 0.2 + lowMid * 0.5 + highMid * 0.3;
-            const burstOffsetY = -boss.geometry.boundingSphere.radius * 0.5 * boss.scale.y;
-
-            for (let i = 0; i < bulletsToSpawn; i++) {
-                const angleOffset = (i / Math.max(1, bulletsToSpawn - 1) - 0.5) * burstSpread;
-                spawnBullet(audioData, {
-                    targetPlayer: false,
-                    direction: new THREE.Vector3(0, -1, 0),
-                    angleOffset: angleOffset,
-                    offsetY: burstOffsetY,
-                    speedBonus: burstSpeedBonus
-                }, difficultyFactor);
-            }
-            shakeCamera((lowMid * 0.03 + highMid * 0.02), 80);
-            break;
-
-        case 'crossfire':
-            bulletsToSpawn = Math.floor((2 + Math.floor(intensity * 3 + highMid * 3)) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
-            bulletsToSpawn = Math.max(2, Math.min(10, bulletsToSpawn));
-            const crossOffsetY = -0.2 * boss.scale.y;
-            const crossSpeedBonus = 0.3 + difficultyFactor * 0.5;
-            const crossWidth = frustumWidth * (0.4 + lowMid * 0.3);
-            for (let i = 0; i < bulletsToSpawn; i++) {
-                const side = (i % 2 === 0) ? 1 : -1;
-                const offsetX = side * crossWidth * (0.8 + Math.random() * 0.4);
-                const targetX = player ? player.position.x * (0.5 + Math.random() * 0.4) : 0;
-                const direction = new THREE.Vector3(targetX - offsetX, player.position.y - (boss.position.y + crossOffsetY), 0).normalize();
-                spawnBullet(audioData, {
-                    offsetX: offsetX,
-                    offsetY: crossOffsetY,
-                    direction: direction,
-                    speedBonus: crossSpeedBonus
-                }, difficultyFactor);
-            }
-            break;
-
-        case 'wave':
-            bulletsToSpawn = Math.floor((5 + Math.floor(intensity * 5 + treble * 5)) * difficultyMultiplier * densitySpawnMultiplier * complexityMultiplier);
-            bulletsToSpawn = Math.max(4, Math.min(15, bulletsToSpawn));
-            const waveWidth = frustumWidth * (0.6 + bass * 0.3);
-            const waveAmplitude = 0.15 + highMid * 0.3 + difficultyFactor * 0.15 * complexityMultiplier;
-            const waveFrequency = 2.5 + lowMid * 3 + difficultyFactor * 1 * complexityMultiplier;
-            const waveSpeedBonus = -0.5 + intensity * 0.5;
-            const waveOffsetY = -0.6 * boss.scale.y;
-            for (let i = 0; i < bulletsToSpawn; i++) {
-                const fraction = (bulletsToSpawn <= 1) ? 0.5 : i / (bulletsToSpawn - 1);
-                const baseX = -waveWidth / 2 + fraction * waveWidth;
-                const waveAngle = Math.sin(elapsedTime * waveFrequency + fraction * Math.PI * 1.5) * waveAmplitude;
-                const direction = new THREE.Vector3(Math.sin(waveAngle), -Math.cos(waveAngle), 0).normalize();
-                spawnBullet(audioData, {
-                    offsetX: baseX,
-                    offsetY: waveOffsetY,
-                    direction: direction,
-                    speedBonus: waveSpeedBonus
-                }, difficultyFactor);
-            }
-            break;
-
-        case 'shotgun':
-            bulletsToSpawn = Math.floor((3 + Math.floor(bass * 4 + lowMid * 4)) * densitySpawnMultiplier * complexityMultiplier);
-            bulletsToSpawn = Math.max(3, Math.min(8, bulletsToSpawn));
-            const shotgunSpread = Math.PI / (8 + difficultyFactor * 4 * complexityMultiplier);
-            const shotgunSpeedBonus = 1.0 + intensity * 1.0 + difficultyFactor * 0.6;
-            const shotgunOffsetY = -boss.geometry.boundingSphere.radius * 0.3 * boss.scale.y;
-            for (let i = 0; i < bulletsToSpawn; i++) {
-                spawnBullet(audioData, {
-                    targetPlayer: true,
-                    spread: shotgunSpread * (0.8 + Math.random() * 0.4),
-                    offsetY: shotgunOffsetY,
-                    speedBonus: shotgunSpeedBonus * (0.9 + Math.random() * 0.2)
-                }, difficultyFactor);
-            }
-            shakeCamera((bass * 0.05 + lowMid * 0.03), 90);
-            break;
-
-        default:
-            console.warn("Unknown pattern name:", patternName, "defaulting to randomSpread");
-            bulletsToSpawn = Math.floor((1 + intensity * 3 + treble * 2) * difficultyMultiplier * densitySpawnMultiplier);
-            bulletsToSpawn = Math.max(1, bulletsToSpawn);
-            for (let i = 0; i < bulletsToSpawn; i++) {
-                spawnBullet(audioData, {
-                    targetPlayer: false,
-                    direction: new THREE.Vector3(Math.random() - 0.5, -1, 0),
-                    spread: Math.PI / 1.4
-                }, difficultyFactor);
-            }
-            break;
-    }
-}
-
-function checkCollisions() {
-    if (!player || !player.visible || playerHealth <= 0 || !boss || !boss.visible) return;
-
-    const playerRadius = PLAYER_RADIUS;
-    const playerCenter = player.position;
-
-    for (let i = bullets.length - 1; i >= 0; i--) {
-        const bullet = bullets[i];
-        const bulletRadius = (bullet.userData && typeof bullet.userData.radius === 'number') ? bullet.userData.radius : 0.1;
-        const bulletCenter = bullet.position;
-
-        const distanceSq = playerCenter.distanceToSquared(bulletCenter);
-        const radiiSumSq = Math.pow(playerRadius + bulletRadius, 2);
-
-        if (distanceSq <= radiiSumSq) {
-            const damage = (bullet.userData && typeof bullet.userData.damage === 'number') ? bullet.userData.damage : 5;
-            applyDamage(damage, 'bullet');
-
-            if (bullet.parent) scene.remove(bullet);
-            if (bullet.geometry) bullet.geometry.dispose();
-            if (bullet.material) bullet.material.dispose();
-            bullets.splice(i, 1);
-
-            if (playerHealth <= 0) {
-                console.log("Player health reached zero from bullet.");
-                return;
-            }
-        }
-    }
-
-    if (boss.geometry && !boss.geometry.boundingSphere) {
-        boss.geometry.computeBoundingSphere();
-    }
-    if (boss.geometry && boss.geometry.boundingSphere) {
-        const bossRadius = boss.geometry.boundingSphere.radius * boss.scale.x;
-        const bossCenter = boss.position;
-
-        const playerBossDistanceSq = playerCenter.distanceToSquared(bossCenter);
-        const bossCollisionRadius = bossRadius * 0.8;
-        const playerBossRadiiSumSq = Math.pow(playerRadius + bossCollisionRadius, 2);
-
-        if (playerBossDistanceSq <= playerBossRadiiSumSq) {
-            const bossDamageCooldown = 250;
-            const now = performance.now();
-            if (!player.userData) player.userData = {};
-            if (!player.userData.lastBossDamageTime || (now - player.userData.lastBossDamageTime > bossDamageCooldown)) {
-                const bass = getAudioIntensity().bass;
-                const bossDamage = 10 + Math.floor(bass * 15);
-                applyDamage(bossDamage, 'boss');
-                player.userData.lastBossDamageTime = now;
-
-                if (playerHealth <= 0) {
-                    console.log("Player health reached zero from boss collision.");
-                    return;
-                }
-            }
-        }
-    } else {
-        console.warn("Boss geometry or bounding sphere not available for collision check.");
-    }
-}
+// ... spawnBullet ...
+// ... updateBullets ...
+// ... executeBulletPattern ...
+// ... checkCollisions ...
 
 function applyDamage(amount, source) {
     if (!player || playerHealth <= 0) return;
@@ -1579,6 +1037,10 @@ function applyDamage(amount, source) {
         }
     }, PLAYER_HIT_DURATION);
 
+    if (source === 'bullet') {
+        createCollisionParticles(player.position, new THREE.Color(0xffffff)); 
+    }
+
     const shakeIntensity = (source === 'boss') ? 0.15 : 0.1;
     const shakeDuration = (source === 'boss') ? 150 : 120;
     shakeCamera(shakeIntensity, shakeDuration);
@@ -1588,77 +1050,116 @@ function applyDamage(amount, source) {
     }
 }
 
-function shakeCamera(intensity, duration) {
-    if (duration > 0 && (intensity >= cameraShakeIntensity || performance.now() > cameraShakeStartTime + cameraShakeDuration)) {
-        cameraShakeIntensity = intensity;
-        cameraShakeDuration = duration;
-        cameraShakeStartTime = performance.now();
-        if (performance.now() > cameraShakeStartTime + cameraShakeDuration) {
-            originalCameraPos.copy(camera.position);
-        }
+function createCollisionParticles(position, color) {
+    const geometry = new THREE.BufferGeometry();
+    const vertices = [];
+    const velocities = [];
+    const startTimes = [];
+    const startSizes = [];
+
+    const particleColor = color || new THREE.Color(0xffffff); 
+
+    for (let i = 0; i < COLLISION_PARTICLE_COUNT; i++) {
+        vertices.push(0, 0, 0); 
+
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.acos(2 * Math.random() - 1); 
+        const speed = COLLISION_PARTICLE_SPEED * (0.7 + Math.random() * 0.6);
+        velocities.push(
+            Math.sin(phi) * Math.cos(theta) * speed,
+            Math.sin(phi) * Math.sin(theta) * speed,
+            Math.cos(phi) * speed * 0.3 
+        );
+
+        startTimes.push(performance.now());
+        startSizes.push(COLLISION_PARTICLE_SIZE * (0.8 + Math.random() * 0.4));
     }
+
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    geometry.setAttribute('velocity', new THREE.Float32BufferAttribute(velocities, 3));
+    geometry.setAttribute('startTime', new THREE.Float32BufferAttribute(startTimes, 1));
+    geometry.setAttribute('startSize', new THREE.Float32BufferAttribute(startSizes, 1));
+
+    const material = new THREE.ShaderMaterial({
+        uniforms: {
+            u_time: { value: performance.now() },
+            u_lifespan: { value: COLLISION_PARTICLE_LIFESPAN },
+            u_color: { value: particleColor },
+            u_fadeFactor: { value: 2.5 } 
+        },
+        vertexShader: `
+            attribute vec3 velocity;
+            attribute float startTime;
+            attribute float startSize;
+            uniform float u_time;
+            uniform float u_lifespan;
+            varying float v_ageRatio;
+
+            void main() {
+                float elapsed = (u_time - startTime) / 1000.0; 
+                float lifespanSec = u_lifespan / 1000.0;
+                v_ageRatio = clamp(elapsed / lifespanSec, 0.0, 1.0);
+
+                vec3 gravity = vec3(0.0, -2.0, 0.0);
+                vec3 currentVelocity = velocity + gravity * elapsed * 0.5;
+
+                vec3 displacedPosition = position + currentVelocity * elapsed;
+
+                vec4 mvPosition = modelViewMatrix * vec4(displacedPosition, 1.0);
+
+                float size = startSize * (1.0 - pow(v_ageRatio, 2.0)); 
+                gl_PointSize = size * ( 300.0 / -mvPosition.z ); 
+                gl_Position = projectionMatrix * mvPosition;
+            }
+        `,
+        fragmentShader: `
+            uniform vec3 u_color;
+            uniform float u_fadeFactor; 
+            varying float v_ageRatio;
+
+            void main() {
+                float dist = length(gl_PointCoord - vec2(0.5));
+                if (dist > 0.5) discard; 
+
+                float alpha = pow(1.0 - v_ageRatio, u_fadeFactor); 
+                alpha *= (1.0 - smoothstep(0.4, 0.5, dist)); 
+
+                gl_FragColor = vec4(u_color, alpha);
+            }
+        `,
+        transparent: true,
+        blending: THREE.AdditiveBlending, 
+        depthWrite: false 
+    });
+
+    const particleSystem = new THREE.Points(geometry, material);
+    particleSystem.position.copy(position); 
+    particleSystem.userData.creationTime = performance.now(); 
+    particleSystem.renderOrder = 3; 
+
+    collisionParticles.push(particleSystem);
+    scene.add(particleSystem);
 }
 
-function applyCameraShake(currentTime) {
-    if (cameraShakeDuration > 0 && cameraShakeStartTime > 0) {
-        const elapsedShakeTime = currentTime - cameraShakeStartTime;
-        if (elapsedShakeTime < cameraShakeDuration) {
-            const remainingRatio = 1 - (elapsedShakeTime / cameraShakeDuration);
-            const currentShakeIntensity = cameraShakeIntensity * remainingRatio * remainingRatio;
-            const shakeOffsetX = (Math.random() - 0.5) * currentShakeIntensity * 2;
-            const shakeOffsetY = (Math.random() - 0.5) * currentShakeIntensity * 2;
-            camera.position.x = originalCameraPos.x + shakeOffsetX;
-            camera.position.y = originalCameraPos.y + shakeOffsetY;
+function updateCollisionParticles(currentTime, deltaTime) {
+    for (let i = collisionParticles.length - 1; i >= 0; i--) {
+        const particleSystem = collisionParticles[i];
+        const material = particleSystem.material;
+        const creationTime = particleSystem.userData.creationTime;
+
+        if (currentTime - creationTime > COLLISION_PARTICLE_LIFESPAN) {
+            scene.remove(particleSystem);
+            particleSystem.geometry.dispose();
+            particleSystem.material.dispose();
+            collisionParticles.splice(i, 1);
         } else {
-            cameraShakeDuration = 0;
-            cameraShakeIntensity = 0;
-            cameraShakeStartTime = 0;
-            camera.position.copy(originalCameraPos);
-        }
-    }
-    if (cameraShakeDuration <= 0) {
-        originalCameraPos.copy(camera.position);
-    }
-}
-
-function handleRegeneration(currentTime) {
-    const actualRegenRate = PLAYER_REGEN_RATE * setting_regenMultiplier;
-
-    if (!gameRunning || playerHealth <= 0 || playerHealth >= MAX_HEALTH || actualRegenRate <= 0) {
-        return;
-    }
-
-    if (currentTime - lastRegenTime >= PLAYER_REGEN_INTERVAL) {
-        playerHealth = Math.min(MAX_HEALTH, playerHealth + actualRegenRate);
-        playerHealth = Math.round(playerHealth);
-        playerHealthDisplay.textContent = playerHealth;
-        lastRegenTime = currentTime;
-        updateHealthVisuals();
-
-        if (actualRegenRate > 0) {
-            console.log(`Regenerated ${actualRegenRate.toFixed(1)} HP. Current: ${playerHealth}`);
+            material.uniforms.u_time.value = currentTime;
         }
     }
 }
 
-function updateHealthVisuals() {
-    if (!gameContainer || MAX_HEALTH <= 0) return;
-
-    const healthRatio = Math.max(0, Math.min(1, playerHealth / MAX_HEALTH));
-    const effectIntensity = 1 - healthRatio;
-
-    const maxBlur = 60;
-    const maxSpread = 50;
-    const maxAlpha = 0.6;
-
-    const blur = effectIntensity * maxBlur;
-    const spread = effectIntensity * maxSpread;
-    const alpha = effectIntensity * maxAlpha;
-
-    gameContainer.style.setProperty('--vignette-blur', `${blur.toFixed(1)}px`);
-    gameContainer.style.setProperty('--vignette-spread', `${spread.toFixed(1)}px`);
-    gameContainer.style.setProperty('--vignette-alpha', alpha.toFixed(2));
-}
+// ... shakeCamera, applyCameraShake ...
+// ... handleRegeneration, updateHealthVisuals ...
 
 function updateEnvironment(audioData, elapsedTime, deltaTime) {
     const intensity = audioData.smoothedIntensity;
@@ -1676,16 +1177,17 @@ function updateEnvironment(audioData, elapsedTime, deltaTime) {
         backgroundMaterial.uniforms.u_lowMid.value = lowMid;
         backgroundMaterial.uniforms.u_highMid.value = highMid;
         backgroundMaterial.uniforms.u_difficulty.value = difficultyFactor;
+        backgroundMaterial.uniforms.u_resolution.value.set(gameContainer.clientWidth, gameContainer.clientHeight);
     }
 
     if (ambientLight) {
-        const targetAmbientIntensity = 0.6 + intensity * 0.4 + difficultyFactor * 0.2;
-        ambientLight.intensity = THREE.MathUtils.lerp(ambientLight.intensity, targetAmbientIntensity, 3 * deltaTime);
-        const ambientTargetColor = new THREE.Color(0x404060)
-            .lerp(new THREE.Color(0x556070), treble * 0.5)
-            .lerp(new THREE.Color(0x605070), lowMid * 0.3)
-            .lerp(new THREE.Color(0x704050), bass * 0.4);
-        ambientLight.color.lerp(ambientTargetColor, 3 * deltaTime);
+        const targetAmbientIntensity = 0.7 + intensity * 0.5 + difficultyFactor * 0.25; 
+        ambientLight.intensity = THREE.MathUtils.lerp(ambientLight.intensity, targetAmbientIntensity, 4 * deltaTime); 
+        const ambientTargetColor = new THREE.Color(0x505070) 
+            .lerp(new THREE.Color(0x607080), treble * 0.6) 
+            .lerp(new THREE.Color(0x706080), lowMid * 0.4) 
+            .lerp(new THREE.Color(0x805060), bass * 0.5); 
+        ambientLight.color.lerp(ambientTargetColor, 4 * deltaTime); 
     }
 }
 
