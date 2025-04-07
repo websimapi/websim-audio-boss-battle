@@ -1,263 +1,468 @@
+/* --- Global Styles --- */
+:root {
+    --primary-color: #00eaff; /* Neon cyan */
+    --secondary-color: #ff00ff; /* Neon magenta */
+    --accent-color: #ffff00; /* Neon yellow */
+    --background-dark: #0a0a0f; /* Very dark blue/black */
+    --background-medium: #1a1a2a; /* Dark blue/purple */
+    --background-light: #2a2a4a; /* Lighter blue/purple */
+    --text-light: #f0f0f0;
+    --text-medium: #b0b0c0;
+    --text-dark: #808090;
+    --danger-color: #ff4444;
+    --success-color: #44ff88;
+
+    --font-primary: 'Orbitron', sans-serif; /* Sci-fi/tech font */
+    --font-secondary: 'Roboto', sans-serif; /* Readable sans-serif */
+}
+
 body {
     margin: 0;
-    font-family: sans-serif;
-    background-color: #111;
-    color: #eee;
+    font-family: var(--font-secondary);
+    background-color: var(--background-dark);
+    color: var(--text-light);
     display: flex;
     justify-content: center;
     align-items: center;
     min-height: 100vh;
     overflow: hidden; /* Prevent scrollbars */
+    background: linear-gradient(135deg, var(--background-dark) 0%, #101018 100%);
 }
 
+/* --- Overlay Styles --- */
 #overlay {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    position: fixed; /* Use fixed to cover the whole screen */
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background-color: rgba(10, 10, 15, 0.9); /* Slightly transparent dark bg */
+    backdrop-filter: blur(5px);
+    -webkit-backdrop-filter: blur(5px);
+    z-index: 100; /* Ensure it's on top */
+    padding: 1em;
+    overflow-y: auto; /* Allow scrolling if content overflows */
+}
+
+.overlay-content {
+    background-color: var(--background-medium);
+    border: 1px solid var(--background-light);
+    border-radius: 15px;
+    padding: 2em 2.5em;
+    max-width: 650px; /* Max width for the content box */
+    width: 90%; /* Responsive width */
+    box-shadow: 0 10px 30px rgba(0, 234, 255, 0.15), 0 0 15px rgba(255, 0, 255, 0.1); /* Neon glow effect */
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
     text-align: center;
-    padding: 2em;
-    background-color: rgba(0, 0, 0, 0.8); /* Slightly darker overlay */
+    animation: fadeInOverlay 0.5s ease-out forwards;
+}
+
+@keyframes fadeInOverlay {
+    from { opacity: 0; transform: scale(0.95); }
+    to { opacity: 1; transform: scale(1); }
+}
+
+.game-title {
+    font-family: var(--font-primary);
+    font-weight: 700;
+    font-size: 2.5rem; /* Larger title */
+    margin-bottom: 0.5em;
+    color: var(--primary-color);
+    text-shadow: 0 0 5px var(--primary-color), 0 0 10px var(--primary-color);
+    letter-spacing: 1px;
+}
+
+.status-message {
+    font-size: 1.1rem;
+    color: var(--text-medium);
+    margin-bottom: 2em;
+}
+
+#main-controls {
+    display: flex;
+    gap: 1.2em;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 2em;
+    flex-wrap: wrap; /* Allow wrapping on smaller screens */
+}
+
+/* --- Button Styles --- */
+.button {
+    padding: 12px 25px; /* Slightly larger padding */
+    border: 1px solid transparent; /* Base border */
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 1rem;
+    font-weight: bold;
+    transition: all 0.3s ease;
+    display: inline-flex; /* Align icon and text */
+    align-items: center;
+    gap: 8px; /* Space between icon and text */
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+.button.primary-action {
+    background: linear-gradient(135deg, var(--primary-color), var(--secondary-color));
+    color: var(--background-dark);
+    border: none;
+    box-shadow: 0 4px 15px rgba(0, 234, 255, 0.3), 0 0 5px rgba(255, 0, 255, 0.2);
+}
+
+.button.primary-action:hover:not(:disabled) {
+    background: linear-gradient(135deg, var(--secondary-color), var(--primary-color));
+    transform: translateY(-2px);
+    box-shadow: 0 6px 20px rgba(0, 234, 255, 0.4), 0 0 10px rgba(255, 0, 255, 0.3);
+}
+
+.button.secondary-action {
+    background-color: transparent;
+    color: var(--success-color);
+    border: 1px solid var(--success-color);
+}
+
+.button.secondary-action:hover:not(:disabled) {
+    background-color: rgba(68, 255, 136, 0.1); /* Light success background */
+    transform: translateY(-1px);
+    box-shadow: 0 2px 8px rgba(68, 255, 136, 0.2);
+}
+
+/* Disabled button style */
+button:disabled, .button:disabled {
+    background: var(--background-light);
+    color: var(--text-dark);
+    border-color: var(--text-dark);
+    cursor: not-allowed;
+    box-shadow: none;
+    transform: none;
+}
+button:disabled svg, .button:disabled svg {
+    fill: var(--text-dark);
+}
+
+label[for="audio-upload"].button {
+    background-color: transparent;
+    color: var(--primary-color);
+    border: 1px solid var(--primary-color);
+}
+label[for="audio-upload"].button:hover {
+    background-color: rgba(0, 234, 255, 0.1);
+    transform: translateY(-1px);
+    box-shadow: 0 2px 8px rgba(0, 234, 255, 0.2);
+}
+
+/* Make disabled label look like disabled button */
+label[for="audio-upload"].button[style*="opacity: 0.6"] {
+     background: var(--background-light);
+     color: var(--text-dark);
+     border-color: var(--text-dark);
+     cursor: not-allowed;
+     box-shadow: none;
+     transform: none;
+}
+label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
+    fill: var(--text-dark);
+}
+
+/* --- Loading Indicator --- */
+#loading-message {
+    margin-top: 0; /* Reset margin */
+    display: inline-flex; /* Use inline-flex */
+    align-items: center;
+    gap: 8px;
+    color: var(--text-medium);
+    font-size: 0.9rem;
+}
+
+.spinner {
+    width: 16px;
+    height: 16px;
+    border: 3px solid var(--text-dark);
+    border-top-color: var(--primary-color);
+    border-radius: 50%;
+    animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+    to { transform: rotate(360deg); }
+}
+
+/* --- Game Settings Section --- */
+#game-settings {
+    margin-top: 2.5em;
+    padding: 1.5em 2em;
+    border: 1px solid var(--background-light);
     border-radius: 10px;
-    backdrop-filter: blur(3px); /* Optional: blur background behind overlay */
-    -webkit-backdrop-filter: blur(3px);
-}
-
-#overlay h2 {
-    margin-bottom: 1em;
-}
-
-#overlay p {
-    margin-bottom: 1.5em;
-}
-
-#controls {
+    background-color: rgba(10, 10, 15, 0.5); /* Slightly darker than overlay content bg */
+    width: 100%; /* Take full width */
     display: flex;
-    gap: 1em;
-    align-items: center; /* Align items vertically */
+    flex-direction: column;
+    gap: 1.5em;
 }
 
+.settings-title {
+    font-family: var(--font-primary);
+    font-size: 1.4rem;
+    margin: 0 0 1em 0;
+    text-align: center;
+    color: var(--text-light);
+    font-weight: 500;
+    border-bottom: 1px solid var(--background-light);
+    padding-bottom: 0.5em;
+}
+
+.settings-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); /* Responsive grid */
+    gap: 1.2em 2em; /* Row and column gap */
+}
+
+.setting-row {
+    display: contents; /* Allow direct grid placement of children */
+}
+
+/* Align label, input, value within grid columns */
+.settings-grid > .setting-row > label,
+.settings-grid > .setting-row > div, /* For radio buttons */
+.settings-grid > .setting-row > input[type="range"],
+.settings-grid > .setting-row > span {
+    display: flex;
+    align-items: center;
+}
+
+.settings-grid > .setting-row > label {
+    justify-self: start;
+    text-align: left;
+    color: var(--text-medium);
+    font-size: 0.95rem;
+}
+
+.settings-grid > .setting-row > input[type="range"] {
+    flex-grow: 1; /* Allow slider to take space */
+    margin: 0 0.5em; /* Add some horizontal margin */
+}
+
+.settings-grid > .setting-row > span {
+    min-width: 40px; /* Ensure space for value */
+    justify-self: end;
+    text-align: right;
+    font-weight: bold;
+    color: var(--accent-color);
+    font-size: 0.95rem;
+    font-family: var(--font-primary); /* Use tech font for values */
+}
+
+/* Specific alignment for radio buttons */
+.setting-row > label[for="control-scheme"] {
+    grid-column: 1 / 2; /* Force label to first column */
+    justify-self: start;
+}
 #control-scheme-select {
+    grid-column: 2 / 4; /* Span across input and value columns */
     display: flex;
-    gap: 1em;
-    color: #ccc;
+    gap: 1.5em;
+    color: var(--text-medium);
+    justify-self: start; /* Align radio buttons to the start of their area */
 }
 
 #control-scheme-select label {
     cursor: pointer;
     display: flex;
     align-items: center;
-    gap: 0.3em;
-    font-size: 0.9em; /* Match other setting text */
+    gap: 0.4em;
+    font-size: 0.95rem;
 }
 
 #control-scheme-select input[type="radio"] {
     cursor: pointer;
+    accent-color: var(--primary-color);
+    transform: scale(1.1);
 }
 
-.button {
-    padding: 10px 20px;
-    background-color: #444;
-    color: #eee;
-    border: none;
-    border-radius: 5px;
-    cursor: pointer;
-    font-size: 1em;
-    transition: background-color 0.3s ease;
-}
-
-.button:hover:not(:disabled) {
-    background-color: #666;
-}
-
-button:disabled {
-    background-color: #333;
-    color: #888;
-    cursor: not-allowed;
-}
-
-#loading-message {
-    margin-top: 1em;
-    color: #aaa;
-    order: 1; /* Adjust order if needed within the flex container */
-}
-
-#game-settings {
-    margin-top: 2em;
-    padding: 1.5em;
-    border: 1px solid #444;
-    border-radius: 8px;
-    background-color: rgba(20, 20, 20, 0.6);
-    display: flex;
-    flex-direction: column;
-    gap: 1em; /* Slightly more gap */
-    width: 80%;
-    max-width: 450px;
-    order: 2; /* Ensure settings appear below controls/loading */
-}
-
-#game-settings h3 {
-    margin: 0 0 1em 0;
-    text-align: center;
-    color: #ddd;
-}
-
-.setting-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 1em;
-}
-
-.setting-row label {
-    flex-shrink: 0; /* Prevent label from shrinking */
-    color: #bbb;
-    font-size: 0.9em;
-}
-
+/* Slider Styles */
 .setting-row input[type="range"] {
     flex-grow: 1;
     cursor: pointer;
-    accent-color: #68a; /* Customize slider color */
-    height: 6px;
-    background: #444;
-    border-radius: 3px;
+    accent-color: var(--secondary-color); /* Use magenta for slider track */
+    height: 8px; /* Thicker track */
+    background: linear-gradient(to right, var(--background-light), var(--background-light) 50%, var(--background-light) 50%); /* Simple background */
+    border-radius: 4px;
     outline: none;
+    -webkit-appearance: none;
+    appearance: none;
+    transition: background 0.3s ease; /* Smooth background transition on hover */
+}
+.setting-row input[type="range"]:hover {
+    background: linear-gradient(to right, var(--secondary-color), var(--primary-color));
 }
 
 .setting-row input[type="range"]::-webkit-slider-thumb {
     -webkit-appearance: none; /* Override default */
     appearance: none;
-    width: 16px;
-    height: 16px;
-    background: #9ac;
+    width: 18px; /* Larger thumb */
+    height: 18px;
+    background: var(--primary-color);
     border-radius: 50%;
+    border: 2px solid var(--background-medium); /* Border matching background */
     cursor: pointer;
+    transition: background 0.2s ease, transform 0.2s ease;
+    box-shadow: 0 0 5px rgba(0, 234, 255, 0.5);
 }
-
+.setting-row input[type="range"]::-webkit-slider-thumb:hover {
+    background: var(--accent-color);
+     transform: scale(1.1);
+     box-shadow: 0 0 8px rgba(255, 255, 0, 0.7);
+}
 .setting-row input[type="range"]::-moz-range-thumb {
-    width: 16px;
-    height: 16px;
-    background: #9ac;
+    width: 18px;
+    height: 18px;
+    background: var(--primary-color);
     border-radius: 50%;
+    border: 2px solid var(--background-medium);
     cursor: pointer;
-    border: none;
+    transition: background 0.2s ease, transform 0.2s ease;
+    box-shadow: 0 0 5px rgba(0, 234, 255, 0.5);
+}
+.setting-row input[type="range"]::-moz-range-thumb:hover {
+     background: var(--accent-color);
+     transform: scale(1.1);
+     box-shadow: 0 0 8px rgba(255, 255, 0, 0.7);
 }
 
-.setting-row span {
-    min-width: 35px; /* Ensure space for value */
-    text-align: right;
-    font-weight: bold;
-    color: #eee;
-    font-size: 0.9em;
-}
-
+/* --- Pattern Selection --- */
 #pattern-selection {
     margin-top: 1.5em;
-    padding-top: 1em;
-    border-top: 1px solid #444; /* Separator */
-    width: 100%; /* Take full width within settings */
+    padding-top: 1.5em;
+    border-top: 1px solid var(--background-light); /* Separator */
+    width: 100%;
 }
 
-#pattern-selection h4 {
-    margin: 0 0 0.8em 0;
+.settings-subtitle {
+    margin: 0 0 1em 0;
     text-align: center;
-    color: #ccc;
-    font-size: 1em;
+    color: var(--text-light);
+    font-size: 1.1rem;
+    font-weight: 500;
 }
 
 #pattern-list {
     list-style: none;
-    padding: 0;
+    padding: 0.8em; /* More padding inside list */
     margin: 0;
-    max-height: 150px; /* Limit height and allow scroll */
-    overflow-y: auto; /* Add scrollbar if needed */
-    display: grid; /* Use grid for columns */
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); /* Responsive columns */
-    gap: 0.5em;
-    background-color: rgba(0, 0, 0, 0.2); /* Slight background */
-    padding: 0.5em;
-    border-radius: 4px;
+    max-height: 180px; /* Allow more height */
+    overflow-y: auto;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); /* Wider columns */
+    gap: 0.8em; /* More gap */
+    background-color: rgba(10, 10, 15, 0.6); /* Darker inner background */
+    border-radius: 6px;
+    border: 1px solid var(--background-light);
 }
 
 #pattern-list li {
     display: flex;
     align-items: center;
-    padding: 0.3em 0.5em;
-    background-color: rgba(255, 255, 255, 0.05);
-    border-radius: 3px;
-    cursor: default; /* Default cursor for the list item */
+    padding: 0.6em 0.8em; /* More padding in list items */
+    background-color: var(--background-medium);
+    border-radius: 5px;
+    cursor: default;
+    border: 1px solid transparent; /* Add border for hover effect */
+    transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+#pattern-list li:hover {
+    background-color: var(--background-light);
+    border-color: var(--primary-color);
 }
 
 #pattern-list input[type="checkbox"] {
-    margin-right: 0.6em;
+    margin-right: 0.8em; /* More space */
     cursor: pointer;
-    accent-color: #8ad; /* Match slider color */
-    transform: scale(1.1); /* Slightly larger checkbox */
+    accent-color: var(--primary-color);
+    transform: scale(1.2); /* Larger checkbox */
 }
 
 #pattern-list label {
-    font-size: 0.85em;
-    color: #bbb;
-    cursor: pointer; /* Make label clickable for checkbox */
-    flex-grow: 1; /* Allow label to take remaining space */
-    user-select: none; /* Prevent text selection */
+    font-size: 0.9rem;
+    color: var(--text-medium);
+    cursor: pointer;
+    flex-grow: 1;
+    user-select: none;
+    transition: color 0.2s ease;
+}
+#pattern-list li:hover label {
+    color: var(--text-light); /* Lighten label text on hover */
 }
 
 .pattern-note {
-    font-size: 0.8em;
-    color: #999;
+    font-size: 0.9em;
+    color: var(--text-dark);
     text-align: center;
-    margin-top: 0.8em;
+    margin-top: 1em;
+    transition: color 0.3s ease, font-weight 0.3s ease;
 }
 
+/* Style for invalid pattern selection note */
+.pattern-note[style*="color: rgb(255, 102, 102)"] { /* Target the specific inline style */
+    color: var(--danger-color) !important; /* Use variable and !important */
+    font-weight: bold !important;
+    text-shadow: 0 0 5px var(--danger-color);
+}
+
+/* Scrollbar Styling */
 #pattern-list::-webkit-scrollbar {
-    width: 8px;
+    width: 10px;
 }
 
 #pattern-list::-webkit-scrollbar-track {
-    background: rgba(0, 0, 0, 0.1);
-    border-radius: 4px;
+    background: rgba(10, 10, 15, 0.4);
+    border-radius: 5px;
 }
 
 #pattern-list::-webkit-scrollbar-thumb {
-    background-color: #555;
-    border-radius: 4px;
+    background-color: var(--background-light);
+    border-radius: 5px;
     border: 2px solid transparent;
     background-clip: content-box;
 }
 
 #pattern-list::-webkit-scrollbar-thumb:hover {
-    background-color: #777;
+    background-color: var(--primary-color);
 }
 
+/* --- Game Container & Stats --- */
 #game-container {
-    position: relative; /* Needed for absolute positioning of stats and pseudo-element */
+    position: relative;
     width: 95vw;
     height: 95vh;
-    max-width: 1000px; /* Optional max width */
-    max-height: 800px; /* Optional max height */
-    border: 1px solid #555;
-    background-color: #020204; /* Darker default */
-    transition: background-color 0.2s ease-out; /* Faster background transitions */
-    /* CSS Variables for dynamic vignette effect */
+    max-width: 1200px; /* Larger max width */
+    max-height: 900px; /* Larger max height */
+    border: 2px solid var(--primary-color); /* Neon border */
+    box-shadow: 0 0 15px rgba(0, 234, 255, 0.3), inset 0 0 10px rgba(0, 234, 255, 0.1);
+    background-color: #020204;
+    transition: background-color 0.2s ease-out;
     --vignette-blur: 0px;
     --vignette-spread: 0px;
     --vignette-alpha: 0;
-    overflow: hidden; /* Ensure vignette doesn't cause scrollbars */
+    overflow: hidden;
+    border-radius: 5px; /* Slight rounding */
 }
 
 #game-container::after {
     content: '';
     position: absolute;
     top: 0; left: 0; right: 0; bottom: 0;
-    /* Use CSS variables for dynamic styling */
-    /* Slightly more intense red, less spread initially */
-    box-shadow: inset 0 0 var(--vignette-blur) var(--vignette-spread) rgba(200, 0, 0, var(--vignette-alpha));
-    pointer-events: none; /* Don't interfere with mouse events */
-    transition: box-shadow 0.4s ease-out; /* Slightly faster transition for the effect */
-    z-index: 10; /* Ensure it's above the canvas but below stats */
-    border-radius: inherit; /* Match container's border radius if any */
+    /* Enhanced vignette */
+    box-shadow: inset 0 0 var(--vignette-blur) var(--vignette-spread) rgba(220, 0, 0, var(--vignette-alpha));
+    pointer-events: none;
+    transition: box-shadow 0.4s ease-out;
+    z-index: 10;
+    border-radius: inherit;
 }
 
 #game-canvas {
@@ -268,61 +473,137 @@ button:disabled {
 
 #stats {
     position: absolute;
-    top: 10px;
-    left: 10px;
-    background-color: rgba(0, 0, 0, 0.6); /* Slightly more opaque */
-    padding: 5px 10px;
-    border-radius: 5px;
+    top: 15px; /* More space from top */
+    left: 15px; /* More space from left */
+    background-color: rgba(10, 10, 15, 0.75); /* Darker, more opaque background */
+    padding: 8px 15px; /* More padding */
+    border-radius: 6px;
     color: #fff;
-    font-size: 0.9em;
-    z-index: 20; /* Ensure stats are above vignette */
+    font-size: 0.95rem; /* Slightly larger font */
+    font-family: var(--font-secondary);
+    z-index: 20;
+    border: 1px solid rgba(0, 234, 255, 0.3); /* Subtle border */
+    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
 }
 
 #stats p {
-    margin: 2px 0;
+    margin: 4px 0; /* More spacing between stats */
+}
+#stats span {
+    font-weight: bold;
+    color: var(--accent-color); /* Highlight values */
+    font-family: var(--font-primary); /* Use tech font */
+    min-width: 50px; /* Ensure alignment */
+    display: inline-block;
+    text-align: right;
+    margin-left: 5px;
 }
 
+/* --- Replay Controls --- */
 #replay-button {
-    background-color: #5a5; /* Greenish */
+    background-color: transparent;
+    color: var(--success-color);
+    border: 1px solid var(--success-color);
 }
 
 #replay-button:hover:not(:disabled) {
-    background-color: #7c7;
+    background-color: rgba(68, 255, 136, 0.1);
+    transform: translateY(-1px);
+    box-shadow: 0 2px 8px rgba(68, 255, 136, 0.2);
 }
 
 #replay-controls {
     position: absolute;
-    bottom: 10px;
+    bottom: 15px;
     left: 50%;
     transform: translateX(-50%);
-    background-color: rgba(0, 0, 0, 0.7);
-    padding: 8px 15px;
+    background-color: rgba(10, 10, 15, 0.85);
+    padding: 10px 20px;
     border-radius: 8px;
-    color: #eee;
-    font-size: 0.9em;
+    color: var(--text-light);
+    font-size: 1rem;
     display: flex;
     align-items: center;
-    gap: 15px;
-    z-index: 30; /* Above stats and vignette */
-    border: 1px solid #444;
+    gap: 20px;
+    z-index: 30;
+    border: 1px solid var(--primary-color);
+    box-shadow: 0 0 10px rgba(0, 234, 255, 0.3);
 }
 
 #replay-controls span {
     font-weight: bold;
-    color: #aef;
+    color: var(--primary-color);
+    font-family: var(--font-primary);
+    text-transform: uppercase;
+    letter-spacing: 1px;
 }
 
 #replay-controls button {
-    padding: 5px 10px;
-    background-color: #a55;
-    color: #eee;
-    border: none;
-    border-radius: 4px;
+    padding: 8px 15px;
+    background-color: transparent;
+    color: var(--danger-color);
+    border: 1px solid var(--danger-color);
+    border-radius: 6px;
     cursor: pointer;
-    font-size: 0.9em;
-    transition: background-color 0.2s ease;
+    font-size: 0.9rem;
+    font-weight: bold;
+    transition: all 0.2s ease;
+    text-transform: uppercase;
 }
 
 #replay-controls button:hover {
-    background-color: #c77;
+    background-color: rgba(255, 68, 68, 0.15);
+    transform: translateY(-1px);
+    box-shadow: 0 2px 8px rgba(255, 68, 68, 0.3);
+}
+
+/* --- Responsive Adjustments --- */
+@media (max-width: 768px) {
+    .overlay-content {
+        padding: 1.5em;
+        max-width: 95%;
+    }
+    .game-title {
+        font-size: 2rem;
+    }
+    .status-message {
+        font-size: 1rem;
+    }
+    #main-controls {
+        flex-direction: column;
+        gap: 1em;
+    }
+    .settings-grid {
+        grid-template-columns: 1fr; /* Stack settings vertically */
+        gap: 1em;
+    }
+    .settings-grid > .setting-row > label,
+    .settings-grid > .setting-row > div,
+    .settings-grid > .setting-row > input[type="range"],
+    .settings-grid > .setting-row > span {
+        grid-column: auto / auto !important; /* Reset grid column spans */
+        justify-self: stretch; /* Stretch items */
+        text-align: center; /* Center text */
+    }
+     .settings-grid > .setting-row > label {
+         text-align: left; /* Keep labels left-aligned */
+         margin-bottom: 0.3em;
+     }
+    #control-scheme-select {
+        justify-content: center; /* Center radio buttons */
+    }
+    #pattern-list {
+        grid-template-columns: 1fr; /* Stack patterns vertically */
+    }
+    #stats {
+        font-size: 0.85rem;
+        padding: 6px 10px;
+        top: 10px;
+        left: 10px;
+    }
+    #replay-controls {
+        padding: 8px 15px;
+        font-size: 0.9rem;
+        gap: 10px;
+    }
 }

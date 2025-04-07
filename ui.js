@@ -308,13 +308,18 @@ export function validatePatternSelection() {
     const enabledCount = getEnabledPatternNames().length; 
     const isValid = enabledCount > 0;
     if (patternNoteElement) {
-        patternNoteElement.style.color = isValid ? '#999' : '#ff6666';
-        patternNoteElement.style.fontWeight = isValid ? 'normal' : 'bold';
+        // Use style properties directly for reliable detection in CSS
+        patternNoteElement.style.color = isValid ? '' : 'rgb(255, 102, 102)'; // Use a specific color value for CSS targeting
+        patternNoteElement.style.fontWeight = isValid ? '' : 'bold';
+        // Remove styles if valid to revert to CSS defaults
+        if (isValid) {
+            patternNoteElement.removeAttribute('style');
+        }
     }
     if (startButton) {
          // Disable if patterns invalid OR audio not ready OR audio loading
          const audioReady = audioPlayer && audioPlayer.src && audioPlayer.readyState >= audioPlayer.HAVE_METADATA;
-         const isLoading = loadingMessage && loadingMessage.style.display === 'block';
+         const isLoading = loadingMessage && loadingMessage.style.display !== 'none'; // Check if NOT hidden
          startButton.disabled = !isValid || !audioReady || isLoading;
     }
     return isValid;
@@ -345,21 +350,21 @@ export function setSettingsEnabled(enabled) {
      // Make file upload label look disabled too
     const uploadLabel = document.querySelector('label[for="audio-upload"]');
     if (uploadLabel) {
-        uploadLabel.style.opacity = enabled ? '1' : '0.6';
-        uploadLabel.style.cursor = enabled ? 'pointer' : 'not-allowed';
-         // Prevent clicking the label from triggering the input when disabled
+        // Directly manipulate style for disabling look instead of relying on complex CSS selectors
         if (!enabled) {
-            uploadLabel.addEventListener('click', preventDefaultHandler, true);
+            uploadLabel.style.opacity = '0.6';
+            uploadLabel.style.cursor = 'not-allowed';
+            uploadLabel.style.pointerEvents = 'none'; // Prevent clicks entirely
+             // Add specific class for styling if needed, although direct style might be simpler here
+            // uploadLabel.classList.add('disabled');
         } else {
-            uploadLabel.removeEventListener('click', preventDefaultHandler, true);
+            uploadLabel.style.opacity = '1';
+            uploadLabel.style.cursor = 'pointer';
+            uploadLabel.style.pointerEvents = 'auto';
+            // uploadLabel.classList.remove('disabled');
         }
     }
 }
-// Helper for setSettingsEnabled label disabling
-function preventDefaultHandler(e) {
-    e.preventDefault();
-}
-
 
 export function updateGameStatsUI() {
      const { timeSurvivedDisplay, intensityDisplay, playerHealthDisplay } = uiElements;
@@ -373,22 +378,27 @@ export function updateGameStatsUI() {
 }
 
 export function showOverlay(message, showReplayOption = false) {
-     const { overlay, overlayMessage, gameContainer, replayButton } = uiElements; 
+     const { overlay, overlayMessage, gameContainer, replayButton, startButton, audioUpload } = uiElements;
+     const statusMessageElement = overlay?.querySelector('.status-message'); // Use specific class
+
      if (overlay) overlay.style.display = 'flex';
-     if (overlayMessage) overlayMessage.textContent = message;
+     if (statusMessageElement) statusMessageElement.textContent = message; // Update the correct paragraph
      if (gameContainer) gameContainer.style.display = 'none';
      setSettingsEnabled(true); // Enable settings when overlay is shown
 
      // Show/hide replay button based on flag and if data exists
      if (replayButton) {
-         replayButton.style.display = (showReplayOption && state.replayData && state.replayData.length > 0) ? 'inline-block' : 'none';
+         replayButton.style.display = (showReplayOption && state.replayData && state.replayData.length > 0) ? 'inline-flex' : 'none'; // Use inline-flex
      }
      hideReplayControls(); // Ensure replay controls are hidden when main overlay shows
+
+     // Ensure start button state is correct based on audio readiness and pattern validity
+     validatePatternSelection();
 }
 
 export function hideOverlay() {
      const { overlay, gameContainer, replayButton } = uiElements;
-     if (overlay) overlay.style.display = 'none'; 
+     if (overlay) overlay.style.display = 'none';
      if (gameContainer) gameContainer.style.display = 'block';
      setSettingsEnabled(false); // Disable settings when game starts
      if (replayButton) replayButton.style.display = 'none'; // Always hide replay button when overlay is hidden
@@ -406,7 +416,6 @@ export function hideReplayControls() {
         uiElements.replayControlsContainer.style.display = 'none';
     }
 }
-
 
 export function updateHealthVisuals() {
     const { gameContainer } = uiElements;
