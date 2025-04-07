@@ -229,7 +229,7 @@ function stopGame(reason = "Game Over") {
         return; // Exit if not running
     }
 
-    const finalTime = gameState.elapsedTime); // Use stored elapsed time
+    const finalTime = gameState.elapsedTime; // Use stored elapsed time
 
     // Stop game logic
     gameState.gameRunning = false;
