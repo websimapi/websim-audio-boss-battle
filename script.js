@@ -985,6 +985,35 @@ function checkCollisions() {
     // existing checkCollisions code...
 }
 
+function updateEnvironment(audioData, elapsedTime, deltaTime) {
+    if (backgroundMaterial && backgroundMaterial.uniforms) {
+        backgroundMaterial.uniforms.u_time.value = elapsedTime;
+        backgroundMaterial.uniforms.u_intensity.value = audioData.smoothedIntensity || 0;
+        backgroundMaterial.uniforms.u_bass.value = audioData.smoothedBass || 0;
+        backgroundMaterial.uniforms.u_treble.value = audioData.smoothedTreble || 0;
+        backgroundMaterial.uniforms.u_lowMid.value = audioData.smoothedLowMid || 0;
+        backgroundMaterial.uniforms.u_highMid.value = audioData.smoothedHighMid || 0;
+        backgroundMaterial.uniforms.u_difficulty.value = difficultyFactor || 0;
+    }
+
+    // Update boss light based on intensity
+    if (bossLight) {
+        const targetIntensity = (0.5 + (audioData.smoothedIntensity || 0) * 2.5 + (audioData.smoothedBass || 0) * 1.5) * (0.7 + difficultyFactor * 0.3);
+        bossLight.intensity = THREE.MathUtils.lerp(bossLight.intensity, targetIntensity, deltaTime * 5); // Smooth transition
+        bossLight.color.setHSL(
+            (0 + (audioData.smoothedTreble || 0) * 0.1) % 1.0, // Hue shifts slightly with treble (red base)
+            0.7 + (audioData.smoothedIntensity || 0) * 0.3, // Saturation increases with intensity
+            0.5 + (audioData.smoothedBass || 0) * 0.2 // Lightness pulses with bass
+        );
+    }
+
+     // Update ambient light slightly based on overall mood/difficulty
+    if (ambientLight) {
+        const targetAmbientIntensity = 0.8 + difficultyFactor * 0.3 + (audioData.smoothedIntensity || 0) * 0.2;
+        ambientLight.intensity = THREE.MathUtils.lerp(ambientLight.intensity, targetAmbientIntensity, deltaTime * 2);
+    }
+}
+
 function applyDamage(amount, source) {
     if (!player || playerHealth <= 0 || !gameRunning) return; // Add gameRunning check
 
