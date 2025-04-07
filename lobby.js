@@ -91,27 +91,39 @@ function setupSubscriptions() {
         if (myPresence?.currentMatchId) {
             const currentMatch = currentRoomState?.matches?.[myPresence.currentMatchId];
             if (currentMatch) {
-                handleMatchUpdate(currentMatch);
+                handleMatchUpdate(currentMatch); 
+                if (state.isHost && UI.uiElements.matchRoomOverlay?.style.display === 'flex') {
+                     UI.checkHostCanStart();
+                }
             } else {
-                console.warn(`Match ${myPresence.currentMatchId} disappeared from room state.`);
+                console.warn(`Match ${myPresence.currentMatchId} disappeared from room state while subscribed.`);
                 leaveCurrentMatch("Match disappeared");
-                stopGame("Back to Lobby");
+                if (state.gameRunning && state.currentMatchId === myPresence.currentMatchId) {
+                     stopGame("Back to Lobby");
+                 } else if (UI.uiElements.matchRoomOverlay?.style.display === 'flex') {
+                      UI.showOverlay('multiplayer-lobby', "Match data lost, returned to lobby.");
+                 }
+                 state.currentMatchId = null;
+                 state.isHost = false;
             }
         }
     });
 
     presenceUnsubscribe = room.subscribePresence((currentPresence) => {
-        UI.updateLobbyPlayerList(room.peers || {}, room.clientId); 
+        UI.updateLobbyPlayerList(room.peers || {}, room.clientId);
 
         const myMatchId = currentPresence[room.clientId]?.currentMatchId;
-        if (myMatchId && UI.uiElements.matchRoomOverlay?.style.display === 'flex') {
+        const isMatchRoomVisible = UI.uiElements.matchRoomOverlay?.style.display === 'flex';
+
+        if (myMatchId && isMatchRoomVisible) {
             const currentMatch = room.roomState?.matches?.[myMatchId];
             if (currentMatch) {
-                UI.updateMatchRoomView(currentMatch, room.presence, room.clientId);
+                UI.updateMatchRoomView(currentMatch, currentPresence, room.clientId);
             }
         }
-        if (state.isHost && state.currentMatchId === myMatchId) {
-            UI.checkHostCanStart();
+
+        if (state.isHost && state.currentMatchId === myMatchId && isMatchRoomVisible) {
+             UI.checkHostCanStart();
         }
     });
 
@@ -122,9 +134,11 @@ function setupSubscriptions() {
     room.onmessage = (event) => {
         const data = event.data;
         switch (data.type) {
-            case "connected": 
+            case "connected":
+                console.log(`Client connected: ${data.clientId}, ${data.username}`);
                 break;
-            case "disconnected": 
+            case "disconnected":
+                console.log(`Client disconnected: ${data.clientId}, ${data.username}`);
                 handlePotentialHostDisconnect(data.clientId);
                 break;
             default:
