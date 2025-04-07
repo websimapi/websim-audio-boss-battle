@@ -35,6 +35,8 @@ body {
     display: flex;
     gap: 1em;
     align-items: center; /* Align items vertically */
+    flex-wrap: wrap; /* Allow wrapping on smaller screens */
+    justify-content: center; /* Center buttons when wrapped */
 }
 
 #control-scheme-select {
@@ -76,10 +78,20 @@ button:disabled {
     cursor: not-allowed;
 }
 
+#loading-message, #replay-loading-message {
+    order: 1;
+    width: 100%; /* Take full width for centering */
+    text-align: center;
+}
+
 #loading-message {
     margin-top: 1em;
     color: #aaa;
-    order: 1; /* Adjust order if needed within the flex container */
+}
+
+#replay-loading-message {
+    margin-top: 1em;
+    color: #aaa;
 }
 
 #game-settings {
@@ -229,6 +241,40 @@ button:disabled {
 
 #pattern-list::-webkit-scrollbar-thumb:hover {
     background-color: #777;
+}
+
+#replay-info {
+    margin-top: 1.5em;
+    padding: 1em;
+    border: 1px dashed #666;
+    border-radius: 5px;
+    background-color: rgba(50, 50, 70, 0.3);
+    text-align: left;
+    max-width: 400px;
+}
+
+#replay-info p {
+    margin: 0.5em 0;
+    font-size: 0.9em;
+}
+#replay-info strong {
+    color: #eee;
+}
+
+#replay-info button {
+    margin-top: 1em;
+    padding: 8px 15px;
+    background-color: #5a5;
+    color: #fff;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 0.9em;
+    transition: background-color 0.3s ease;
+}
+
+#replay-info button:hover {
+    background-color: #6b6;
 }
 
 #game-container {

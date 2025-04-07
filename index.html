@@ -7,17 +7,26 @@
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
-    <!-- Overlay shown initially and on game over -->
+    <!-- Overlay shown initially, on game over, and during replay selection -->
     <div id="overlay">
-        <h2>Audio Boss Battle</h2>
-        <p>Upload an audio file, adjust settings, and press Start!</p>
+        <h2 id="overlay-title">Audio Boss Battle</h2>
+        <p id="overlay-message">Upload an audio file, adjust settings, and press Start!</p>
         <div id="controls">
             <label for="audio-upload" class="button">Upload Audio</label>
             <input type="file" id="audio-upload" accept="audio/*" style="display: none;">
             <button id="start-button" disabled>Start Game</button>
+            <label for="replay-upload" class="button">Load Replay</label>
+            <input type="file" id="replay-upload" accept=".json" style="display: none;">
+            <button id="save-replay-button" style="display: none;">Save Replay</button>
         </div>
         <div id="loading-message" style="display: none;">Loading audio...</div>
-
+        <div id="replay-loading-message" style="display: none;">Loading replay...</div>
+        <div id="replay-info" style="display: none; margin-top: 1em; color: #ccc;">
+            <p>Playing replay: <strong id="replay-filename"></strong></p>
+            <p>Original Song: <strong id="replay-songname"></strong></p>
+            <p>Duration: <strong id="replay-duration"></strong>s</p>
+            <button id="start-replay-button">Start Replay</button>
+        </div>
         <div id="game-settings">
             <h3>Settings</h3>
             <div class="setting-row">
@@ -56,7 +65,6 @@
                 <input type="range" id="regen-rate-slider" name="regen-rate" min="0" max="2.5" step="0.1" value="1.0">
                 <span id="regen-rate-value">1.0</span>
             </div>
-
             <!-- New Bullet Pattern Selection Section -->
             <div id="pattern-selection">
                 <h4>Enabled Bullet Patterns:</h4>
@@ -66,9 +74,7 @@
                 <p class="pattern-note">Select at least one pattern.</p>
             </div>
         </div>
-
     </div>
-
     <!-- Game container shown during gameplay -->
     <div id="game-container" style="display: none;">
         <canvas id="game-canvas"></canvas>
@@ -78,9 +84,7 @@
             <p>Intensity: <span id="intensity">0.00</span></p>
         </div>
     </div>
-
     <audio id="audio-player" controls style="display: none;"></audio>
-
     <script type="importmap">
         {
             "imports": {
