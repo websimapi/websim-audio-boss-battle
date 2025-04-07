@@ -1,0 +1,553 @@
+// --- Imports ---
+import * as THREE from 'three';
+import * as CONFIG from './config.js';
+import * as PLAYER from './player.js';
+import * as BOSS from './boss.js';
+import * as BULLET from './bullet.js';
+import * as AUDIO from './audio.js';
+import * as UI from './ui.js';
+import * as UTILS from './utils.js';
+
+// --- Game State Object ---
+// Centralized state management
+export const state = {
+    // Core THREE objects
+    scene: null,
+    camera: null,
+    renderer: null,
+    ambientLight: null,
+    bossLight: null,
+
+    // Game Objects
+    player: null,
+    boss: null,
+    bullets: [],
+
+    // Audio
+    audioContext: null,
+    analyser: null,
+    source: null,
+    dataArray: null,
+    audioData: { // Store smoothed and raw audio data
+        average: 0, bass: 0, lowMid: 0, highMid: 0, treble: 0, overallIntensity: 0,
+        smoothedIntensity: 0, smoothedBass: 0, smoothedTreble: 0, smoothedLowMid: 0, smoothedHighMid: 0,
+    },
+
+    // Game Flow
+    gameRunning: false,
+    animationFrameId: null,
+    startTime: 0,
+    elapsedTime: 0,
+    lastFrameTime: 0,
+
+    // Player State
+    playerHealth: CONFIG.defaultSettings.startHealth,
+    maxHealth: CONFIG.defaultSettings.startHealth, // Dynamically updated from settings
+    lastRegenTime: 0,
+
+    // Input State
+    keys: {}, // Keyboard state
+    mousePosition: new THREE.Vector2(), // Mouse position in NDC
+    mouseTargetWorldPosition: new THREE.Vector3(), // Target world position for player
+
+    // Difficulty & Patterns
+    difficultyFactor: 0, // Calculated dynamically (0 to ~1.5+)
+    lastBulletSpawnTime: 0,
+    lastPatternChangeTime: 0,
+    currentBulletPattern: CONFIG.availablePatterns.find(p => p.enabled)?.name || 'randomSpread', // Start with first enabled
+    spiralAngle: 0, // State for spiral pattern
+    wallDirection: 1, // State for wall pattern
+
+    // Effects State
+    cameraShakeIntensity: 0,
+    cameraShakeDuration: 0,
+    cameraShakeStartTime: 0,
+
+
+    // Settings (initialized with defaults, updated from UI)
+    settings: { ...CONFIG.defaultSettings, ...CONFIG }, // Merge defaults and exported constants/functions if needed
+};
+
+// Store original camera position for shake reset
+export const originalCameraPos = new THREE.Vector3();
+
+// --- Initialization ---
+function init() {
+    console.log("Initializing game...");
+    UI.cacheUIElements(); // Get references to all UI elements
+
+    // Basic Scene Setup
+    state.scene = new THREE.Scene();
+    const aspect = UI.uiElements.gameContainer.clientWidth / UI.uiElements.gameContainer.clientHeight || 1;
+    const frustumSize = 12;
+    state.camera = new THREE.OrthographicCamera(
+        frustumSize * aspect / -2, frustumSize * aspect / 2,
+        frustumSize / 2, frustumSize / -2,
+        0.1, 1000
+    );
+    state.camera.position.z = 10;
+    originalCameraPos.copy(state.camera.position); // Store initial position
+
+    // Renderer Setup
+    state.renderer = new THREE.WebGLRenderer({
+        canvas: UI.uiElements.canvas,
+        antialias: true,
+        alpha: true // Allow transparent background for CSS styles
+    });
+    state.renderer.setClearColor(0x000000, 0); // Transparent clear color
+    state.renderer.setSize(UI.uiElements.gameContainer.clientWidth, UI.uiElements.gameContainer.clientHeight);
+
+    // Lighting
+    state.ambientLight = new THREE.AmbientLight(0x404060, 1); // Dim ambient light
+    state.scene.add(state.ambientLight);
+    state.bossLight = new THREE.PointLight(0xff8080, 0, 20, 1.5); // Boss glow light (initially off)
+    state.scene.add(state.bossLight);
+
+    // Create Game Objects
+    state.player = PLAYER.createPlayer(state.scene);
+    state.boss = BOSS.createBoss(state.scene);
+
+    // Initial Positioning (relative to camera)
+    resetObjectPositions(); // Set initial positions based on camera view
+
+    // Set initial mouse target away from player default
+    state.mouseTargetWorldPosition.set(0, state.camera.bottom + CONFIG.PLAYER_RADIUS + 0.5, 0);
+
+    // Event Listeners
+    window.addEventListener('resize', onWindowResize, false);
+    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('keyup', handleKeyUp);
+    UI.uiElements.gameContainer.addEventListener('mousemove', handleMouseMove, false);
+    UI.uiElements.gameContainer.addEventListener('mouseleave', handleMouseLeave, false);
+    UI.setupUIEventListeners(); // Setup listeners for UI elements (buttons, sliders, etc.)
+
+    // Initial state update
+    onWindowResize(); // Call once to set initial size and positions
+    UI.showOverlay("Upload an audio file, adjust settings, and press Start!"); // Show initial overlay
+
+    console.log("Initialization complete.");
+}
+
+// --- Game Loop ---
+function gameLoop(timestamp) {
+    if (!state.gameRunning) return; // Stop loop if game isn't running
+
+    state.animationFrameId = requestAnimationFrame(gameLoop); // Continue the loop
+
+    // --- Time Calculation ---
+    const currentTime = performance.now();
+    // Calculate deltaTime, avoiding large jumps on the first frame or after pauses
+    const deltaTime = (state.lastFrameTime > 0) ? Math.min((currentTime - state.lastFrameTime) / 1000, 0.1) : 0.016; // Cap delta time
+    state.lastFrameTime = currentTime;
+    state.elapsedTime = (state.startTime > 0) ? (currentTime - state.startTime) / 1000 : 0;
+
+    // --- Difficulty Calculation ---
+    // Difficulty increases over time, influenced by base setting
+    const effectiveElapsedTime = state.elapsedTime * state.settings.baseDifficulty;
+    const timeDifficulty = Math.min(1.0, Math.pow(effectiveElapsedTime / CONFIG.MAX_DIFFICULTY_TIME, CONFIG.DIFFICULTY_POWER_SCALE));
+    // Combine time difficulty with base difficulty (optional, could just use timeDifficulty)
+    state.difficultyFactor = timeDifficulty * (1 + (state.settings.baseDifficulty -1)*0.5) ; // Example combination
+    state.difficultyFactor = Math.max(0, Math.min(2.0, state.difficultyFactor)); // Clamp difficulty factor (e.g., 0 to 2.0)
+
+
+    // --- Audio Analysis ---
+    const audioDataRaw = AUDIO.getAudioIntensity(state.analyser, state.dataArray, state.audioContext);
+    // Smooth audio data for less jittery gameplay responses
+    const smoothingFactor = Math.min(1.0, deltaTime * 15); // Smoothing factor based on deltaTime
+    state.audioData.smoothedIntensity = THREE.MathUtils.lerp(state.audioData.smoothedIntensity, audioDataRaw.overallIntensity, smoothingFactor);
+    state.audioData.smoothedBass = THREE.MathUtils.lerp(state.audioData.smoothedBass, audioDataRaw.bass, smoothingFactor);
+    state.audioData.smoothedTreble = THREE.MathUtils.lerp(state.audioData.smoothedTreble, audioDataRaw.treble, smoothingFactor);
+    state.audioData.smoothedLowMid = THREE.MathUtils.lerp(state.audioData.smoothedLowMid, audioDataRaw.lowMid, smoothingFactor);
+    state.audioData.smoothedHighMid = THREE.MathUtils.lerp(state.audioData.smoothedHighMid, audioDataRaw.highMid, smoothingFactor);
+    // Keep raw data as well if needed
+    state.audioData.average = audioDataRaw.average;
+    state.audioData.bass = audioDataRaw.bass;
+    state.audioData.lowMid = audioDataRaw.lowMid;
+    state.audioData.highMid = audioDataRaw.highMid;
+    state.audioData.treble = audioDataRaw.treble;
+    state.audioData.overallIntensity = audioDataRaw.overallIntensity;
+
+
+    // --- Game Logic Updates ---
+    PLAYER.updatePlayer(deltaTime, state.player, state.camera, state.renderer, state.mouseTargetWorldPosition);
+    BOSS.updateBoss(deltaTime, state.elapsedTime, state.boss, state.camera, state.renderer, state.bossLight);
+    BULLET.updateBullets(deltaTime, state.elapsedTime); // Handles pattern switching and bullet movement/spawning/shader updates
+
+    // --- Collision Detection ---
+    checkCollisions(); // Handles both bullet-player and boss-player
+
+    // --- Player State Updates ---
+    const regenerated = PLAYER.handleRegeneration(currentTime); // Handle player health regeneration
+    if (regenerated) UI.updateHealthVisuals(); // Update vignette if health changed
+
+    // --- Visual Updates ---
+    UI.updateGameStatsUI(); // Update health, time, intensity displays
+    UI.updateEnvironmentVisuals(deltaTime); // Update background color, ambient light
+    UTILS.applyCameraShake(currentTime); // Apply camera shake effect if active
+
+    // --- Rendering ---
+    state.renderer.render(state.scene, state.camera);
+
+    // --- Game Over Checks ---
+    if (state.playerHealth <= 0 && state.gameRunning) {
+        stopGame("Player defeated"); // Stop game if health is zero
+        return; // Exit loop immediately
+    }
+    if (UI.uiElements.audioPlayer?.ended && state.gameRunning) {
+        stopGame("Song Finished"); // Stop game if audio finished
+        return; // Exit loop immediately
+    }
+}
+
+// --- Game State Management Functions ---
+
+export function startGame() {
+    const { audioPlayer } = UI.uiElements;
+    if (!audioPlayer || !audioPlayer.src || audioPlayer.readyState < audioPlayer.HAVE_METADATA) {
+        console.error("Audio not ready.");
+        UI.showOverlay("Audio not loaded. Please upload a file.");
+        return;
+    }
+     // Double-check audio context (might be needed if setup failed silently)
+    if (!state.audioContext || !state.source || !state.analyser) {
+         console.warn("Audio context not ready, attempting setup again...");
+         const setupSuccess = AUDIO.setupAudioContext(audioPlayer, UI.uiElements.startButton, UI.uiElements.overlayMessage);
+         if (!setupSuccess) {
+            UI.showOverlay("Audio context failed. Try reloading or a different file.");
+            return;
+         }
+         state.audioContext = setupSuccess.audioContext;
+         state.analyser = setupSuccess.analyser;
+         state.source = setupSuccess.source;
+         state.dataArray = setupSuccess.dataArray;
+         console.log("Audio context initialized now, proceeding.");
+    }
+
+     // Ensure audio context is running (important for user interaction requirements)
+    if (state.audioContext.state === 'suspended') {
+        console.log("AudioContext is suspended, attempting to resume...");
+        state.audioContext.resume().then(() => {
+            console.log("AudioContext resumed successfully.");
+            proceedWithStart();
+        }).catch(e => {
+            console.error("Error resuming AudioContext:", e);
+            alert("Could not start audio playback automatically. Please click the screen or button again.");
+            // Don't necessarily stop the game here, let the user retry starting
+        });
+    } else {
+        proceedWithStart();
+    }
+}
+
+function proceedWithStart() {
+    console.log("Proceeding with game start...");
+    readAndApplySettings(); // Apply settings from UI just before start
+
+    if (CONFIG.getEnabledPatternNames().length === 0) {
+         console.error("Cannot start game: No bullet patterns selected.");
+         UI.showOverlay("Please enable at least one bullet pattern in the settings.");
+         return; // Prevent starting
+    }
+
+    console.log("Starting game with settings:", state.settings);
+    resetGameState(); // Reset all game variables to initial state
+    UI.hideOverlay(); // Hide the start menu/overlay
+    onWindowResize(); // Ensure layout is correct
+
+    state.gameRunning = true;
+    state.startTime = performance.now();
+    state.lastRegenTime = state.startTime; // Start regen timer
+    state.lastFrameTime = 0; // Reset last frame time for deltaTime calculation
+
+    // Play Audio
+    const { audioPlayer } = UI.uiElements;
+    if (audioPlayer) {
+        audioPlayer.currentTime = 0; // Ensure starting from the beginning
+        audioPlayer.play().then(() => {
+            console.log("Audio playback started.");
+            // Start the game loop *after* audio starts playing
+            if (state.animationFrameId) cancelAnimationFrame(state.animationFrameId);
+            state.animationFrameId = requestAnimationFrame(gameLoop);
+        }).catch(e => {
+            console.error("Error playing audio:", e);
+            alert(`Could not start audio playback: ${e.message}. Please try again.`);
+            stopGame("Audio Playback Error"); // Stop if audio fails to play
+        });
+    } else {
+        console.error("Audio player not found, cannot start game loop.");
+        stopGame("Audio Player Missing");
+    }
+}
+
+export function stopGame(reason = "Game Over") {
+    console.log(`Stopping game: ${reason}`);
+    const wasRunning = state.gameRunning;
+    if (!wasRunning && state.animationFrameId === null) {
+        console.log("stopGame called but game already stopped.");
+        return; // Avoid stopping multiple times
+    }
+
+    state.gameRunning = false; // Set flag to stop the loop
+
+    // Stop the animation loop
+    if (state.animationFrameId) {
+        cancelAnimationFrame(state.animationFrameId);
+        state.animationFrameId = null;
+        console.log("Animation frame cancelled.");
+    }
+
+    // Pause and reset audio
+    const { audioPlayer } = UI.uiElements;
+    if (audioPlayer) {
+        if (!audioPlayer.paused) {
+            audioPlayer.pause();
+            console.log("Audio paused.");
+        }
+        audioPlayer.currentTime = 0; // Reset to beginning for next playthrough
+        console.log("Audio player time reset to 0.");
+    } else {
+        console.warn("Audio player not found during stopGame.");
+    }
+
+    // Display Overlay with message
+    let message = reason;
+    if (wasRunning && state.startTime > 0) {
+        const finalTime = ((performance.now() - state.startTime) / 1000).toFixed(2);
+        message = `${reason}! You survived for ${finalTime} seconds. Try again!`;
+    } else if (reason === "Audio Playback Error" || reason === "Audio Resume Failed") {
+        message = `${reason}. Please check the audio file or browser permissions.`;
+    } else {
+         message = `${reason}. Upload audio, adjust settings, and click Start.`;
+    }
+    UI.showOverlay(message);
+
+    // Reset visuals immediately (health bar, vignette)
+    UI.updateHealthVisuals(); // Reset vignette based on current (likely 0) health
+    // Full game state reset happens in resetGameState() before next start
+    console.log("Game stopped.");
+}
+
+export function resetGameState() {
+    console.log("Resetting game state...");
+
+    // Reset Timing and State Flags
+    state.gameRunning = false; // Ensure stopped
+    state.startTime = 0;
+    state.elapsedTime = 0;
+    state.lastFrameTime = 0; // Critical for deltaTime on restart
+    state.lastRegenTime = 0;
+    state.difficultyFactor = 0;
+    state.lastBulletSpawnTime = 0;
+    state.lastPatternChangeTime = 0;
+
+     // Reset Player
+    state.playerHealth = state.maxHealth; // Use current maxHealth from settings
+    if (state.player) {
+        state.player.position.set(0, state.camera.bottom + CONFIG.PLAYER_RADIUS + 0.5, 0);
+        state.player.rotation.set(0, 0, 0);
+        state.player.material.color.set(CONFIG.PLAYER_COLOR_NORMAL);
+        state.player.visible = true;
+        state.player.userData = { lastBossDamageTime: 0 }; // Reset collision cooldown
+        state.mouseTargetWorldPosition.copy(state.player.position); // Reset mouse target
+    }
+
+    // Reset Boss
+    if (state.boss) {
+        state.boss.position.set(0, state.camera.top - 1.5, 0);
+        state.boss.scale.set(1, 1, 1);
+        state.boss.rotation.set(0, 0, 0);
+        state.boss.visible = true;
+        if (state.boss.material instanceof THREE.MeshStandardMaterial) {
+            state.boss.material.color.setHex(CONFIG.BOSS_COLOR_BASE);
+            state.boss.material.emissive.setHex(CONFIG.BOSS_COLOR_BASE);
+            state.boss.material.emissiveIntensity = 0.2;
+        }
+        state.boss.userData = { lastAvg: 0 }; // Reset smoothed average
+    }
+
+    // Reset Bullets
+    BULLET.cleanupBullets(); // Use the dedicated cleanup function
+
+    // Reset Lighting
+    if (state.bossLight) {
+        state.bossLight.intensity = 0; // Turn off boss light
+        if (state.boss) state.bossLight.position.copy(state.boss.position).setZ(2);
+    }
+    if (state.ambientLight) {
+        state.ambientLight.intensity = 1.0; // Reset ambient light intensity
+        state.ambientLight.color.setHex(0x404060); // Reset ambient light color
+    }
+
+    // Reset Effects State
+    state.cameraShakeDuration = 0;
+    state.cameraShakeIntensity = 0;
+    state.cameraShakeStartTime = 0;
+    if (state.camera) state.camera.position.copy(originalCameraPos); // Reset camera position immediately
+
+    // Reset Pattern State
+    state.currentBulletPattern = CONFIG.getEnabledPatternNames()[0] || 'randomSpread'; // Reset to first enabled
+    state.spiralAngle = 0;
+    state.wallDirection = Math.random() > 0.5 ? 1 : -1;
+
+    // Reset Input State
+    Object.keys(state.keys).forEach(key => state.keys[key] = false);
+    state.mousePosition.set(0, 0);
+
+    // Reset Audio Player Position (should already be handled by stopGame, but good practice)
+    const { audioPlayer } = UI.uiElements;
+    if (audioPlayer && audioPlayer.readyState > 0) { // Check readyState before setting currentTime
+        audioPlayer.currentTime = 0;
+    }
+
+    // Reset UI Display (Stats)
+    UI.updateGameStatsUI(); // Update displays to show 0 time, initial health etc.
+    UI.updateHealthVisuals(); // Reset vignette effect
+
+    console.log("Game state reset complete.");
+}
+
+
+function readAndApplySettings() {
+    // Settings are already updated in state.settings via UI event handlers
+    // We just need to ensure maxHealth is correct
+    state.maxHealth = state.settings.startHealth;
+    // Log applied settings for debugging
+    console.log("Applying settings:", state.settings);
+    console.log("Enabled patterns:", CONFIG.getEnabledPatternNames());
+}
+
+// --- Collision Handling ---
+function checkCollisions() {
+    // Check Bullet -> Player Collisions
+    const bulletDamage = BULLET.checkBulletCollisions(); // Returns damage amount or 0
+    if (bulletDamage > 0) {
+        applyDamage(bulletDamage, 'bullet');
+        if (state.playerHealth <= 0) return; // Stop checking if player died
+    }
+
+    // Check Boss -> Player Collisions
+    PLAYER.checkBossCollision(state.player, state.boss); // Handles damage internally via applyDamage
+}
+
+// Centralized damage application to modify state
+export function applyDamage(amount, source) {
+    if (!state.player || state.playerHealth <= 0) return; // Ignore damage if already dead
+
+    state.playerHealth -= amount;
+    state.playerHealth = Math.max(0, state.playerHealth); // Clamp health at 0
+
+    console.log(`Hit! Source: ${source}, Damage: ${amount}, Health Left: ${state.playerHealth}`);
+
+    // Trigger visual/audio feedback
+    PLAYER.handlePlayerHit(); // Flash player color
+    UI.updateHealthVisuals(); // Update vignette immediately
+    UI.updateGameStatsUI(); // Update health display
+
+    // Apply camera shake
+    const shakeIntensity = (source === 'boss') ? CONFIG.CAMERA_SHAKE_BOSS_INTENSITY : CONFIG.CAMERA_SHAKE_BULLET_INTENSITY;
+    const shakeDuration = (source === 'boss') ? CONFIG.CAMERA_SHAKE_BOSS_DURATION : CONFIG.CAMERA_SHAKE_BULLET_DURATION;
+    UTILS.shakeCamera(shakeIntensity, shakeDuration);
+
+    // Check for immediate game over ONLY after applying damage and effects
+    // The game loop will handle the actual stopping on the next frame check
+    // (This prevents stopping mid-frame potentially)
+}
+
+
+// --- Event Handlers ---
+function handleKeyDown(event) {
+    if (state.settings.controlScheme === 'wasd') {
+        state.keys[event.key.toLowerCase()] = true;
+    }
+}
+
+function handleKeyUp(event) {
+     if (state.settings.controlScheme === 'wasd') {
+        state.keys[event.key.toLowerCase()] = false;
+    }
+}
+
+function handleMouseMove(event) {
+    if (state.settings.controlScheme === 'mouse' && state.gameRunning && state.camera) {
+        const rect = UI.uiElements.gameContainer.getBoundingClientRect();
+        // Convert mouse coordinates from screen space to NDC (-1 to +1)
+        state.mousePosition.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+        state.mousePosition.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+
+        // Convert NDC to World Coordinates
+        // We need to unproject from the camera's perspective
+        const targetPosNDC = new THREE.Vector3(state.mousePosition.x, state.mousePosition.y, 0.5); // z=0.5 is mid-way in clip space
+        targetPosNDC.unproject(state.camera);
+
+        // Clamp target position within game boundaries (similar to player clamping)
+        const aspect = state.renderer.domElement.width / state.renderer.domElement.height;
+        const frustumHeight = state.camera.top - state.camera.bottom;
+        const playerRadius = CONFIG.PLAYER_RADIUS;
+        const minX = state.camera.left + playerRadius;
+        const maxX = state.camera.right - playerRadius;
+        const minY = state.camera.bottom + playerRadius;
+        const maxY = state.camera.top - playerRadius;
+
+        state.mouseTargetWorldPosition.x = Math.max(minX, Math.min(maxX, targetPosNDC.x));
+        state.mouseTargetWorldPosition.y = Math.max(minY, Math.min(maxY, targetPosNDC.y));
+        state.mouseTargetWorldPosition.z = state.player.position.z; // Keep player's z-depth
+    }
+}
+
+function handleMouseLeave() {
+    // When mouse leaves, set the target to the player's current position
+    // This prevents the player from snapping back if using mouse controls
+     if (state.settings.controlScheme === 'mouse' && state.player) {
+        state.mouseTargetWorldPosition.copy(state.player.position);
+    }
+}
+
+function onWindowResize() {
+    const container = UI.uiElements.gameContainer;
+    if (!container || !state.renderer || !state.camera) return;
+
+    const containerWidth = container.clientWidth;
+    const containerHeight = container.clientHeight;
+
+    if (!containerWidth || !containerHeight) return; // Avoid resizing if container has no dimensions
+
+    state.renderer.setSize(containerWidth, containerHeight);
+
+    // Update Orthographic Camera parameters
+    const aspect = containerWidth / containerHeight;
+    const frustumSize = 12; // Keep consistent frustum size
+    state.camera.left = frustumSize * aspect / -2;
+    state.camera.right = frustumSize * aspect / 2;
+    state.camera.top = frustumSize / 2;
+    state.camera.bottom = frustumSize / -2;
+    state.camera.updateProjectionMatrix(); // Apply changes
+
+    // Reposition objects relative to the new camera view boundaries
+    resetObjectPositions();
+
+    // Update original camera pos used for shake reset
+    originalCameraPos.set(state.camera.position.x, state.camera.position.y, state.camera.position.z);
+    console.log("Window resized, camera updated.");
+}
+
+function resetObjectPositions() {
+    if (!state.camera) return;
+     // Place player near the bottom
+    if (state.player) {
+        state.player.position.y = state.camera.bottom + CONFIG.PLAYER_RADIUS + 0.5;
+        state.player.position.x = 0; // Center horizontally initially
+    }
+    // Place boss near the top
+    if (state.boss) {
+        state.boss.position.y = state.camera.top - 1.5;
+        state.boss.position.x = 0; // Center horizontally initially
+    }
+    // Update boss light position
+    if (state.bossLight && state.boss) {
+         state.bossLight.position.copy(state.boss.position).setZ(2);
+    }
+}
+
+
+// --- Start the application ---
+init();
