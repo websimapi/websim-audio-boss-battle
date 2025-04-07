@@ -411,11 +411,14 @@ function handleMatchUpdate(matchData) {
     if (matchData.settings) {
         if (JSON.stringify(state.settings) !== JSON.stringify(matchData.settings)) {
             console.log("Match settings updated:", matchData.settings);
-            state.settings = { ...matchData.settings };
+            // Merge incoming settings with defaults, then assign to state
+            const newEffectiveSettings = { ...defaultSettings, ...matchData.settings };
+            state.settings = newEffectiveSettings;
             state.maxHealth = state.settings.startHealth;
             if (!state.gameRunning) state.playerHealth = state.maxHealth;
             if (UI.uiElements.matchRoomOverlay?.style.display === 'flex') {
-                UI.syncMatchSettingsUI(state.settings);
+                // Use the merged settings to sync UI
+                UI.syncMatchSettingsUI(newEffectiveSettings, true); // Force update for MP settings
                 if (state.isHost) UI.checkHostCanStart();
             }
         }
