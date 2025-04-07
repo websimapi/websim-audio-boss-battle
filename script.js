@@ -84,6 +84,7 @@ const PLAYER_REGEN_INTERVAL = 5000;
 
 const MAX_DIFFICULTY_TIME = 240; 
 const DIFFICULTY_POWER_SCALE = 1.2; 
+const MIN_DIFFICULTY_FACTOR = 0.05;
 
 const keys = {};
 
@@ -131,6 +132,7 @@ function init() {
     const playerGeometry = new THREE.CircleGeometry(PLAYER_RADIUS, 16); 
     const playerMaterial = new THREE.MeshBasicMaterial({ color: PLAYER_COLOR_NORMAL, side: THREE.DoubleSide });
     player = new THREE.Mesh(playerGeometry, playerMaterial);
+    player.userData.hitCooldown = 0; 
     scene.add(player);
 
     const bossGeometry = new THREE.IcosahedronGeometry(0.8, 1);
@@ -143,6 +145,7 @@ function init() {
         emissiveIntensity: 0.2
     });
     boss = new THREE.Mesh(bossGeometry, bossMaterial);
+    boss.userData = {}; 
     scene.add(boss);
 
     window.addEventListener('resize', onWindowResize, false);
@@ -183,6 +186,10 @@ function init() {
         setting_startHealth = parseInt(e.target.value);
         startHealthValueSpan.textContent = setting_startHealth;
         MAX_HEALTH = setting_startHealth; 
+        if (!gameRunning && !isReplaying) {
+            playerHealth = MAX_HEALTH; 
+            updateHealthVisuals();
+        }
     });
     regenRateSlider.addEventListener('input', (e) => {
         setting_regenMultiplier = parseFloat(e.target.value);
@@ -207,228 +214,8 @@ function init() {
     overlay.style.display = 'flex';
     gameContainer.style.display = 'none';
     if (overlayMessage) overlayMessage.textContent = "Upload an audio file, adjust settings, and press Start!";
-    updateHealthVisuals(); // Call it once initially to set the vignette based on starting health
-}
-
-function handleKeyDown(event) {
-    if (controlScheme === 'wasd') {
-        keys[event.key.toLowerCase()] = true;
-    }
-}
-
-function handleKeyUp(event) {
-     if (controlScheme === 'wasd') {
-        keys[event.key.toLowerCase()] = false;
-    }
-}
-
-function handleMouseMove(event) {
-    if (controlScheme === 'mouse' && gameRunning) {
-        const rect = gameContainer.getBoundingClientRect();
-        const mousePositionX = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-        const mousePositionY = -((event.clientY - rect.top) / rect.height) * 2 + 1;
-        mousePosition.x = mousePositionX;
-        mousePosition.y = mousePositionY;
-
-        const targetPosNDC = new THREE.Vector3(mousePosition.x, mousePosition.y, 0.5); 
-        targetPosNDC.unproject(camera);
-
-        const aspect = renderer.domElement.width / renderer.domElement.height;
-        const frustumHeight = camera.top - camera.bottom;
-        const frustumWidth = frustumHeight * aspect;
-        const minX = -frustumWidth / 2 + PLAYER_RADIUS;
-        const maxX = frustumWidth / 2 - PLAYER_RADIUS;
-        const minY = camera.bottom + PLAYER_RADIUS;
-        const maxY = camera.top - PLAYER_RADIUS;
-
-        mouseTargetWorldPosition.x = Math.max(minX, Math.min(maxX, targetPosNDC.x));
-        mouseTargetWorldPosition.y = Math.max(minY, Math.min(maxY, targetPosNDC.y));
-        mouseTargetWorldPosition.z = player.position.z; 
-    }
-}
-
-function handleMouseLeave() {
-    mouseTargetWorldPosition.copy(player.position);
-}
-
-function onWindowResize() {
-    const containerWidth = gameContainer.clientWidth;
-    const containerHeight = gameContainer.clientHeight;
-
-    if (!containerWidth || !containerHeight) return;
-
-    renderer.setSize(containerWidth, containerHeight);
-
-    const aspect = containerWidth / containerHeight;
-    const frustumSize = 12;
-    camera.left = frustumSize * aspect / -2;
-    camera.right = frustumSize * aspect / 2;
-    camera.top = frustumSize / 2;
-    camera.bottom = frustumSize / -2;
-    camera.updateProjectionMatrix();
-
-    if (player) player.position.y = camera.bottom + PLAYER_RADIUS + 0.5;
-    if (boss) boss.position.y = camera.top - 1.5;
-    originalCameraPos.set(camera.position.x, camera.position.y, camera.position.z);
-}
-
-function handleAudioUpload(event) {
-    const file = event.target.files[0];
-    if (file) {
-        if (loadingMessage) loadingMessage.style.display = 'block';
-        startButton.disabled = true;
-
-        if (audioPlayer.src && audioPlayer.src.startsWith('blob:')) {
-            URL.revokeObjectURL(audioPlayer.src);
-        }
-
-        const objectURL = URL.createObjectURL(file);
-        audioPlayer.src = objectURL;
-
-        if (audioContext) {
-            audioContext.close().catch(e => console.error("Error closing previous AudioContext:", e));
-            audioContext = null;
-            source = null;
-            analyser = null;
-        }
-
-        audioPlayer.onloadedmetadata = () => {
-            setupAudioContext();
-            if (audioContext) {
-                startButton.disabled = !validatePatternSelection(); 
-                if (overlayMessage) overlayMessage.textContent = `Ready to play: ${file.name}`;
-                console.log("Audio loaded and context ready:", file.name);
-            } else {
-                if (overlayMessage) overlayMessage.textContent = "Error initializing audio. Please try another file.";
-                startButton.disabled = true;
-            }
-            if (loadingMessage) loadingMessage.style.display = 'none';
-        };
-        audioPlayer.onerror = (e) => {
-            console.error("Audio loading error:", e);
-            alert("Error loading audio file. It might be corrupted or an unsupported format.");
-            if (loadingMessage) loadingMessage.style.display = 'none';
-            if (overlayMessage) overlayMessage.textContent = "Error loading audio. Please try another file.";
-            startButton.disabled = true;
-            audioUpload.value = null;
-            if (audioPlayer.src && audioPlayer.src.startsWith('blob:')) {
-                URL.revokeObjectURL(audioPlayer.src);
-                audioPlayer.src = '';
-            }
-        }
-    } else {
-        startButton.disabled = true;
-        if (overlayMessage) overlayMessage.textContent = "Upload an audio file and press Start!";
-    }
-}
-
-function setupAudioContext() {
-    if (audioContext) {
-        if (audioContext.state === 'closed') {
-            audioContext = null;
-        } else {
-            console.log("Attempting to reuse existing AudioContext.");
-            try {
-                if (!source) source = audioContext.createMediaElementSource(audioPlayer);
-                if (!analyser) analyser = audioContext.createAnalyser();
-
-                analyser.fftSize = 1024;
-                analyser.smoothingTimeConstant = 0.65;
-                const bufferLength = analyser.frequencyBinCount;
-                dataArray = new Uint8Array(bufferLength);
-
-                source.disconnect();
-                analyser.disconnect();
-                source.connect(analyser);
-                analyser.connect(audioContext.destination);
-                console.log("AudioContext reconnected/reused.");
-                return;
-            } catch (e) {
-                console.error("Error reusing/reconnecting existing AudioContext:", e, "Will attempt to recreate.");
-                audioContext.close().catch(err => console.error("Error closing faulty context:", err));
-                audioContext = null;
-                source = null;
-                analyser = null;
-            }
-        }
-    }
-
-    try {
-        console.log("Creating new AudioContext.");
-        audioContext = new (window.AudioContext || window.webkitAudioContext)();
-        source = audioContext.createMediaElementSource(audioPlayer);
-        analyser = audioContext.createAnalyser();
-        analyser.fftSize = 1024;
-        analyser.smoothingTimeConstant = 0.65;
-        const bufferLength = analyser.frequencyBinCount;
-        dataArray = new Uint8Array(bufferLength);
-
-        source.connect(analyser);
-        analyser.connect(audioContext.destination);
-        console.log("New AudioContext setup complete (FFT: 1024).");
-    } catch (e) {
-        console.error("Error setting up new AudioContext:", e);
-        alert("Could not initialize audio processing. Your browser might not support the Web Audio API or there was an issue with the audio source.");
-        audioContext = null;
-        startButton.disabled = true;
-    }
-}
-
-function readAndApplySettings() {
-    setting_baseDifficulty = parseFloat(difficultySlider.value);
-    setting_bulletDensity = parseFloat(bulletDensitySlider.value);
-    setting_patternComplexity = parseFloat(patternComplexitySlider.value);
-    setting_startHealth = parseInt(startHealthSlider.value);
-    setting_regenMultiplier = parseFloat(regenRateSlider.value);
-    controlScheme = document.querySelector('input[name="control-scheme"]:checked').value;
-
-    MAX_HEALTH = setting_startHealth; 
-
-    enabledPatternNames = availablePatterns
-        .filter(p => p.enabled)
-        .map(p => p.name);
-
-    console.log("Applying settings:", {
-        baseDifficulty: setting_baseDifficulty,
-        bulletDensity: setting_bulletDensity,
-        patternComplexity: setting_patternComplexity,
-        startHealth: setting_startHealth,
-        regenMultiplier: setting_regenMultiplier,
-        controlScheme: controlScheme,
-        enabledPatterns: enabledPatternNames
-    });
-
-    if (enabledPatternNames.length === 0) {
-        console.warn("No bullet patterns enabled! Defaulting to 'randomSpread'");
-        enabledPatternNames = ['randomSpread'];
-        const firstCheckbox = patternListElement.querySelector('input[type="checkbox"]');
-        if (firstCheckbox) {
-            firstCheckbox.checked = true;
-            const pattern = availablePatterns.find(p => p.name === firstCheckbox.dataset.patternName);
-            if(pattern) pattern.enabled = true;
-        }
-    }
-}
-
-function setSettingsEnabled(enabled) {
-    difficultySlider.disabled = !enabled;
-    bulletDensitySlider.disabled = !enabled;
-    patternComplexitySlider.disabled = !enabled;
-    startHealthSlider.disabled = !enabled;
-    regenRateSlider.disabled = !enabled;
-    controlSchemeRadios.forEach(radio => radio.disabled = !enabled);
-
-    const patternCheckboxes = patternListElement.querySelectorAll('input[type="checkbox"]');
-    patternCheckboxes.forEach(checkbox => checkbox.disabled = !enabled);
-    if (patternListElement) {
-        patternListElement.style.opacity = enabled ? '1' : '0.6';
-        patternListElement.style.pointerEvents = enabled ? 'auto' : 'none';
-    }
-
-    const settingsContainer = document.getElementById('game-settings');
-    if (settingsContainer) {
-        settingsContainer.style.opacity = enabled ? '1' : '0.6';
-    }
+    playerHealth = MAX_HEALTH; 
+    updateHealthVisuals(); 
 }
 
 // --- Pattern List UI ---
@@ -478,6 +265,7 @@ function validatePatternSelection() {
     return isValid;
 }
 
+// --- Initialization and Setup ---
 function resetGameState() {
     console.log("Resetting game state...");
 
@@ -487,13 +275,14 @@ function resetGameState() {
         cancelAnimationFrame(replayAnimationFrameId);
         replayAnimationFrameId = null;
     }
-    playerHealth = MAX_HEALTH;
+    readAndApplySettings();
+    playerHealth = MAX_HEALTH; 
     finalGameEndTime = 0;
     stopReason = "";
     let startTime = 0;
     let lastFrameTime = 0;
     let lastRegenTime = 0;
-    difficultyFactor = 0;
+    difficultyFactor = MIN_DIFFICULTY_FACTOR; 
     playerMovementHistory = []; 
 
     bullets.forEach(bullet => {
@@ -515,7 +304,7 @@ function resetGameState() {
         player.rotation.set(0, 0, 0);
         player.material.color.set(PLAYER_COLOR_NORMAL);
         player.visible = true;
-        player.userData = {};
+        player.userData = { hitCooldown: 0 }; 
         mouseTargetWorldPosition.copy(player.position);
     }
 
@@ -527,6 +316,7 @@ function resetGameState() {
         boss.material.color.set(BOSS_COLOR_BASE);
         boss.material.emissive.set(BOSS_COLOR_BASE);
         boss.material.emissiveIntensity = 0.2;
+        boss.userData = {}; 
     }
 
     if (bossLight) {
@@ -536,9 +326,27 @@ function resetGameState() {
 
     lastBulletSpawnTime = 0;
     lastPatternChangeTime = 0;
-    currentBulletPattern = enabledPatternNames.length > 0 ? enabledPatternNames[0] : 'randomSpread';
+    enabledPatternNames = availablePatterns.filter(p => p.enabled).map(p => p.name);
+    if (enabledPatternNames.length > 0) {
+         const easyPatterns = enabledPatternNames.filter(name => {
+             const pattern = availablePatterns.find(p => p.name === name);
+             return pattern && pattern.minDifficulty <= MIN_DIFFICULTY_FACTOR && pattern.minIntensity <= 0.2;
+         });
+         if (easyPatterns.length > 0) {
+             currentBulletPattern = easyPatterns[Math.floor(Math.random() * easyPatterns.length)];
+         } else {
+             currentBulletPattern = enabledPatternNames[Math.floor(Math.random() * enabledPatternNames.length)];
+         }
+    } else {
+        currentBulletPattern = 'randomSpread'; 
+    }
+    console.log("Initial pattern set to:", currentBulletPattern);
+
     spiralAngle = 0;
     wallDirection = Math.random() > 0.5 ? 1 : -1;
+
+    lastPulseTime_bassPulse = 0;
+    lastPulseTime_midBurst = 0;
 
     cameraShakeDuration = 0;
     cameraShakeIntensity = 0;
@@ -558,9 +366,72 @@ function resetGameState() {
     if (timeSurvivedDisplay) timeSurvivedDisplay.textContent = '0.00';
     if (intensityDisplay) intensityDisplay.textContent = '0.00';
     if (playerHealthDisplay) playerHealthDisplay.textContent = MAX_HEALTH.toString();
-    updateHealthVisuals(); // Call updateHealthVisuals here
+    updateHealthVisuals(); 
 }
 
+// --- Game Loop ---
+let smoothedIntensity = 0;
+let smoothedBass = 0;
+let smoothedTreble = 0;
+let smoothedLowMid = 0;
+let smoothedHighMid = 0;
+
+// --- Audio Analysis ---
+function getAudioIntensity() {
+    if (!analyser || !dataArray) {
+        return { overallIntensity: 0, bass: 0, lowMid: 0, highMid: 0, treble: 0, average: 0, smoothedIntensity: 0, smoothedBass: 0, smoothedTreble: 0, smoothedLowMid: 0, smoothedHighMid: 0 };
+    }
+    analyser.getByteFrequencyData(dataArray);
+
+    const bufferLength = analyser.frequencyBinCount;
+    const sampleRate = audioContext.sampleRate;
+
+    const bassEnd = Math.floor(bufferLength * 250 / (sampleRate / 2)); 
+    const lowMidEnd = Math.floor(bufferLength * 500 / (sampleRate / 2)); 
+    const highMidEnd = Math.floor(bufferLength * 2000 / (sampleRate / 2)); 
+    const trebleEnd = Math.floor(bufferLength * 6000 / (sampleRate / 2)); 
+
+    let bassSum = 0;
+    let lowMidSum = 0;
+    let highMidSum = 0;
+    let trebleSum = 0;
+    let totalSum = 0;
+
+    for (let i = 0; i < bufferLength; i++) {
+        const value = dataArray[i] / 255.0; 
+        totalSum += value;
+
+        if (i <= bassEnd) bassSum += value;
+        if (i > bassEnd && i <= lowMidEnd) lowMidSum += value;
+        if (i > lowMidEnd && i <= highMidEnd) highMidSum += value;
+        if (i > highMidEnd && i <= trebleEnd) trebleSum += value;
+    }
+
+    const bassAvg = bassEnd > 0 ? bassSum / bassEnd : 0;
+    const lowMidAvg = (lowMidEnd - bassEnd) > 0 ? lowMidSum / (lowMidEnd - bassEnd) : 0;
+    const highMidAvg = (highMidEnd - lowMidEnd) > 0 ? highMidSum / (highMidEnd - lowMidEnd) : 0;
+    const trebleAvg = (trebleEnd - highMidEnd) > 0 ? trebleSum / (trebleEnd - highMidEnd) : 0;
+    const overallAverage = totalSum / bufferLength;
+
+    const intensity = (bassAvg * 0.4 + lowMidAvg * 0.3 + highMidAvg * 0.2 + trebleAvg * 0.1 + overallAverage * 0.5) / 1.5; 
+
+
+    return {
+        overallIntensity: Math.min(1.0, intensity * 1.8), 
+        bass: Math.min(1.0, bassAvg * 2.0), 
+        lowMid: Math.min(1.0, lowMidAvg * 1.5),
+        highMid: Math.min(1.0, highMidAvg * 1.2),
+        treble: Math.min(1.0, trebleAvg * 1.2),
+        average: overallAverage,
+        smoothedIntensity: smoothedIntensity,
+        smoothedBass: smoothedBass,
+        smoothedTreble: smoothedTreble,
+        smoothedLowMid: smoothedLowMid,
+        smoothedHighMid: smoothedHighMid
+    };
+}
+
+// --- Game Loop ---
 function startGame() {
     if (!audioPlayer.src || audioPlayer.readyState < audioPlayer.HAVE_METADATA) {
         console.error("Audio not ready.");
@@ -606,8 +477,9 @@ function startGame() {
     resetGameState(); 
 
     gameRunning = true;
-    let startTime = performance.now();
-    lastRegenTime = startTime;
+    let startTime = performance.now(); 
+    lastFrameTime = startTime; 
+    lastRegenTime = startTime; 
 
     audioPlayer.play().then(() => {
         console.log("Audio playback started.");
@@ -621,125 +493,6 @@ function startGame() {
     });
 }
 
-function stopGame(reason = "Game Over") {
-    console.log(`Stopping game: ${reason}`);
-    const wasRunning = gameRunning;
-    if (!gameRunning && !isReplaying) { 
-        console.log("stopGame called but game already stopped/replaying.");
-        return;
-    }
-
-    finalGameEndTime = performance.now(); 
-    stopReason = reason; 
-    gameRunning = false; 
-
-    if (animationFrameId) {
-        cancelAnimationFrame(animationFrameId);
-        animationFrameId = null;
-    }
-
-    if (audioPlayer) {
-        if (!audioPlayer.paused) {
-            audioPlayer.pause();
-            console.log("Audio paused in stopGame.");
-        }
-    } else {
-        console.warn("Audio player not found during stopGame.");
-    }
-
-    if (playerMovementHistory && playerMovementHistory.length > 1 && wasRunning) {
-        console.log("Starting replay...");
-        isReplaying = true;
-        replayStartTime = performance.now();
-        replayCurrentTime = 0;
-
-        player.material.transparent = true;
-        player.material.opacity = 0.6;
-
-        if (replayAnimationFrameId) cancelAnimationFrame(replayAnimationFrameId);
-        replayAnimationFrameId = requestAnimationFrame(replayLoop);
-    } else {
-        console.log("No replay history or game wasn't running, showing overlay immediately.");
-        showGameOverOverlay();
-    }
-}
-
-function showGameOverOverlay() {
-    overlay.style.display = 'flex';
-    gameContainer.style.display = 'none';
-    setSettingsEnabled(true);
-
-    if (audioPlayer) {
-        audioPlayer.currentTime = 0;
-        console.log("Audio player time reset to 0 after game/replay.");
-    }
-
-    if (overlayMessage) {
-        if (startTime && finalGameEndTime) { 
-            const finalTime = ((finalGameEndTime - startTime) / 1000).toFixed(2);
-            overlayMessage.textContent = `${stopReason}! You survived for ${finalTime} seconds. Upload new audio or try again!`;
-        } else {
-             overlayMessage.textContent = `${stopReason}. Upload audio, choose controls, and click Start.`;
-        }
-    }
-
-    if (timeSurvivedDisplay) timeSurvivedDisplay.textContent = '0.00';
-    if (intensityDisplay) intensityDisplay.textContent = '0.00';
-    updateHealthVisuals(); 
-    player.material.opacity = 1.0; 
-    player.material.transparent = false;
-}
-
-function replayLoop(timestamp) {
-    if (!isReplaying || !playerMovementHistory || playerMovementHistory.length < 2) {
-        isReplaying = false; 
-        showGameOverOverlay(); 
-        return;
-    }
-
-    const replayDeltaTime = (timestamp - (replayStartTime + replayCurrentTime * 1000)) / 1000; 
-    replayCurrentTime = (timestamp - replayStartTime) / 1000; 
-
-    const historyDuration = playerMovementHistory[playerMovementHistory.length - 1].time;
-
-    let index1 = -1;
-    let index2 = -1;
-    for (let i = 0; i < playerMovementHistory.length - 1; i++) {
-        if (playerMovementHistory[i].time <= replayCurrentTime && playerMovementHistory[i + 1].time >= replayCurrentTime) {
-            index1 = i;
-            index2 = i + 1;
-            break;
-        }
-    }
-
-    if (index1 !== -1 && index2 !== -1) {
-        const t0 = playerMovementHistory[index1].time;
-        const t1 = playerMovementHistory[index2].time;
-        const factor = (t1 > t0) ? (replayCurrentTime - t0) / (t1 - t0) : 0; 
-
-        const replayX = THREE.MathUtils.lerp(playerMovementHistory[index1].x, playerMovementHistory[index2].x, factor);
-        const replayY = THREE.MathUtils.lerp(playerMovementHistory[index1].y, playerMovementHistory[index2].y, factor);
-        player.position.set(replayX, replayY, player.position.z);
-
-    } else if (replayCurrentTime < playerMovementHistory[0].time) {
-         player.position.set(playerMovementHistory[0].x, playerMovementHistory[0].y, player.position.z);
-    } else {
-        const lastPoint = playerMovementHistory[playerMovementHistory.length - 1];
-        player.position.set(lastPoint.x, lastPoint.y, player.position.z);
-    }
-
-    renderer.render(scene, camera); 
-
-    if (replayCurrentTime >= historyDuration) {
-        console.log("Replay finished.");
-        isReplaying = false;
-        replayAnimationFrameId = null;
-        showGameOverOverlay(); 
-    } else {
-        replayAnimationFrameId = requestAnimationFrame(replayLoop);
-    }
-}
-
 function gameLoop(timestamp) {
     if (!gameRunning) { 
          if (animationFrameId) cancelAnimationFrame(animationFrameId);
@@ -749,20 +502,25 @@ function gameLoop(timestamp) {
 
     animationFrameId = requestAnimationFrame(gameLoop); 
 
-    const currentTime = performance.now();
-    const deltaTime = lastFrameTime > 0 ? (currentTime - lastFrameTime) / 1000 : 0; 
-    lastFrameTime = currentTime; 
+    if (!startTime) {
+        startTime = timestamp;
+        lastFrameTime = timestamp;
+    }
+    const currentTime = timestamp; 
+    const deltaTime = (currentTime - lastFrameTime) / 1000;
+    lastFrameTime = currentTime;
 
-    const elapsedTime = startTime ? (currentTime - startTime) / 1000 : 0; 
+    const cappedDeltaTime = Math.min(deltaTime, 1/30); 
 
-    const effectiveElapsedTime = elapsedTime * setting_baseDifficulty; 
-    const scaledTimeDifficulty = Math.min(1.0, Math.pow(effectiveElapsedTime / MAX_DIFFICULTY_TIME, DIFFICULTY_POWER_SCALE));
-    difficultyFactor = scaledTimeDifficulty; 
-    difficultyFactor = Math.max(0, Math.min(1.5, difficultyFactor)); 
+    const elapsedTime = (currentTime - startTime) / 1000;
 
+    const effectiveElapsedTime = elapsedTime * setting_baseDifficulty;
+    const timeScaleFactor = Math.min(1.0, Math.pow(effectiveElapsedTime / MAX_DIFFICULTY_TIME, DIFFICULTY_POWER_SCALE));
+    difficultyFactor = MIN_DIFFICULTY_FACTOR + timeScaleFactor * (1.0 - MIN_DIFFICULTY_FACTOR);
+    difficultyFactor = Math.min(1.5, difficultyFactor);
 
     const audioDataRaw = getAudioIntensity();
-    const smoothingFactor = Math.min(1.0, deltaTime * 15); 
+    const smoothingFactor = Math.min(1.0, cappedDeltaTime * 15);
     smoothedIntensity = THREE.MathUtils.lerp(smoothedIntensity, audioDataRaw.overallIntensity, smoothingFactor);
     smoothedBass = THREE.MathUtils.lerp(smoothedBass, audioDataRaw.bass, smoothingFactor);
     smoothedTreble = THREE.MathUtils.lerp(smoothedTreble, audioDataRaw.treble, smoothingFactor);
@@ -778,13 +536,13 @@ function gameLoop(timestamp) {
     };
 
     if (timeSurvivedDisplay) timeSurvivedDisplay.textContent = elapsedTime.toFixed(2);
-    if (intensityDisplay) intensityDisplay.textContent = audioDataRaw.overallIntensity.toFixed(2); 
+    if (intensityDisplay) intensityDisplay.textContent = audioData.smoothedIntensity.toFixed(2); 
 
-    updatePlayer(deltaTime, elapsedTime); 
-    updateBoss(audioData, elapsedTime, deltaTime);
-    updateBullets(audioData, elapsedTime, deltaTime, difficultyFactor); 
-    checkCollisions();
-    updateEnvironment(audioData, elapsedTime, deltaTime);
+    updatePlayer(cappedDeltaTime, elapsedTime); 
+    updateBoss(audioData, elapsedTime, cappedDeltaTime);
+    updateBullets(audioData, elapsedTime, cappedDeltaTime, difficultyFactor); 
+    checkCollisions(cappedDeltaTime); 
+    updateEnvironment(audioData, elapsedTime, cappedDeltaTime);
     handleRegeneration(currentTime); 
     updateHealthVisuals(); 
 
@@ -803,6 +561,7 @@ function gameLoop(timestamp) {
     }
 }
 
+// --- Player Update ---
 function updatePlayer(deltaTime, elapsedTime) { 
     if (!player) return;
 
@@ -845,6 +604,7 @@ function updatePlayer(deltaTime, elapsedTime) {
     }
 }
 
+// --- Boss Update ---
 function updateBoss(audioData, elapsedTime, deltaTime) {
     if (!boss) return;
 
@@ -901,78 +661,93 @@ function updateBoss(audioData, elapsedTime, deltaTime) {
 const bulletGeometry = new THREE.SphereGeometry(0.1, 8, 8);
 const baseBulletMaterial = new THREE.MeshBasicMaterial({ color: 0xffa500 });
 
+let lastPulseTime_bassPulse = 0;
+let lastPulseTime_midBurst = 0;
+
 const bulletPatterns = {
-    randomSpread: (audioData, elapsedTime, difficultyFactor) => {
-        const spawnRate = 8 + 20 * difficultyFactor * audioData.smoothedIntensity * setting_bulletDensity;
+    randomSpread: (audioData, elapsedTime, difficultyFactor, deltaTime) => {
+        const baseRate = 5;
+        const scaledRate = 30 * difficultyFactor * audioData.smoothedIntensity * setting_bulletDensity;
+        const spawnRate = baseRate + scaledRate;
         const bulletSpeed = 3 + 3 * difficultyFactor * audioData.smoothedLowMid;
-        if (Math.random() < spawnRate * (1 / 60)) { 
+        if (Math.random() < spawnRate * deltaTime) {
             const angle = Math.random() * Math.PI * 2;
             const speed = bulletSpeed * (0.8 + Math.random() * 0.4);
             spawnBullet(angle, speed, audioData);
         }
     },
-    targetedStream: (audioData, elapsedTime, difficultyFactor) => {
-        const spawnRate = 5 + 15 * difficultyFactor * audioData.smoothedHighMid * setting_bulletDensity;
+    targetedStream: (audioData, elapsedTime, difficultyFactor, deltaTime) => {
+        const baseRate = 3;
+        const scaledRate = 25 * difficultyFactor * audioData.smoothedHighMid * setting_bulletDensity;
+        const spawnRate = baseRate + scaledRate;
         const bulletSpeed = 4 + 4 * difficultyFactor;
-        const accuracy = 0.2 - 0.18 * difficultyFactor * setting_patternComplexity; 
+        const accuracy = 0.25 - 0.2 * difficultyFactor * setting_patternComplexity; 
 
-        if (Math.random() < spawnRate * (1 / 60)) {
+        if (Math.random() < spawnRate * deltaTime) {
             const angleToPlayer = Math.atan2(player.position.y - boss.position.y, player.position.x - boss.position.x);
             const randomOffset = (Math.random() - 0.5) * accuracy * Math.PI;
             spawnBullet(angleToPlayer + randomOffset, bulletSpeed, audioData);
         }
     },
-    spiralOut: (audioData, elapsedTime, difficultyFactor) => {
-        const spirals = Math.max(1, Math.floor(2 + 4 * difficultyFactor * setting_patternComplexity));
-        const rotationSpeed = 0.8 + 1.5 * difficultyFactor;
-        const spawnRate = 15 + 35 * difficultyFactor * audioData.smoothedIntensity * setting_bulletDensity;
-        const bulletSpeed = 2.5 + 2.5 * difficultyFactor * audioData.smoothedTreble;
+    spiralOut: (audioData, elapsedTime, difficultyFactor, deltaTime) => {
+        const spirals = Math.max(1, Math.floor(1.5 + 4 * difficultyFactor * setting_patternComplexity)); 
+        const rotationSpeed = 0.6 + 1.8 * difficultyFactor;
+        const baseRate = 10;
+        const scaledRate = 40 * difficultyFactor * audioData.smoothedIntensity * setting_bulletDensity;
+        const spawnRate = baseRate + scaledRate;
+        const bulletSpeed = 2.5 + 3 * difficultyFactor * audioData.smoothedTreble;
 
-        spiralAngle += rotationSpeed * (1 / 60) * (Math.PI * 2); 
+        spiralAngle += rotationSpeed * deltaTime * (Math.PI * 2); 
 
-        if (Math.random() < spawnRate * (1 / 60)) {
+        if (Math.random() < spawnRate * deltaTime) {
             for (let i = 0; i < spirals; i++) {
                 const angle = spiralAngle + (i / spirals) * Math.PI * 2;
                 spawnBullet(angle, bulletSpeed, audioData);
             }
         }
     },
-    wallSweep: (audioData, elapsedTime, difficultyFactor) => {
-        const bulletsInWall = Math.floor(10 + 20 * difficultyFactor * setting_patternComplexity);
-        const wallSpeed = 1.5 + 2 * difficultyFactor;
-        const spawnRate = 0.8 + 2 * difficultyFactor * setting_bulletDensity; 
-        const bulletSpeed = 3 + 2 * difficultyFactor;
+    wallSweep: (audioData, elapsedTime, difficultyFactor, deltaTime) => {
+        const bulletsInWall = Math.floor(8 + 25 * difficultyFactor * setting_patternComplexity); 
+        const wallSpeed = 1.5 + 2 * difficultyFactor; 
+        const baseRate = 0.5; 
+        const scaledRate = 2.5 * difficultyFactor * setting_bulletDensity;
+        const spawnRate = baseRate + scaledRate; 
+        const bulletSpeed = 3 + 2.5 * difficultyFactor; 
 
-        if (Math.random() < spawnRate * (1 / 60)) {
-            const startAngle = wallDirection > 0 ? Math.PI * 1.1 : Math.PI * 1.9; 
-            const endAngle = wallDirection > 0 ? Math.PI * 1.9 : Math.PI * 1.1;
+        if (Math.random() < spawnRate * deltaTime) {
+             const centerAngle = Math.PI * 1.5; 
+             const sweepWidth = Math.PI * (0.4 + 0.4 * difficultyFactor * setting_patternComplexity); 
+             const startAngle = centerAngle - sweepWidth / 2 * wallDirection;
+             const endAngle = centerAngle + sweepWidth / 2 * wallDirection;
 
             for (let i = 0; i < bulletsInWall; i++) {
-                const angle = THREE.MathUtils.lerp(startAngle, endAngle, i / (bulletsInWall - 1));
+                const angle = THREE.MathUtils.lerp(startAngle, endAngle, i / (bulletsInWall -1)); 
                 spawnBullet(angle, bulletSpeed, audioData);
             }
             wallDirection *= -1; 
         }
     },
-    bassPulse: (audioData, elapsedTime, difficultyFactor) => {
-        const threshold = 0.7 + (1.0 - difficultyFactor) * 0.2; 
-        const cooldown = 0.4 - 0.2 * difficultyFactor;
-        const numBullets = Math.floor(8 + 16 * difficultyFactor * setting_patternComplexity);
-        const speed = 3.5 + 3 * difficultyFactor * audioData.smoothedIntensity;
+    bassPulse: (audioData, elapsedTime, difficultyFactor, deltaTime) => {
+        const threshold = 0.65 + (1.0 - difficultyFactor) * 0.25; 
+        const cooldown = 0.45 - 0.25 * difficultyFactor; 
+        const numBullets = Math.floor(6 + 20 * difficultyFactor * setting_patternComplexity * audioData.smoothedBass); 
+        const speed = 3.0 + 4 * difficultyFactor * audioData.smoothedIntensity; 
 
         if (audioData.smoothedBass > threshold && (elapsedTime - (lastPulseTime_bassPulse || 0) > cooldown)) {
+            const angleOffset = Math.random() * Math.PI * 2; 
             for (let i = 0; i < numBullets; i++) {
-                const angle = (i / numBullets) * Math.PI * 2;
+                const angle = angleOffset + (i / numBullets) * Math.PI * 2;
                 spawnBullet(angle, speed, audioData);
             }
-            lastPulseTime_bassPulse = elapsedTime; 
+            lastPulseTime_bassPulse = elapsedTime;
         }
     },
-    midBurst: (audioData, elapsedTime, difficultyFactor) => {
-        const threshold = 0.6 + (1.0 - difficultyFactor) * 0.15;
-        const cooldown = 0.25 - 0.1 * difficultyFactor;
-        const numBullets = Math.floor(3 + 5 * difficultyFactor * setting_patternComplexity);
-        const spread = Math.PI / (4 + 2 * difficultyFactor * setting_patternComplexity); 
+    midBurst: (audioData, elapsedTime, difficultyFactor, deltaTime) => {
+        const threshold = 0.55 + (1.0 - difficultyFactor) * 0.2;
+        const cooldown = 0.3 - 0.15 * difficultyFactor;
+        const numBullets = Math.floor(2 + 6 * difficultyFactor * setting_patternComplexity);
+        const spread = Math.PI / (3.5 + 3 * difficultyFactor * setting_patternComplexity);
+        const speed = 4 + 3 * difficultyFactor * audioData.smoothedLowMid; 
 
         if (audioData.smoothedLowMid > threshold && (elapsedTime - (lastPulseTime_midBurst || 0) > cooldown)) {
             const angleToPlayer = Math.atan2(player.position.y - boss.position.y, player.position.x - boss.position.x);
@@ -980,53 +755,59 @@ const bulletPatterns = {
                 const angle = angleToPlayer + (Math.random() - 0.5) * spread;
                 spawnBullet(angle, speed * (0.9 + Math.random() * 0.2), audioData);
             }
-            lastPulseTime_midBurst = elapsedTime; 
+            lastPulseTime_midBurst = elapsedTime;
         }
     },
-    crossfire: (audioData, elapsedTime, difficultyFactor) => {
-        const spawnRate = 3 + 10 * difficultyFactor * setting_bulletDensity;
-        const bulletSpeed = 4 + 4 * difficultyFactor;
-        const angleOffset = Math.PI / (3 + 3 * difficultyFactor * setting_patternComplexity); 
+    crossfire: (audioData, elapsedTime, difficultyFactor, deltaTime) => {
+        const baseRate = 2;
+        const scaledRate = 12 * difficultyFactor * setting_bulletDensity;
+        const spawnRate = baseRate + scaledRate;
+        const bulletSpeed = 3.5 + 5 * difficultyFactor; 
+        const angleOffsetBase = Math.PI / 6; 
+        const angleOffsetVariation = Math.PI / (4 + 4 * difficultyFactor * setting_patternComplexity);
 
-        if (Math.random() < spawnRate * (1/60)) {
+        if (Math.random() < spawnRate * deltaTime) {
             const angleToPlayer = Math.atan2(player.position.y - boss.position.y, player.position.x - boss.position.x);
-            spawnBullet(angleToPlayer - angleOffset, bulletSpeed * (0.9 + Math.random() * 0.2), audioData);
-            spawnBullet(angleToPlayer + angleOffset, bulletSpeed * (0.9 + Math.random() * 0.2), audioData);
+            const offset = angleOffsetBase + (Math.random() - 0.5) * angleOffsetVariation;
+            spawnBullet(angleToPlayer - offset, bulletSpeed * (0.9 + Math.random() * 0.2), audioData);
+            spawnBullet(angleToPlayer + offset, bulletSpeed * (0.9 + Math.random() * 0.2), audioData);
         }
     },
-    wave: (audioData, elapsedTime, difficultyFactor) => {
-        const spawnRate = 6 + 18 * difficultyFactor * setting_bulletDensity;
-        const bulletSpeed = 3 + 3 * difficultyFactor;
-        const amplitude = 0.1 + 0.4 * difficultyFactor * setting_patternComplexity * audioData.smoothedTreble; 
-        const frequency = 2 + 4 * difficultyFactor * setting_patternComplexity;
-        const numBullets = 5 + 10 * difficultyFactor * setting_patternComplexity;
+    wave: (audioData, elapsedTime, difficultyFactor, deltaTime) => {
+        const baseRate = 4;
+        const scaledRate = 22 * difficultyFactor * setting_bulletDensity;
+        const spawnRate = baseRate + scaledRate;
+        const bulletSpeed = 2.8 + 3.5 * difficultyFactor;
+        const amplitude = 0.15 + 0.5 * difficultyFactor * setting_patternComplexity * audioData.smoothedTreble; 
+        const frequency = 1.5 + 5 * difficultyFactor * setting_patternComplexity; 
+        const numBullets = Math.floor(4 + 12 * difficultyFactor * setting_patternComplexity); 
 
-        if (Math.random() < spawnRate * (1/60)) {
+        if (Math.random() < spawnRate * deltaTime) {
             const baseAngle = Math.atan2(player.position.y - boss.position.y, player.position.x - boss.position.x);
             for(let i = 0; i < numBullets; i++) {
-                const timeOffset = Math.sin(elapsedTime * frequency + (i / numBullets) * Math.PI * 2) * amplitude;
+                const timeOffset = Math.cos(elapsedTime * frequency + (i / numBullets) * Math.PI * 4) * amplitude; 
                 const angle = baseAngle + timeOffset;
                 spawnBullet(angle, bulletSpeed, audioData);
             }
         }
     },
-    shotgun: (audioData, elapsedTime, difficultyFactor) => {
-        const spawnRate = 1.5 + 4 * difficultyFactor * setting_bulletDensity; 
-        const bulletSpeed = 5 + 3 * difficultyFactor;
-        const numPellets = Math.floor(5 + 10 * difficultyFactor * setting_patternComplexity);
-        const spread = Math.PI / (5 + (1 - difficultyFactor) * 5); 
+    shotgun: (audioData, elapsedTime, difficultyFactor, deltaTime) => {
+        const baseRate = 1.0; 
+        const scaledRate = 5 * difficultyFactor * setting_bulletDensity;
+        const spawnRate = baseRate + scaledRate;
+        const bulletSpeed = 4.5 + 4 * difficultyFactor; 
+        const numPellets = Math.floor(4 + 15 * difficultyFactor * setting_patternComplexity * audioData.smoothedIntensity); 
+        const spread = Math.PI / (4 + (1 - difficultyFactor) * 6); 
 
-        if (Math.random() < spawnRate * (1/60)) {
+        if (Math.random() < spawnRate * deltaTime) {
             const angleToPlayer = Math.atan2(player.position.y - boss.position.y, player.position.x - boss.position.x);
             for (let i = 0; i < numPellets; i++) {
                 const angle = angleToPlayer + (Math.random() - 0.5) * spread;
-                spawnBullet(angle, bulletSpeed * (0.8 + Math.random() * 0.4), audioData); 
+                spawnBullet(angle, bulletSpeed * (0.7 + Math.random() * 0.6), audioData); 
             }
         }
     },
 };
-let lastPulseTime_bassPulse = 0;
-let lastPulseTime_midBurst = 0;
 
 function spawnBullet(angle, speed, audioData) {
     const bullet = new THREE.Mesh(bulletGeometry, baseBulletMaterial.clone()); 
@@ -1034,8 +815,8 @@ function spawnBullet(angle, speed, audioData) {
     bullet.position.copy(boss.position);
     bullet.userData.velocity = new THREE.Vector3(Math.cos(angle) * speed, Math.sin(angle) * speed, 0);
 
-    const intensityFactor = Math.min(1, audioData.smoothedIntensity * 1.5); 
-    const frequencyFactor = THREE.MathUtils.smoothstep(audioData.smoothedBass, 0.0, 1.0); 
+    const intensityFactor = Math.min(1, (audioData.smoothedIntensity || 0) * 1.5);
+    const frequencyFactor = THREE.MathUtils.smoothstep(audioData.smoothedBass || 0, 0.0, 1.0);
 
     const bulletColor = BULLET_COLOR_LOW.clone().lerp(BULLET_COLOR_HIGH, frequencyFactor);
     bulletColor.multiplyScalar(0.8 + intensityFactor * 0.4); 
@@ -1043,70 +824,96 @@ function spawnBullet(angle, speed, audioData) {
     bullet.material.color.set(bulletColor);
 
     const baseScale = 0.1;
-    const scaleFactor = baseScale * (1 + audioData.smoothedBass * 0.5); 
+    const scaleFactor = baseScale * (1 + (audioData.smoothedBass || 0) * 0.5);
     bullet.scale.set(scaleFactor, scaleFactor, scaleFactor);
+
+    if (!bullet.geometry.boundingSphere) bullet.geometry.computeBoundingSphere();
 
     scene.add(bullet);
     bullets.push(bullet);
 }
 
 function chooseBulletPattern(audioData, elapsedTime, difficultyFactor) {
-    const patternChangeCooldown = 5 - 2 * setting_patternComplexity; 
+    const patternChangeCooldown = 6 - 2.5 * setting_patternComplexity; 
 
-    if (elapsedTime - lastPatternChangeTime > patternChangeCooldown) {
-        const eligiblePatterns = availablePatterns.filter(p => {
+    if (elapsedTime - lastPatternChangeTime > patternChangeCooldown || !currentBulletPattern) {
+         const eligiblePatterns = availablePatterns.filter(p => {
             if (!p.enabled) return false;
             if (p.minDifficulty > difficultyFactor) return false;
-            if (p.minIntensity > audioData.smoothedIntensity) return false;
-            if (p.requires === 'bass' && audioData.smoothedBass < 0.5) return false; 
-            if (p.requires === 'mid' && audioData.smoothedLowMid < 0.4) return false;
+            if (p.minIntensity > (audioData.smoothedIntensity || 0) && elapsedTime > 5) return false; 
+            if (p.requires === 'bass' && (audioData.smoothedBass || 0) < 0.4) return false; 
+            if (p.requires === 'mid' && (audioData.smoothedLowMid || 0) < 0.3) return false; 
             return true;
         }).map(p => p.name);
 
+        let newPattern = null;
         if (eligiblePatterns.length > 0) {
-            const newPattern = eligiblePatterns[Math.floor(Math.random() * eligiblePatterns.length)];
-            if (newPattern !== currentBulletPattern) {
-                console.log(`Changing pattern to: ${newPattern} (Difficulty: ${difficultyFactor.toFixed(2)}, Intensity: ${audioData.smoothedIntensity.toFixed(2)})`);
-                currentBulletPattern = newPattern;
-                lastPatternChangeTime = elapsedTime;
-                if (currentBulletPattern !== 'spiralOut') spiralAngle = 0;
+            newPattern = eligiblePatterns[Math.floor(Math.random() * eligiblePatterns.length)];
+        } else {
+            const fallbackPatterns = availablePatterns.filter(p => p.enabled && p.minDifficulty <= difficultyFactor).map(p=>p.name);
+            if (fallbackPatterns.length > 0) {
+                newPattern = fallbackPatterns[Math.floor(Math.random() * fallbackPatterns.length)];
+            } else {
+                 if (enabledPatternNames.includes('randomSpread')) {
+                     newPattern = 'randomSpread';
+                 } else if (enabledPatternNames.length > 0) {
+                     newPattern = enabledPatternNames[0];
+                 }
             }
-        } else if (!currentBulletPattern) {
-            currentBulletPattern = 'randomSpread';
-            console.log("Falling back to randomSpread pattern.");
+        }
+
+        if (newPattern && newPattern !== currentBulletPattern) {
+            console.log(`Changing pattern to: ${newPattern} (Difficulty: ${difficultyFactor.toFixed(2)}, Intensity: ${(audioData.smoothedIntensity || 0).toFixed(2)})`);
+            currentBulletPattern = newPattern;
+            lastPatternChangeTime = elapsedTime;
+            if (currentBulletPattern !== 'bassPulse') lastPulseTime_bassPulse = 0;
+            if (currentBulletPattern !== 'midBurst') lastPulseTime_midBurst = 0;
+            if (currentBulletPattern !== 'spiralOut') spiralAngle = 0;
+        } else if (!currentBulletPattern && newPattern) {
+            console.log(`Setting initial pattern to: ${newPattern}`);
+            currentBulletPattern = newPattern;
+            lastPatternChangeTime = elapsedTime;
         }
     }
 }
 
-function executeBulletPattern(audioData, elapsedTime, difficultyFactor) {
+function executeBulletPattern(audioData, elapsedTime, difficultyFactor, deltaTime) {
     if (!currentBulletPattern || !bulletPatterns[currentBulletPattern]) {
-        console.warn(`Current pattern "${currentBulletPattern}" not found, defaulting to randomSpread.`);
-        currentBulletPattern = 'randomSpread';
-        if (!bulletPatterns[currentBulletPattern]) return; 
+         chooseBulletPattern(audioData, elapsedTime, difficultyFactor);
+         if (!currentBulletPattern || !bulletPatterns[currentBulletPattern]) {
+             console.error(`Error: Invalid or no bullet pattern selected ("${currentBulletPattern}"). Bullets may not spawn.`);
+             if (availablePatterns.find(p => p.name === 'randomSpread' && p.enabled)) {
+                 currentBulletPattern = 'randomSpread';
+             } else {
+                 return;
+             }
+        }
     }
-    if (currentBulletPattern === 'bassPulse' && typeof lastPulseTime_bassPulse === 'undefined') lastPulseTime_bassPulse = 0;
-    if (currentBulletPattern === 'midBurst' && typeof lastPulseTime_midBurst === 'undefined') lastPulseTime_midBurst = 0;
-
-    bulletPatterns[currentBulletPattern](audioData, elapsedTime, difficultyFactor);
+    bulletPatterns[currentBulletPattern](audioData, elapsedTime, difficultyFactor, deltaTime);
 }
 
 function updateBullets(audioData, elapsedTime, deltaTime, difficultyFactor) {
     chooseBulletPattern(audioData, elapsedTime, difficultyFactor);
-    executeBulletPattern(audioData, elapsedTime, difficultyFactor);
+    executeBulletPattern(audioData, elapsedTime, difficultyFactor, deltaTime);
 
     const aspect = renderer.domElement.width / renderer.domElement.height;
     const frustumHeight = camera.top - camera.bottom;
     const frustumWidth = frustumHeight * aspect;
+    const boundsMargin = 2; 
     const bounds = {
-        left: -frustumWidth / 2 - 1, 
-        right: frustumWidth / 2 + 1,
-        top: camera.top + 1,
-        bottom: camera.bottom - 1
+        left: -frustumWidth / 2 - boundsMargin,
+        right: frustumWidth / 2 + boundsMargin,
+        top: camera.top + boundsMargin,
+        bottom: camera.bottom - boundsMargin
     };
 
     for (let i = bullets.length - 1; i >= 0; i--) {
         const bullet = bullets[i];
-        bullet.position.addScaledVector(bullet.userData.velocity, deltaTime);
+        if (bullet.userData.velocity) {
+            bullet.position.addScaledVector(bullet.userData.velocity, deltaTime);
+        } else {
+             console.warn("Bullet missing velocity data:", bullet); 
+        }
 
         if (bullet.position.x < bounds.left || bullet.position.x > bounds.right ||
             bullet.position.y < bounds.bottom || bullet.position.y > bounds.top)
@@ -1120,118 +927,54 @@ function updateBullets(audioData, elapsedTime, deltaTime, difficultyFactor) {
 }
 
 // --- Collision Detection ---
-function checkCollisions() {
-    if (!player || !player.geometry.boundingSphere || player.userData.hitCooldown > 0) {
-        return; 
+function checkCollisions(deltaTime) { 
+    if (!player || !player.geometry.boundingSphere) {
+        return;
     }
 
-    const playerWorldPos = player.position;
-    const playerRadiusSq = PLAYER_RADIUS * PLAYER_RADIUS;
-
-    for (let i = bullets.length - 1; i >= 0; i--) {
-        const bullet = bullets[i];
-        if (!bullet.geometry.boundingSphere) bullet.geometry.computeBoundingSphere();
-        const bulletRadius = bullet.geometry.boundingSphere.radius * bullet.scale.x; 
-        const bulletWorldPos = bullet.position;
-
-        const distanceSq = playerWorldPos.distanceToSquared(bulletWorldPos);
-        const radiiSumSq = (PLAYER_RADIUS + bulletRadius) * (PLAYER_RADIUS + bulletRadius);
-
-        if (distanceSq < radiiSumSq) {
-            playerHealth -= 10; 
-            playerHealthDisplay.textContent = Math.max(0, playerHealth).toString();
-            updateHealthVisuals(); 
-
-            triggerCameraShake(0.2, 150); 
-            flashPlayerColor();
-            player.userData.hitCooldown = 300; 
-
-            scene.remove(bullet);
-            if (bullet.geometry) bullet.geometry.dispose();
-            if (bullet.material) bullet.material.dispose();
-            bullets.splice(i, 1);
-
-            if (playerHealth <= 0 && gameRunning) { 
-                stopGame("Player defeated");
-                return; 
-            }
-            break; 
-        }
-    }
     if (player.userData.hitCooldown > 0) {
-        player.userData.hitCooldown -= (1000/60); 
+        player.userData.hitCooldown -= deltaTime * 1000; 
         if (player.userData.hitCooldown < 0) player.userData.hitCooldown = 0;
     }
-}
 
-function flashPlayerColor() {
-    if (player) {
-        player.material.color.set(PLAYER_COLOR_HIT);
-        setTimeout(() => {
-            if (player) player.material.color.set(PLAYER_COLOR_NORMAL); 
-        }, PLAYER_HIT_DURATION);
+    if (player.userData.hitCooldown <= 0) {
+        const playerWorldPos = player.position;
+        for (let i = bullets.length - 1; i >= 0; i--) {
+            const bullet = bullets[i];
+            if (!bullet.geometry || !bullet.geometry.boundingSphere) {
+                if (bullet.geometry) bullet.geometry.computeBoundingSphere();
+                 if (!bullet.geometry.boundingSphere) continue; 
+            }
+
+            const bulletRadius = bullet.geometry.boundingSphere.radius * bullet.scale.x;
+            const bulletWorldPos = bullet.position;
+
+            const distanceSq = playerWorldPos.distanceToSquared(bulletWorldPos);
+            const radiiSum = PLAYER_RADIUS + bulletRadius;
+            const radiiSumSq = radiiSum * radiiSum;
+
+            if (distanceSq < radiiSumSq) {
+                playerHealth -= 10;
+                playerHealthDisplay.textContent = Math.max(0, Math.ceil(playerHealth)).toString(); 
+                updateHealthVisuals();
+
+                triggerCameraShake(0.2, 150);
+                flashPlayerColor();
+                player.userData.hitCooldown = 300; 
+
+                scene.remove(bullet);
+                if (bullet.geometry) bullet.geometry.dispose();
+                if (bullet.material) bullet.material.dispose();
+                bullets.splice(i, 1);
+
+                if (playerHealth <= 0 && gameRunning) {
+                    stopGame("Player defeated");
+                    return; 
+                }
+                break; 
+            }
+        }
     }
-}
-
-// --- Audio Analysis ---
-let smoothedIntensity = 0;
-let smoothedBass = 0;
-let smoothedTreble = 0;
-let smoothedLowMid = 0;
-let smoothedHighMid = 0;
-
-function getAudioIntensity() {
-    if (!analyser || !dataArray) {
-        return { overallIntensity: 0, bass: 0, lowMid: 0, highMid: 0, treble: 0, average: 0, smoothedIntensity: 0, smoothedBass: 0, smoothedTreble: 0, smoothedLowMid: 0, smoothedHighMid: 0 };
-    }
-    analyser.getByteFrequencyData(dataArray);
-
-    const bufferLength = analyser.frequencyBinCount;
-    const sampleRate = audioContext.sampleRate;
-
-    const bassEnd = Math.floor(bufferLength * 250 / (sampleRate / 2)); 
-    const lowMidEnd = Math.floor(bufferLength * 500 / (sampleRate / 2)); 
-    const highMidEnd = Math.floor(bufferLength * 2000 / (sampleRate / 2)); 
-    const trebleEnd = Math.floor(bufferLength * 6000 / (sampleRate / 2)); 
-
-    let bassSum = 0;
-    let lowMidSum = 0;
-    let highMidSum = 0;
-    let trebleSum = 0;
-    let totalSum = 0;
-
-    for (let i = 0; i < bufferLength; i++) {
-        const value = dataArray[i] / 255.0; 
-        totalSum += value;
-
-        if (i <= bassEnd) bassSum += value;
-        if (i > bassEnd && i <= lowMidEnd) lowMidSum += value;
-        if (i > lowMidEnd && i <= highMidEnd) highMidSum += value;
-        if (i > highMidEnd && i <= trebleEnd) trebleSum += value;
-    }
-
-    const bassAvg = bassEnd > 0 ? bassSum / bassEnd : 0;
-    const lowMidAvg = (lowMidEnd - bassEnd) > 0 ? lowMidSum / (lowMidEnd - bassEnd) : 0;
-    const highMidAvg = (highMidEnd - lowMidEnd) > 0 ? highMidSum / (highMidEnd - lowMidEnd) : 0;
-    const trebleAvg = (trebleEnd - highMidEnd) > 0 ? trebleSum / (trebleEnd - highMidEnd) : 0;
-    const overallAverage = totalSum / bufferLength;
-
-    const intensity = (bassAvg * 0.4 + lowMidAvg * 0.3 + highMidAvg * 0.2 + trebleAvg * 0.1 + overallAverage * 0.5) / 1.5; 
-
-
-    return {
-        overallIntensity: Math.min(1.0, intensity * 1.8), 
-        bass: Math.min(1.0, bassAvg * 2.0), 
-        lowMid: Math.min(1.0, lowMidAvg * 1.5),
-        highMid: Math.min(1.0, highMidAvg * 1.2),
-        treble: Math.min(1.0, trebleAvg * 1.2),
-        average: overallAverage,
-        smoothedIntensity: smoothedIntensity,
-        smoothedBass: smoothedBass,
-        smoothedTreble: smoothedTreble,
-        smoothedLowMid: smoothedLowMid,
-        smoothedHighMid: smoothedHighMid
-    };
 }
 
 // --- Environment & Effects ---
@@ -1264,6 +1007,7 @@ function updateHealthVisuals() {
     }
 }
 
+// --- Regeneration ---
 function handleRegeneration(currentTime) {
     const regenInterval = PLAYER_REGEN_INTERVAL / Math.max(0.1, setting_regenMultiplier); 
     const regenAmount = PLAYER_REGEN_RATE;
@@ -1275,6 +1019,7 @@ function handleRegeneration(currentTime) {
     }
 }
 
+// --- Camera Shake ---
 function triggerCameraShake(intensity, duration) {
     if (intensity > cameraShakeIntensity) { 
         cameraShakeIntensity = intensity;
@@ -1306,9 +1051,326 @@ function applyCameraShake(currentTime) {
     }
 }
 
-// --- Global Variables for Game State (Used across functions) ---
-let startTime = 0; 
-let lastFrameTime = 0; 
-
 // --- Start ---
+function onWindowResize() {
+    const containerWidth = gameContainer.clientWidth;
+    const containerHeight = gameContainer.clientHeight;
+
+    if (!containerWidth || !containerHeight) return;
+
+    renderer.setSize(containerWidth, containerHeight);
+
+    const aspect = containerWidth / containerHeight;
+    const frustumSize = 12;
+    camera.left = frustumSize * aspect / -2;
+    camera.right = frustumSize * aspect / 2;
+    camera.top = frustumSize / 2;
+    camera.bottom = frustumSize / -2;
+    camera.updateProjectionMatrix();
+
+    if (player) player.position.y = camera.bottom + PLAYER_RADIUS + 0.5;
+    if (boss) boss.position.y = camera.top - 1.5;
+    originalCameraPos.set(camera.position.x, camera.position.y, camera.position.z);
+}
+
+// --- Handle Key Presses ---
+function handleKeyDown(event) {
+    if (controlScheme === 'wasd') {
+        keys[event.key.toLowerCase()] = true;
+    }
+}
+
+function handleKeyUp(event) {
+     if (controlScheme === 'wasd') {
+        keys[event.key.toLowerCase()] = false;
+    }
+}
+
+// --- Handle Mouse Movement ---
+function handleMouseMove(event) {
+    if (controlScheme === 'mouse' && gameRunning) {
+        const rect = gameContainer.getBoundingClientRect();
+        const mousePositionX = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+        const mousePositionY = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+        mousePosition.x = mousePositionX;
+        mousePosition.y = mousePositionY;
+
+        const targetPosNDC = new THREE.Vector3(mousePosition.x, mousePosition.y, 0.5); 
+        targetPosNDC.unproject(camera);
+
+        const aspect = renderer.domElement.width / renderer.domElement.height;
+        const frustumHeight = camera.top - camera.bottom;
+        const frustumWidth = frustumHeight * aspect;
+        const minX = -frustumWidth / 2 + PLAYER_RADIUS;
+        const maxX = frustumWidth / 2 - PLAYER_RADIUS;
+        const minY = camera.bottom + PLAYER_RADIUS;
+        const maxY = camera.top - PLAYER_RADIUS;
+
+        mouseTargetWorldPosition.x = Math.max(minX, Math.min(maxX, targetPosNDC.x));
+        mouseTargetWorldPosition.y = Math.max(minY, Math.min(maxY, targetPosNDC.y));
+        mouseTargetWorldPosition.z = player.position.z; 
+    }
+}
+
+function handleMouseLeave() {
+    mouseTargetWorldPosition.copy(player.position);
+}
+
+// --- Handle Audio Upload ---
+function handleAudioUpload(event) {
+    const file = event.target.files[0];
+    if (file) {
+        if (loadingMessage) loadingMessage.style.display = 'block';
+        startButton.disabled = true;
+
+        if (audioPlayer.src && audioPlayer.src.startsWith('blob:')) {
+            URL.revokeObjectURL(audioPlayer.src);
+        }
+
+        const objectURL = URL.createObjectURL(file);
+        audioPlayer.src = objectURL;
+
+        if (audioContext) {
+            audioContext.close().catch(e => console.error("Error closing previous AudioContext:", e));
+            audioContext = null;
+            source = null;
+            analyser = null;
+        }
+
+        audioPlayer.onloadedmetadata = () => {
+            setupAudioContext();
+            if (audioContext) {
+                startButton.disabled = !validatePatternSelection(); 
+                if (overlayMessage) overlayMessage.textContent = `Ready to play: ${file.name}`;
+                console.log("Audio loaded and context ready:", file.name);
+            } else {
+                if (overlayMessage) overlayMessage.textContent = "Error initializing audio. Please try another file.";
+                startButton.disabled = true;
+            }
+            if (loadingMessage) loadingMessage.style.display = 'none';
+        };
+        audioPlayer.onerror = (e) => {
+            console.error("Audio loading error:", e);
+            alert("Error loading audio file. It might be corrupted or an unsupported format.");
+            if (loadingMessage) loadingMessage.style.display = 'none';
+            if (overlayMessage) overlayMessage.textContent = "Error loading audio. Please try another file.";
+            startButton.disabled = true;
+            audioUpload.value = null;
+            if (audioPlayer.src && audioPlayer.src.startsWith('blob:')) {
+                URL.revokeObjectURL(audioPlayer.src);
+                audioPlayer.src = '';
+            }
+        }
+    } else {
+        startButton.disabled = true;
+        if (overlayMessage) overlayMessage.textContent = "Upload an audio file and press Start!";
+    }
+}
+
+// --- Setup Audio Context ---
+function setupAudioContext() {
+    if (audioContext) {
+        if (audioContext.state === 'closed') {
+            audioContext = null;
+        } else {
+            console.log("Attempting to reuse existing AudioContext.");
+            try {
+                if (!source) source = audioContext.createMediaElementSource(audioPlayer);
+                if (!analyser) analyser = audioContext.createAnalyser();
+
+                analyser.fftSize = 1024;
+                analyser.smoothingTimeConstant = 0.65;
+                const bufferLength = analyser.frequencyBinCount;
+                dataArray = new Uint8Array(bufferLength);
+
+                source.disconnect();
+                analyser.disconnect();
+                source.connect(analyser);
+                analyser.connect(audioContext.destination);
+                console.log("AudioContext reconnected/reused.");
+                return;
+            } catch (e) {
+                console.error("Error reusing/reconnecting existing AudioContext:", e, "Will attempt to recreate.");
+                audioContext.close().catch(err => console.error("Error closing faulty context:", err));
+                audioContext = null;
+                source = null;
+                analyser = null;
+            }
+        }
+    }
+
+    try {
+        console.log("Creating new AudioContext.");
+        audioContext = new (window.AudioContext || window.webkitAudioContext)();
+        source = audioContext.createMediaElementSource(audioPlayer);
+        analyser = audioContext.createAnalyser();
+        analyser.fftSize = 1024;
+        analyser.smoothingTimeConstant = 0.65;
+        const bufferLength = analyser.frequencyBinCount;
+        dataArray = new Uint8Array(bufferLength);
+
+        source.connect(analyser);
+        analyser.connect(audioContext.destination);
+        console.log("New AudioContext setup complete (FFT: 1024).");
+    } catch (e) {
+        console.error("Error setting up new AudioContext:", e);
+        alert("Could not initialize audio processing. Your browser might not support the Web Audio API or there was an issue with the audio source.");
+        audioContext = null;
+        startButton.disabled = true;
+    }
+}
+
+// --- Validate Pattern Selection ---
+function validatePatternSelection() {
+    const enabledCount = availablePatterns.filter(p => p.enabled).length;
+    const isValid = enabledCount > 0;
+    if (patternNoteElement) {
+        patternNoteElement.style.color = isValid ? '#999' : '#ff6666'; 
+    }
+    if (startButton) {
+         startButton.disabled = !isValid || !audioPlayer.src || audioPlayer.readyState < audioPlayer.HAVE_METADATA || loadingMessage.style.display === 'block';
+    }
+    return isValid;
+}
+
+// --- Stop Game ---
+function stopGame(reason = "Game Over") {
+    console.log(`Stopping game: ${reason}`);
+    const wasRunning = gameRunning;
+    if (!gameRunning && !isReplaying) { 
+        console.log("stopGame called but game already stopped/replaying.");
+        return;
+    }
+
+    finalGameEndTime = performance.now(); 
+    stopReason = reason; 
+    gameRunning = false; 
+
+    if (animationFrameId) {
+        cancelAnimationFrame(animationFrameId);
+        animationFrameId = null;
+    }
+
+    if (audioPlayer) {
+        if (!audioPlayer.paused) {
+            audioPlayer.pause();
+            console.log("Audio paused in stopGame.");
+        }
+    } else {
+        console.warn("Audio player not found during stopGame.");
+    }
+
+    if (playerMovementHistory && playerMovementHistory.length > 1 && wasRunning) {
+        console.log("Starting replay...");
+        isReplaying = true;
+        replayStartTime = performance.now();
+        replayCurrentTime = 0;
+
+        player.material.transparent = true;
+        player.material.opacity = 0.6;
+
+        if (replayAnimationFrameId) cancelAnimationFrame(replayAnimationFrameId);
+        replayAnimationFrameId = requestAnimationFrame(replayLoop);
+    } else {
+        console.log("No replay history or game wasn't running, showing overlay immediately.");
+        showGameOverOverlay();
+    }
+}
+
+// --- Show Game Over Overlay ---
+function showGameOverOverlay() {
+    overlay.style.display = 'flex';
+    gameContainer.style.display = 'none';
+    setSettingsEnabled(true);
+
+    if (audioPlayer) {
+        audioPlayer.currentTime = 0;
+        console.log("Audio player time reset to 0 after game/replay.");
+    }
+
+    if (overlayMessage) {
+        if (startTime && finalGameEndTime) { 
+            const finalTime = ((finalGameEndTime - startTime) / 1000).toFixed(2);
+            overlayMessage.textContent = `${stopReason}! You survived for ${finalTime} seconds. Upload new audio or try again!`;
+        } else {
+             overlayMessage.textContent = `${stopReason}. Upload audio, choose controls, and click Start.`;
+        }
+    }
+
+    if (timeSurvivedDisplay) timeSurvivedDisplay.textContent = '0.00';
+    if (intensityDisplay) intensityDisplay.textContent = '0.00';
+    updateHealthVisuals(); 
+    player.material.opacity = 1.0; 
+    player.material.transparent = false;
+}
+
+// --- Flash Player Color ---
+function flashPlayerColor() {
+    if (player) {
+        player.material.color.set(PLAYER_COLOR_HIT);
+        setTimeout(() => {
+            if (player) player.material.color.set(PLAYER_COLOR_NORMAL); 
+        }, PLAYER_HIT_DURATION);
+    }
+}
+
+// --- Read and Apply Settings ---
+function readAndApplySettings() {
+    setting_baseDifficulty = parseFloat(difficultySlider.value);
+    setting_bulletDensity = parseFloat(bulletDensitySlider.value);
+    setting_patternComplexity = parseFloat(patternComplexitySlider.value);
+    setting_startHealth = parseInt(startHealthSlider.value);
+    setting_regenMultiplier = parseFloat(regenRateSlider.value);
+    controlScheme = document.querySelector('input[name="control-scheme"]:checked').value;
+
+    MAX_HEALTH = setting_startHealth; 
+
+    enabledPatternNames = availablePatterns
+        .filter(p => p.enabled)
+        .map(p => p.name);
+
+    console.log("Applying settings:", {
+        baseDifficulty: setting_baseDifficulty,
+        bulletDensity: setting_bulletDensity,
+        patternComplexity: setting_patternComplexity,
+        startHealth: setting_startHealth,
+        regenMultiplier: setting_regenMultiplier,
+        controlScheme: controlScheme,
+        enabledPatterns: enabledPatternNames
+    });
+
+    if (enabledPatternNames.length === 0) {
+        console.warn("No bullet patterns enabled! Defaulting to 'randomSpread'");
+        enabledPatternNames = ['randomSpread'];
+        const firstCheckbox = patternListElement.querySelector('input[type="checkbox"]');
+        if (firstCheckbox) {
+            firstCheckbox.checked = true;
+            const pattern = availablePatterns.find(p => p.name === firstCheckbox.dataset.patternName);
+            if(pattern) pattern.enabled = true;
+        }
+    }
+}
+
+// --- Set Settings Enabled ---
+function setSettingsEnabled(enabled) {
+    difficultySlider.disabled = !enabled;
+    bulletDensitySlider.disabled = !enabled;
+    patternComplexitySlider.disabled = !enabled;
+    startHealthSlider.disabled = !enabled;
+    regenRateSlider.disabled = !enabled;
+    controlSchemeRadios.forEach(radio => radio.disabled = !enabled);
+
+    const patternCheckboxes = patternListElement.querySelectorAll('input[type="checkbox"]');
+    patternCheckboxes.forEach(checkbox => checkbox.disabled = !enabled);
+    if (patternListElement) {
+        patternListElement.style.opacity = enabled ? '1' : '0.6';
+        patternListElement.style.pointerEvents = enabled ? 'auto' : 'none';
+    }
+
+    const settingsContainer = document.getElementById('game-settings');
+    if (settingsContainer) {
+        settingsContainer.style.opacity = enabled ? '1' : '0.6';
+    }
+}
+
 init();
