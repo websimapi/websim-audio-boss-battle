@@ -1,19 +1,20 @@
 // --- UI Interactions and Element Management ---
 import * as THREE from 'three';
-import { availablePatterns, setPatternEnabled, getEnabledPatternNames } from './config.js';
+import { availablePatterns, setPatternEnabled, getEnabledPatternNames, defaultSettings } from './config.js';
 import { setupAudioContext as initializeAudio, closeAudioContext } from './audio.js';
-import { state, startGame, stopGame, resetGameState, startReplay } from './game.js';
+import { state, hostStartGame, stopGame } from './game.js'; 
+import { seededRandom } from './utils.js'; 
 
 // --- DOM Element References ---
-// Make uiElements exportable so other modules could potentially access it if needed (though prefer passing elements)
 export let uiElements = {};
 
 export function cacheUIElements() {
     uiElements = {
         canvas: document.getElementById('game-canvas'),
         audioUpload: document.getElementById('audio-upload'),
+        audioUploadLabel: document.querySelector('label[for="audio-upload"]'), 
         startButton: document.getElementById('start-button'),
-        replayButton: document.getElementById('replay-button'), 
+        replayButton: document.getElementById('replay-button'),
         audioPlayer: document.getElementById('audio-player'),
         timeSurvivedDisplay: document.getElementById('time-survived'),
         intensityDisplay: document.getElementById('intensity'),
@@ -21,7 +22,7 @@ export function cacheUIElements() {
         gameContainer: document.getElementById('game-container'),
         overlay: document.getElementById('overlay'),
         loadingMessage: document.getElementById('loading-message'),
-        overlayMessage: document.getElementById('overlay').querySelector('p'),
+        overlayMessage: document.getElementById('overlay').querySelector('.status-message'), 
         controlSchemeRadios: document.querySelectorAll('input[name="control-scheme"]'),
         patternListElement: document.getElementById('pattern-list'),
         patternNoteElement: document.querySelector('.pattern-note'),
@@ -40,220 +41,227 @@ export function cacheUIElements() {
         gameSettingsContainer: document.getElementById('game-settings'),
 
         // Replay Elements
-        replayControlsContainer: document.getElementById('replay-controls'), 
-        exitReplayButton: document.getElementById('exit-replay-button'),     
+        replayControlsContainer: document.getElementById('replay-controls'),
+        exitReplayButton: document.getElementById('exit-replay-button'),
+
+        // Multiplayer Elements
+        lobbyContainer: document.getElementById('lobby-container'),
+        lobbyPlayersList: document.getElementById('lobby-players'),
+        lobbyInstructions: document.getElementById('lobby-instructions'),
+        playerCountDisplay: document.getElementById('player-count'),
+        spectatorCountDisplay: document.getElementById('spectator-count'),
+        spectatorMessage: document.getElementById('spectator-message'),
     };
-    // Add a check to ensure essential elements were found
-    if (!uiElements.canvas || !uiElements.overlay || !uiElements.gameContainer || !uiElements.replayButton) {
-        console.error("Essential UI elements (canvas, overlay, gameContainer, replayButton) not found! Check HTML IDs.");
+    if (!uiElements.canvas || !uiElements.overlay || !uiElements.gameContainer || !uiElements.lobbyContainer) {
+        console.error("Essential UI elements not found! Check HTML IDs.");
     }
 }
 
 export function setupUIEventListeners() {
-    if (!Object.keys(uiElements).length || !uiElements.canvas) { // Check for canvas as a proxy for initialization
-        console.error("UI Elements not cached or essential elements missing. Call cacheUIElements() first.");
+    if (!Object.keys(uiElements).length || !uiElements.canvas) {
+        console.error("UI Elements not cached or essential elements missing.");
         return;
     }
 
-    // Audio Upload
-    uiElements.audioUpload?.addEventListener('change', handleAudioUpload);
+    // Audio Upload (Host Only)
+    uiElements.audioUpload?.addEventListener('change', handleAudioUpload); 
 
-    // Start Button
+    // Start Button (Host Only)
     uiElements.startButton?.addEventListener('click', () => {
-         // Resume audio context if suspended (often required after user interaction)
-        if (state.audioContext && state.audioContext.state === 'suspended') {
-            state.audioContext.resume().then(() => {
-                console.log("AudioContext resumed on Start.");
-                startGame();
-            }).catch(e => {
-                console.error("Error resuming AudioContext:", e);
-                alert("Could not resume audio. Please interact with the page (e.g., click) and try again.");
-                stopGame("Audio Resume Failed");
-            });
-        } else {
-            startGame();
+        if (state.isHost) {
+            if (state.audioContext && state.audioContext.state === 'suspended') {
+                state.audioContext.resume().then(() => {
+                    console.log("AudioContext resumed on Start button click.");
+                    hostStartGame(); 
+                }).catch(e => {
+                    console.error("Error resuming AudioContext:", e);
+                    alert("Could not resume audio. Please interact with the page and try again.");
+                });
+            } else {
+                 hostStartGame();
+            }
         }
     });
 
-    // Replay Button
+    // Replay Button (Functionality TBD in multiplayer context)
     uiElements.replayButton?.addEventListener('click', () => {
-        console.log("Replay button clicked");
-         // Resume audio context if suspended (needed for replay audio too)
-         if (state.audioContext && state.audioContext.state === 'suspended') {
-             state.audioContext.resume().then(() => {
-                 console.log("AudioContext resumed for Replay.");
-                 startReplay();
-             }).catch(e => {
-                 console.error("Error resuming AudioContext for Replay:", e);
-                 alert("Could not resume audio for replay. Please interact with the page (e.g., click) and try again.");
-                 stopGame("Audio Resume Failed"); // Stop if audio can't resume
-             });
-         } else {
-            startReplay();
-         }
+        console.warn("Replay button clicked - functionality TBD for multiplayer.");
     });
 
-    // Exit Replay Button
+    // Exit Replay Button (Functionality TBD)
     uiElements.exitReplayButton?.addEventListener('click', () => {
         console.log("Exit Replay button clicked");
-        stopGame("Replay Exited"); // Stop the game/replay loop
-        // Ensure replay mode is explicitly turned off
+        stopGame("Replay Exited"); 
         state.replayMode = false;
-        hideReplayControls(); // Hide replay controls immediately
-        // showOverlay is called by stopGame, which should handle showing the regular overlay
+        hideReplayControls();
     });
 
-
-    // Control Scheme Selection
+    // Control Scheme Selection (Local Preference)
     uiElements.controlSchemeRadios?.forEach(radio => {
-        radio.addEventListener('change', handleControlSchemeChange);
+        radio.addEventListener('change', handleControlSchemeChange); 
     });
 
-    // Settings Sliders
+    // Settings Sliders & Patterns (Host Only Interaction)
     uiElements.difficultySlider?.addEventListener('input', handleSettingChange);
     uiElements.bulletDensitySlider?.addEventListener('input', handleSettingChange);
     uiElements.patternComplexitySlider?.addEventListener('input', handleSettingChange);
     uiElements.startHealthSlider?.addEventListener('input', handleSettingChange);
     uiElements.regenRateSlider?.addEventListener('input', handleSettingChange);
-
-    // Pattern Selection Checkboxes
     uiElements.patternListElement?.addEventListener('change', handlePatternSelectionChange);
 
     // Initial Population
-    populatePatternList();
-    updateSettingsDisplay();
-    validatePatternSelection(); // Ensure button state is correct initially
-    hideReplayControls(); // Ensure replay controls are hidden initially
+    populatePatternList(); 
+    updateSettingsDisplay(); 
+    validatePatternSelection(); 
+    hideReplayControls();
 }
 
 // --- Event Handlers ---
 
-function handleAudioUpload(event) {
+async function handleAudioUpload(event) {
+    if (!state.isHost) return; 
+
     const file = event.target.files[0];
     const { audioPlayer, loadingMessage, startButton, overlayMessage } = uiElements;
 
     if (!audioPlayer || !loadingMessage || !startButton || !overlayMessage) return;
 
     if (file) {
-        loadingMessage.style.display = 'block';
+        loadingMessage.style.display = 'inline-flex'; 
         startButton.disabled = true;
-        overlayMessage.textContent = "Loading audio...";
+        overlayMessage.textContent = "Uploading & processing audio...";
 
-        // Clean up previous audio object URL
-        if (audioPlayer.src && audioPlayer.src.startsWith('blob:')) {
-            URL.revokeObjectURL(audioPlayer.src);
-        }
+        try {
+            const uploadedUrl = await websim.upload(file);
+            console.log("Audio uploaded successfully:", uploadedUrl);
 
-        const objectURL = URL.createObjectURL(file);
-        audioPlayer.src = objectURL;
+            state.room.updateRoomState({ audioUrl: uploadedUrl });
 
-        // Handle potential errors during loading metadata
-        audioPlayer.onerror = (e) => {
-            console.error("Audio loading error:", e);
-            alert("Error loading audio file. It might be corrupted or an unsupported format.");
+            audioPlayer.src = uploadedUrl;
+
+            audioPlayer.onerror = (e) => { 
+                 console.error("Audio loading error (host):", e);
+                 alert("Error loading audio file. It might be corrupted or an unsupported format.");
+                 loadingMessage.style.display = 'none';
+                 overlayMessage.textContent = "Error loading audio. Please try another file.";
+                 startButton.disabled = true;
+                 state.room.updateRoomState({ audioUrl: null }); 
+                 if (uiElements.audioUpload) uiElements.audioUpload.value = null;
+                 closeAudioContext();
+                 state.audioContext = null; state.analyser = null; state.source = null; state.dataArray = null;
+            };
+
+            audioPlayer.onloadedmetadata = () => {
+                const audioSetupResult = initializeAudio(audioPlayer, startButton, overlayMessage);
+                if (audioSetupResult) {
+                    state.audioContext = audioSetupResult.audioContext;
+                    state.analyser = audioSetupResult.analyser;
+                    state.source = audioSetupResult.source;
+                    state.dataArray = audioSetupResult.dataArray;
+                    startButton.disabled = !validatePatternSelection(); 
+                    overlayMessage.textContent = `Audio Ready: ${file.name}. Start when ready.`;
+                    console.log("Host audio loaded and context ready:", file.name);
+                } else {
+                    overlayMessage.textContent = "Error initializing host audio processing.";
+                    startButton.disabled = true;
+                    state.room.updateRoomState({ audioUrl: null }); 
+                }
+                loadingMessage.style.display = 'none';
+            };
+
+        } catch (error) {
+            console.error('Error uploading file:', error);
+            alert(`Failed to upload audio: ${error.message}`);
             loadingMessage.style.display = 'none';
-            overlayMessage.textContent = "Error loading audio. Please try another file.";
+            overlayMessage.textContent = "Audio upload failed. Please try again.";
             startButton.disabled = true;
             if (uiElements.audioUpload) uiElements.audioUpload.value = null;
-            // Clean up blob URL on error too
-            if (audioPlayer.src && audioPlayer.src.startsWith('blob:')) {
-                URL.revokeObjectURL(audioPlayer.src);
-                audioPlayer.src = '';
-            }
-            // Ensure audio context is reset if it failed during setup previously
-             closeAudioContext();
-             state.audioContext = null;
-             state.analyser = null;
-             state.source = null;
-             state.dataArray = null;
-        };
-
-        // Setup audio context *after* metadata is loaded
-        audioPlayer.onloadedmetadata = () => {
-            // Attempt to setup/reuse the audio context
-            const audioSetupResult = initializeAudio(audioPlayer, startButton, overlayMessage);
-
-            if (audioSetupResult) {
-                 // Update game state with the new context details
-                state.audioContext = audioSetupResult.audioContext;
-                state.analyser = audioSetupResult.analyser;
-                state.source = audioSetupResult.source;
-                state.dataArray = audioSetupResult.dataArray;
-
-                startButton.disabled = !validatePatternSelection(); // Check pattern selection validity
-                overlayMessage.textContent = `Ready to play: ${file.name}`;
-                console.log("Audio loaded and context ready:", file.name);
-            } else {
-                // Handle failure in initializeAudio
-                overlayMessage.textContent = "Error initializing audio processing. Please try another file or reload.";
-                startButton.disabled = true;
-            }
-            loadingMessage.style.display = 'none';
-        };
+            state.room.updateRoomState({ audioUrl: null });
+        }
 
     } else {
-        // No file selected
         startButton.disabled = true;
-        overlayMessage.textContent = "Upload an audio file and press Start!";
-        // Clean up if a file was previously loaded and then cancelled
-        if (audioPlayer.src && audioPlayer.src.startsWith('blob:')) {
-            URL.revokeObjectURL(audioPlayer.src);
-        }
-        audioPlayer.src = '';
+        overlayMessage.textContent = "Host needs to upload an audio file.";
+        state.room.updateRoomState({ audioUrl: null }); 
         closeAudioContext();
-        state.audioContext = null;
-        state.analyser = null;
-        state.source = null;
-        state.dataArray = null;
+        state.audioContext = null; state.analyser = null; state.source = null; state.dataArray = null;
     }
 }
 
 function handleControlSchemeChange(event) {
-    state.settings.controlScheme = event.target.value;
-    console.log("Control Scheme changed to:", state.settings.controlScheme);
-    // Reset keyboard keys if switching away from WASD
+    state.settings.controlScheme = event.target.value; 
+    console.log("Local Control Scheme changed to:", state.settings.controlScheme);
     if (state.settings.controlScheme !== 'wasd') {
          Object.keys(state.keys).forEach(key => state.keys[key] = false);
     }
 }
 
 function handleSettingChange(event) {
+    if (!state.isHost || state.gameStatus !== 'lobby') return; 
+
     const { id, value, type } = event.target;
     const parsedValue = type === 'range' ? parseFloat(value) : value;
+    let settingChanged = false;
 
     switch (id) {
         case 'difficulty-slider':
-            state.settings.baseDifficulty = parsedValue;
+            if (state.settings.baseDifficulty !== parsedValue) {
+                 state.settings.baseDifficulty = parsedValue;
+                 settingChanged = true;
+            }
             break;
         case 'bullet-density-slider':
-            state.settings.bulletDensity = parsedValue;
+             if (state.settings.bulletDensity !== parsedValue) {
+                 state.settings.bulletDensity = parsedValue;
+                 settingChanged = true;
+             }
             break;
         case 'pattern-complexity-slider':
-            state.settings.patternComplexity = parsedValue;
+            if (state.settings.patternComplexity !== parsedValue) {
+                 state.settings.patternComplexity = parsedValue;
+                 settingChanged = true;
+             }
             break;
         case 'start-health-slider':
-            state.settings.startHealth = parseInt(value);
-            state.maxHealth = state.settings.startHealth;
-            // If game isn't running, update player health immediately
-            if (!state.gameRunning) {
-                state.playerHealth = state.settings.startHealth;
-                updateGameStatsUI(); // Update the stats display
-                 updateHealthVisuals(); // Update vignette based on new max health
-            }
-            break; 
+            const intValue = parseInt(value);
+             if (state.settings.startHealth !== intValue) {
+                 state.settings.startHealth = intValue;
+                 state.maxHealth = state.settings.startHealth; 
+                 settingChanged = true;
+             }
+            break;
         case 'regen-rate-slider':
-            state.settings.regenMultiplier = parsedValue;
+            if (state.settings.regenMultiplier !== parsedValue) {
+                 state.settings.regenMultiplier = parsedValue;
+                 settingChanged = true;
+             }
             break;
     }
-    updateSettingsDisplay();
+
+    updateSettingsDisplay(); 
+
+    if (settingChanged) {
+        console.log("Host updating gameSettings in room state:", state.settings);
+        state.room.updateRoomState({ gameSettings: { ...state.settings } }); 
+    }
 }
 
 function handlePatternSelectionChange(event) {
+     if (!state.isHost || state.gameStatus !== 'lobby') {
+         if (event.target.type === 'checkbox') {
+             event.target.checked = !event.target.checked;
+         }
+         return;
+     }
+
     if (event.target.type === 'checkbox') {
         const patternName = event.target.dataset.patternName;
         const isEnabled = event.target.checked;
-        setPatternEnabled(patternName, isEnabled);
-        validatePatternSelection(); // Re-validate after change
+        setPatternEnabled(patternName, isEnabled); 
+        validatePatternSelection(); 
+
+        console.log("Host updating gameSettings (patterns changed):", state.settings);
+        state.room.updateRoomState({ gameSettings: { ...state.settings } });
     }
 }
 
@@ -262,8 +270,9 @@ function handlePatternSelectionChange(event) {
 export function updateSettingsDisplay() {
     const { settings } = state;
     const {
+        difficultySlider, bulletDensitySlider, patternComplexitySlider, startHealthSlider, regenRateSlider,
         difficultyValueSpan, bulletDensityValueSpan, patternComplexityValueSpan,
-        startHealthValueSpan, regenRateValueSpan, playerHealthDisplay
+        startHealthValueSpan, regenRateValueSpan
     } = uiElements;
 
     if (difficultyValueSpan) difficultyValueSpan.textContent = settings.baseDifficulty.toFixed(1);
@@ -272,11 +281,12 @@ export function updateSettingsDisplay() {
     if (startHealthValueSpan) startHealthValueSpan.textContent = settings.startHealth;
     if (regenRateValueSpan) regenRateValueSpan.textContent = settings.regenMultiplier.toFixed(1);
 
-    // Update the main health display if it's visible (relevant before game start)
-    // Use state.playerHealth which reflects changes from the slider immediately if game not running
-    if (playerHealthDisplay && !state.gameRunning) {
-        playerHealthDisplay.textContent = state.playerHealth.toString();
-    }
+    if (difficultySlider && parseFloat(difficultySlider.value) !== settings.baseDifficulty) difficultySlider.value = settings.baseDifficulty;
+    if (bulletDensitySlider && parseFloat(bulletDensitySlider.value) !== settings.bulletDensity) bulletDensitySlider.value = settings.bulletDensity;
+    if (patternComplexitySlider && parseFloat(patternComplexitySlider.value) !== settings.patternComplexity) patternComplexitySlider.value = settings.patternComplexity;
+    if (startHealthSlider && parseInt(startHealthSlider.value) !== settings.startHealth) startHealthSlider.value = settings.startHealth;
+    if (regenRateSlider && parseFloat(regenRateSlider.value) !== settings.regenMultiplier) regenRateSlider.value = settings.regenMultiplier;
+
 }
 
 export function populatePatternList() {
@@ -289,122 +299,210 @@ export function populatePatternList() {
         const checkbox = document.createElement('input');
         checkbox.type = 'checkbox';
         checkbox.id = `pattern-${pattern.name}`;
-        checkbox.checked = pattern.enabled;
+        const configPattern = availablePatterns.find(p => p.name === pattern.name);
+        checkbox.checked = configPattern ? configPattern.enabled : false;
         checkbox.dataset.patternName = pattern.name;
+        checkbox.disabled = !state.isHost || state.gameStatus !== 'lobby'; 
 
         const label = document.createElement('label');
         label.htmlFor = `pattern-${pattern.name}`;
         label.textContent = pattern.label;
+        if (checkbox.disabled) {
+             li.style.opacity = '0.6';
+             li.style.pointerEvents = 'none';
+             label.style.cursor = 'not-allowed';
+        }
 
         li.appendChild(checkbox);
         li.appendChild(label);
         patternListElement.appendChild(li);
     });
-    validatePatternSelection(); // Validate after populating
+    validatePatternSelection(); 
 }
 
 export function validatePatternSelection() {
     const { patternNoteElement, startButton, audioPlayer, loadingMessage } = uiElements;
-    const enabledCount = getEnabledPatternNames().length; 
+    const enabledCount = getEnabledPatternNames().length;
     const isValid = enabledCount > 0;
+
     if (patternNoteElement) {
-        // Use style properties directly for reliable detection in CSS
-        patternNoteElement.style.color = isValid ? '' : 'rgb(255, 102, 102)'; // Use a specific color value for CSS targeting
+        patternNoteElement.style.color = isValid ? '' : 'rgb(255, 102, 102)';
         patternNoteElement.style.fontWeight = isValid ? '' : 'bold';
-        // Remove styles if valid to revert to CSS defaults
-        if (isValid) {
-            patternNoteElement.removeAttribute('style');
-        }
+        if (isValid) patternNoteElement.removeAttribute('style');
     }
-    if (startButton) {
-         // Disable if patterns invalid OR audio not ready OR audio loading
-         const audioReady = audioPlayer && audioPlayer.src && audioPlayer.readyState >= audioPlayer.HAVE_METADATA;
-         const isLoading = loadingMessage && loadingMessage.style.display !== 'none'; // Check if NOT hidden
+
+    if (startButton && state.isHost) {
+         const audioUrl = state.room.roomState?.audioUrl; 
+         const audioReady = !!audioUrl;
+         const isLoading = loadingMessage && loadingMessage.style.display !== 'none';
          startButton.disabled = !isValid || !audioReady || isLoading;
+    } else if (startButton && !state.isHost) {
+         startButton.disabled = true; 
     }
+
     return isValid;
 }
 
-export function setSettingsEnabled(enabled) {
+export function setHostControlsEnabled(enabled) {
      const {
-        difficultySlider, bulletDensitySlider, patternComplexitySlider,
-        startHealthSlider, regenRateSlider, controlSchemeRadios,
-        patternListElement, gameSettingsContainer, audioUpload
+        audioUpload, audioUploadLabel, startButton,
+        gameSettingsContainer, patternListElement
     } = uiElements;
 
-    const elementsToToggle = [
-        difficultySlider, bulletDensitySlider, patternComplexitySlider,
-        startHealthSlider, regenRateSlider
-    ];
-    controlSchemeRadios?.forEach(radio => elementsToToggle.push(radio));
-    patternListElement?.querySelectorAll('input[type="checkbox"]').forEach(cb => elementsToToggle.push(cb));
-    if (audioUpload) elementsToToggle.push(audioUpload);
+    if (audioUpload) audioUpload.style.display = enabled ? 'none' : 'none'; 
+    if (audioUploadLabel) audioUploadLabel.style.display = enabled ? 'inline-flex' : 'none';
+    if (startButton) startButton.style.display = enabled ? 'inline-flex' : 'none';
+    if (gameSettingsContainer) gameSettingsContainer.style.display = enabled ? 'flex' : 'none';
 
-    elementsToToggle.forEach(el => { if (el) el.disabled = !enabled; });
+    if (gameSettingsContainer && gameSettingsContainer.style.display !== 'none') {
+         const elementsToToggle = [
+             uiElements.difficultySlider, uiElements.bulletDensitySlider, uiElements.patternComplexitySlider,
+             uiElements.startHealthSlider, uiElements.regenRateSlider
+         ];
+         patternListElement?.querySelectorAll('input[type="checkbox"]').forEach(cb => elementsToToggle.push(cb));
+         elementsToToggle.forEach(el => { if (el) el.disabled = !enabled; }); 
 
-    // Adjust opacity and pointer events for visual feedback
-    if (gameSettingsContainer) {
-        gameSettingsContainer.style.opacity = enabled ? '1' : '0.6';
-        gameSettingsContainer.style.pointerEvents = enabled ? 'auto' : 'none';
-    }
-     // Make file upload label look disabled too
-    const uploadLabel = document.querySelector('label[for="audio-upload"]');
-    if (uploadLabel) {
-        // Directly manipulate style for disabling look instead of relying on complex CSS selectors
-        if (!enabled) {
-            uploadLabel.style.opacity = '0.6';
-            uploadLabel.style.cursor = 'not-allowed';
-            uploadLabel.style.pointerEvents = 'none'; // Prevent clicks entirely
-             // Add specific class for styling if needed, although direct style might be simpler here
-            // uploadLabel.classList.add('disabled');
-        } else {
-            uploadLabel.style.opacity = '1';
-            uploadLabel.style.cursor = 'pointer';
-            uploadLabel.style.pointerEvents = 'auto';
-            // uploadLabel.classList.remove('disabled');
-        }
-    }
+         patternListElement?.querySelectorAll('li').forEach(li => {
+             const cb = li.querySelector('input[type="checkbox"]');
+             if (cb && cb.disabled) {
+                 li.style.opacity = '0.6';
+                 li.style.pointerEvents = 'none';
+                 li.querySelector('label').style.cursor = 'not-allowed';
+             } else {
+                  li.style.opacity = '1';
+                  li.style.pointerEvents = 'auto';
+                  li.querySelector('label').style.cursor = 'pointer';
+             }
+         });
+     }
+
+     validatePatternSelection(); 
 }
 
 export function updateGameStatsUI() {
      const { timeSurvivedDisplay, intensityDisplay, playerHealthDisplay } = uiElements;
-     const { elapsedTime, audioData, playerHealth } = state;
+     const { elapsedTime, audioData, playerHealth } = state; 
 
      if (timeSurvivedDisplay) timeSurvivedDisplay.textContent = elapsedTime.toFixed(2);
-     // Use raw intensity for display, smoothed for gameplay
      if (intensityDisplay) intensityDisplay.textContent = (audioData?.overallIntensity ?? 0).toFixed(2);
-     // Ensure player health display shows the rounded value (regen rounds it)
      if (playerHealthDisplay) playerHealthDisplay.textContent = Math.max(0, Math.round(playerHealth)).toString();
 }
 
-export function showOverlay(message, showReplayOption = false) {
-     const { overlay, overlayMessage, gameContainer, replayButton, startButton, audioUpload } = uiElements;
-     const statusMessageElement = overlay?.querySelector('.status-message'); // Use specific class
+export function updatePlayerCounts(playerCount, spectatorCount) {
+    const { playerCountDisplay, spectatorCountDisplay } = uiElements;
+    if (playerCountDisplay) playerCountDisplay.textContent = playerCount.toString();
+    if (spectatorCountDisplay) spectatorCountDisplay.textContent = spectatorCount.toString();
+}
+
+export function updateOverlayStatus(message) {
+     const { overlayMessage } = uiElements;
+     if (overlayMessage && state.overlay?.style.display !== 'none') { 
+         overlayMessage.textContent = message;
+     }
+}
+
+export function showOverlay(message, showReplay = false) { 
+     const { overlay, overlayMessage, gameContainer, replayButton, lobbyContainer, gameSettingsContainer } = uiElements;
 
      if (overlay) overlay.style.display = 'flex';
-     if (statusMessageElement) statusMessageElement.textContent = message; // Update the correct paragraph
+     if (overlayMessage) overlayMessage.textContent = message;
      if (gameContainer) gameContainer.style.display = 'none';
-     setSettingsEnabled(true); // Enable settings when overlay is shown
 
-     // Show/hide replay button based on flag and if data exists
-     if (replayButton) {
-         replayButton.style.display = (showReplayOption && state.replayData && state.replayData.length > 0) ? 'inline-flex' : 'none'; // Use inline-flex
+     if (lobbyContainer) {
+         lobbyContainer.style.display = state.gameStatus === 'lobby' ? 'block' : 'none';
      }
-     hideReplayControls(); // Ensure replay controls are hidden when main overlay shows
+     if (gameSettingsContainer) {
+         gameSettingsContainer.style.display = (state.isHost && state.gameStatus === 'lobby') ? 'flex' : 'none';
+     }
 
-     // Ensure start button state is correct based on audio readiness and pattern validity
-     validatePatternSelection();
+     setHostControlsEnabled(state.isHost && state.gameStatus === 'lobby');
+
+     if (replayButton) {
+         replayButton.style.display = showReplay ? 'inline-flex' : 'none';
+     }
+
+     hideReplayControls();
+     toggleSpectatorMessage(false); 
 }
 
 export function hideOverlay() {
-     const { overlay, gameContainer, replayButton } = uiElements;
+     const { overlay, gameContainer, lobbyContainer, gameSettingsContainer } = uiElements;
      if (overlay) overlay.style.display = 'none';
      if (gameContainer) gameContainer.style.display = 'block';
-     setSettingsEnabled(false); // Disable settings when game starts
-     if (replayButton) replayButton.style.display = 'none'; // Always hide replay button when overlay is hidden
+     if (lobbyContainer) lobbyContainer.style.display = 'none';
+     if (gameSettingsContainer) gameSettingsContainer.style.display = 'none';
 }
 
-// Functions to control replay UI visibility
+export function updateLobbyUI(peers, presence, roomState) {
+    const { lobbyPlayersList, lobbyInstructions } = uiElements;
+    if (!lobbyPlayersList || !lobbyInstructions) return;
+
+    lobbyPlayersList.innerHTML = ''; 
+
+    if (!peers || Object.keys(peers).length === 0) {
+        lobbyInstructions.textContent = "You are the first one here!";
+        return;
+    }
+
+    const hostId = roomState?.hostClientId;
+
+    Object.values(peers).forEach(peer => {
+        const peerPresence = presence[peer.id] || {};
+        const li = document.createElement('li');
+        li.dataset.clientId = peer.id;
+
+        const img = document.createElement('img');
+        img.src = peer.avatarUrl || 'default-avatar.png'; 
+        img.alt = 'Avatar';
+        img.width = 30;
+        img.height = 30;
+        img.style.borderRadius = '50%';
+        img.style.border = `2px solid ${peer.id === hostId ? 'var(--accent-color)' : 'var(--text-dark)'}`; 
+
+        const nameSpan = document.createElement('span');
+        nameSpan.textContent = peer.username;
+        nameSpan.style.flexGrow = '1';
+        nameSpan.style.marginLeft = '10px';
+        nameSpan.style.fontWeight = peer.id === state.clientId ? 'bold' : 'normal'; 
+
+        const statusSpan = document.createElement('span');
+        statusSpan.style.fontSize = '0.8em';
+        statusSpan.style.color = 'var(--text-medium)';
+
+        if (peer.id === hostId) {
+            statusSpan.textContent = '(Host)';
+            statusSpan.style.color = 'var(--accent-color)';
+        } else {
+             statusSpan.textContent = '';
+        }
+
+        li.appendChild(img);
+        li.appendChild(nameSpan);
+        li.appendChild(statusSpan);
+        lobbyPlayersList.appendChild(li);
+    });
+
+    if (state.isHost) {
+        const audioReady = !!roomState?.audioUrl;
+        if (!audioReady) {
+             lobbyInstructions.textContent = "Upload an audio file to begin.";
+        } else if (getEnabledPatternNames().length === 0) {
+            lobbyInstructions.textContent = "Enable at least one pattern.";
+        } else {
+             lobbyInstructions.textContent = "You are the host. Start the game when ready.";
+        }
+    } else {
+        lobbyInstructions.textContent = "Waiting for the host to start the game...";
+    }
+}
+
+export function toggleSpectatorMessage(show) {
+     const { spectatorMessage } = uiElements;
+     if (spectatorMessage) {
+         spectatorMessage.style.display = show ? 'flex' : 'none';
+     }
+}
+
 export function showReplayControls() {
     if (uiElements.replayControlsContainer) {
         uiElements.replayControlsContainer.style.display = 'flex';
@@ -421,14 +519,7 @@ export function updateHealthVisuals() {
     const { gameContainer } = uiElements;
     const { playerHealth, maxHealth } = state;
 
-    // Use defaults from config if not found in state.settings (though they should be)
-    const VIGNETTE_MAX_BLUR = state.settings?.VIGNETTE_MAX_BLUR ?? 60;
-    const VIGNETTE_MAX_SPREAD = state.settings?.VIGNETTE_MAX_SPREAD ?? 50;
-    const VIGNETTE_MAX_ALPHA = state.settings?.VIGNETTE_MAX_ALPHA ?? 0.6;
-
-
     if (!gameContainer || maxHealth <= 0) {
-        // If health/container invalid, ensure effect is off
         if (gameContainer) {
             gameContainer.style.setProperty('--vignette-blur', `0px`);
             gameContainer.style.setProperty('--vignette-spread', `0px`);
@@ -438,15 +529,12 @@ export function updateHealthVisuals() {
     }
 
     const healthRatio = Math.max(0, Math.min(1, playerHealth / maxHealth));
-    // Use a non-linear curve (e.g., power) for a more noticeable effect at lower health
     const effectIntensity = Math.pow(1 - healthRatio, 1.5);
 
-    // Calculate current effect values based on health ratio
-    const blur = effectIntensity * VIGNETTE_MAX_BLUR;
-    const spread = effectIntensity * VIGNETTE_MAX_SPREAD;
-    const alpha = effectIntensity * VIGNETTE_MAX_ALPHA;
+    const blur = effectIntensity * 60;
+    const spread = effectIntensity * 50;
+    const alpha = effectIntensity * 0.6;
 
-    // Apply styles using CSS variables
     gameContainer.style.setProperty('--vignette-blur', `${blur.toFixed(1)}px`);
     gameContainer.style.setProperty('--vignette-spread', `${spread.toFixed(1)}px`);
     gameContainer.style.setProperty('--vignette-alpha', alpha.toFixed(2));
@@ -461,8 +549,6 @@ export function updateEnvironmentVisuals(deltaTime) {
     const { smoothedIntensity, smoothedBass, smoothedLowMid, smoothedHighMid, smoothedTreble } = audioData;
     const time = performance.now();
 
-    // --- Background Color ---
-    // Use settings from state or fallback to defaults from config.js if needed
     const baseHue = settings.BACKGROUND_HUE_BASE ?? 0.6;
     const hueShiftFactor = settings.BACKGROUND_HUE_SHIFT_FACTOR ?? 0.1;
     const hueShift = (smoothedTreble - smoothedBass) * hueShiftFactor;
@@ -495,13 +581,10 @@ export function updateEnvironmentVisuals(deltaTime) {
         targetLightness
     );
 
-    // Lerp color
-    const lerpFactor = settings.BACKGROUND_LERP_FACTOR ?? 10;
-    currentColor.lerp(targetColor, Math.min(1, lerpFactor * deltaTime)); 
+    currentColor.lerp(targetColor, Math.min(1, 10 * deltaTime)); 
     gameContainer.style.backgroundColor = currentColor.getStyle();
 
-     // --- Ambient Light ---
-     if (state.ambientLight) {
+    if (state.ambientLight) {
         const intensityBase = settings.AMBIENT_LIGHT_INTENSITY_BASE ?? 0.7;
         const intensityFactor = settings.AMBIENT_LIGHT_INTENSITY_FACTOR ?? 0.5;
         const difficultyFactorLight = settings.AMBIENT_LIGHT_DIFFICULTY_FACTOR ?? 0.25;
@@ -521,5 +604,3 @@ export function updateEnvironmentVisuals(deltaTime) {
         state.ambientLight.color.lerp(ambientTargetColor, Math.min(1, lerpFactorLight * deltaTime));
     }
 }
-
-// Make sure uiElements is accessible if needed elsewhere, though it's mostly used internally here.

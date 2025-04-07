@@ -14,20 +14,29 @@
     <div id="overlay">
         <div class="overlay-content">
             <h1 class="game-title">AUDIO BOSS BATTLE</h1>
-            <p class="status-message">Upload an audio file, adjust settings, and press Start!</p>
+            <p class="status-message">Connecting to lobby...</p> 
+
+            <!-- Player Lobby List -->
+            <div id="lobby-container" style="display: none;">
+                <h3>LOBBY</h3>
+                <ul id="lobby-players">
+                    <!-- Player entries will be added here -->
+                </ul>
+                <p id="lobby-instructions">Waiting for players... Host will start the game.</p>
+            </div>
 
             <div id="main-controls">
-                <label for="audio-upload" class="button primary-action">
+                <label for="audio-upload" class="button primary-action" style="display: none;"> 
                     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M14 13.5V8C14 7.44772 13.5523 7 13 7H11C10.4477 7 10 7.44772 10 8V13.5H7.70711C7.14335 13.5 6.86148 14.1716 7.25 14.5607L11.25 18.5607C11.6642 18.9749 12.3358 18.9749 12.75 18.5607L16.75 14.5607C17.1385 14.1716 16.8567 13.5 16.2929 13.5H14ZM9 4C9 3.44772 9.44772 3 10 3H14C14.5523 3 15 3.44772 15 4V5H17C19.2091 5 21 6.79086 21 9V15C21 17.2091 19.2091 19 17 19H7C4.79086 19 3 17.2091 3 15V9C3 6.79086 4.79086 5 7 5H9V4Z"></path></svg>
-                    Upload Audio
+                    Upload Audio (Host Only)
                 </label>
                 <input type="file" id="audio-upload" accept="audio/*" style="display: none;">
                 <div id="loading-message" style="display: none;">
                     <div class="spinner"></div> Loading audio...
                 </div>
-                <button id="start-button" class="button primary-action" disabled>
+                <button id="start-button" class="button primary-action" style="display: none;" disabled> 
                     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M6.54001 3.30902C7.21721 2.84762 8.15808 2.98516 8.6988 3.6158L18.1088 15.8364C18.7496 16.6187 18.475 17.75 17.6582 18.1081L10.398 21.124C9.58732 21.4795 8.65599 21.1989 8.11022 20.5201L4.38854 16.004C3.83831 15.3191 3.96597 14.3335 4.6009 13.7904L6.54001 3.30902Z"></path></svg>
-                    Start Game
+                    Start Game (Host Only)
                 </button>
                 <button id="replay-button" class="button secondary-action" style="display: none;">
                      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M12 4C16.4183 4 20 7.58172 20 12C20 16.4183 16.4183 20 12 20C7.58172 20 4 16.4183 4 12C4 9.12613 5.4943 6.61796 7.6676 5.15625V7.5H9.6676V2.5H4.6676V4.5H6.36048C3.77639 6.20406 2 8.91027 2 12C2 17.5228 6.47715 22 12 22C17.5228 22 22 17.5228 22 12C22 6.47715 17.5228 2 12 2V4Z"></path></svg>
@@ -35,8 +44,9 @@
                  </button>
             </div>
 
-            <div id="game-settings">
-                <h3 class="settings-title">Game Settings</h3>
+            <!-- Settings are controlled by the host -->
+            <div id="game-settings" style="display: none;"> 
+                <h3 class="settings-title">Game Settings (Host Only)</h3>
                 <div class="settings-grid">
                     <div class="setting-row">
                         <label for="control-scheme">Control Scheme:</label>
@@ -95,11 +105,17 @@
             <p>Health: <span id="player-health">100</span></p>
             <p>Time Survived: <span id="time-survived">0.00</span>s</p>
             <p>Intensity: <span id="intensity">0.00</span></p>
+            <p>Players: <span id="player-count">1</span></p>
+            <p>Spectators: <span id="spectator-count">0</span></p>
         </div>
         <!-- Replay Controls Overlay, initially hidden -->
         <div id="replay-controls" style="display: none;">
             <span>REPLAY MODE</span>
             <button id="exit-replay-button">Exit Replay</button>
+        </div>
+        <!-- Spectator Message Overlay -->
+        <div id="spectator-message" style="display: none;">
+            <span>SPECTATING</span>
         </div>
     </div>
 
@@ -112,6 +128,7 @@
             }
         }
     </script>
+    <script src="https://unpkg.com/@websim/client@0.1.1/dist/websim-socket.js"></script>
     <script type="module" src="game.js"></script>
 <script defer src="https://static.cloudflareinsights.com/beacon.min.js/v8c78df7c7c0f484497ecbca7046644da1771523124516" integrity="sha512-8DS7rgIrAmghBFwoOTujcf6D9rXvH8xm8JQ1Ja01h9QX8EzXldiszufYa4IFfKdLUKTTrnSFXLDkUEOTrZQ8Qg==" data-cf-beacon='{"version":"2024.11.0","token":"4c6229722a6346bc8eb5cb0e5eae5d41","server_timing":{"name":{"cfCacheStatus":true,"cfEdge":true,"cfExtPri":true,"cfL4":true,"cfOrigin":true,"cfSpeedBrain":true},"location_startswith":null}}' crossorigin="anonymous"></script>
 </body>
