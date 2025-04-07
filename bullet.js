@@ -168,6 +168,7 @@ export function spawnBullet(spawnConfig = {}) { // Default to empty object
 
     // --- Calculate Position & Direction ---
     let finalSpeed;
+    let direction;
 
     if (isBomb) {
         // Position bomb at top of screen above target X
@@ -175,7 +176,7 @@ export function spawnBullet(spawnConfig = {}) { // Default to empty object
         bullet.position.y = camera.top + bulletSize; // Spawn above screen
         bullet.position.z = 0;
 
-        const direction = new THREE.Vector3(0, -1, 0); // Straight down
+        direction = new THREE.Vector3(0, -1, 0); // Straight down
         // Use imported constant
         finalSpeed = PROXIMITY_BOMB_SPEED * (1.0 + difficultyFactor * 0.2); // Slightly faster with difficulty
 
@@ -188,7 +189,6 @@ export function spawnBullet(spawnConfig = {}) { // Default to empty object
         bullet.position.y += scaledOffsetY;
 
         // --- Calculate Direction (Normal Bullets) ---
-        let direction;
         if (spawnConfig.targetPlayer && player) {
             direction = new THREE.Vector3().subVectors(player.position, bullet.position);
             if (direction.lengthSq() > 0.001) { // Avoid normalizing zero vector
