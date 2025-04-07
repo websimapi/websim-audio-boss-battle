@@ -69,28 +69,12 @@ export const state = {
 };
 
 // Store original camera position for shake reset
-// Note: This is exported, maybe move into state? For now, keep it accessible for utils.js
 export const originalCameraPos = new THREE.Vector3();
 
 // --- Initialization ---
 function init() {
     console.log("Initializing game...");
-    // Cache elements first - this now includes error logging if elements are missing
-    UI.cacheUIElements();
-
-    // Check if critical elements were found before proceeding
-    if (!UI.uiElements.gameContainer || !UI.uiElements.canvas) {
-        console.error("Aborting initialization due to missing critical elements (check console logs).");
-        // Optionally display a user-facing error message
-        if (UI.uiElements.overlayMessage) {
-             UI.uiElements.overlayMessage.textContent = "Initialization Error! Required elements missing. Check console (F12).";
-             UI.uiElements.overlayMessage.style.color = 'red';
-        }
-        if (UI.uiElements.overlay) {
-            UI.uiElements.overlay.style.display = 'flex'; // Ensure overlay is visible
-        }
-        return; // Stop initialization
-    }
+    UI.cacheUIElements(); // Get references to all UI elements
 
     // Basic Scene Setup
     state.scene = new THREE.Scene();
@@ -105,28 +89,13 @@ function init() {
     originalCameraPos.copy(state.camera.position); // Store initial position
 
     // Renderer Setup
-    try {
-        state.renderer = new THREE.WebGLRenderer({
-            canvas: UI.uiElements.canvas, // Use cached element
-            antialias: true,
-            alpha: true // Allow transparent background for CSS styles
-        });
-        state.renderer.setClearColor(0x000000, 0); // Transparent clear color
-        state.renderer.setSize(UI.uiElements.gameContainer.clientWidth, UI.uiElements.gameContainer.clientHeight);
-    } catch (error) {
-        console.error("Failed to initialize WebGL Renderer:", error);
-        // Display error to user
-         if (UI.uiElements.overlayMessage) {
-             UI.uiElements.overlayMessage.textContent = "Initialization Error! Could not create WebGL context. Your browser might not support it or it might be disabled.";
-             UI.uiElements.overlayMessage.style.color = 'red';
-        }
-         if (UI.uiElements.overlay) {
-            UI.uiElements.overlay.style.display = 'flex'; // Ensure overlay is visible
-        }
-        // Optionally try to disable WebGL-dependent features or stop entirely
-        return; // Stop initialization
-    }
-
+    state.renderer = new THREE.WebGLRenderer({
+        canvas: UI.uiElements.canvas,
+        antialias: true,
+        alpha: true // Allow transparent background for CSS styles
+    });
+    state.renderer.setClearColor(0x000000, 0); // Transparent clear color
+    state.renderer.setSize(UI.uiElements.gameContainer.clientWidth, UI.uiElements.gameContainer.clientHeight);
 
     // Lighting
     state.ambientLight = new THREE.AmbientLight(0x404060, 1); // Dim ambient light
@@ -142,21 +111,14 @@ function init() {
     resetObjectPositions(); // Set initial positions based on camera view
 
     // Set initial mouse target away from player default
-    if (state.player) { // Ensure player exists before setting target based on it
-         state.mouseTargetWorldPosition.set(0, state.camera.bottom + CONFIG.PLAYER_RADIUS + 0.5, 0);
-    } else {
-         state.mouseTargetWorldPosition.set(0,0,0); // Fallback if player creation failed
-    }
+    state.mouseTargetWorldPosition.set(0, state.camera.bottom + CONFIG.PLAYER_RADIUS + 0.5, 0);
 
-
-    // Event Listeners (Add null checks for gameContainer)
+    // Event Listeners
     window.addEventListener('resize', onWindowResize, false);
-    if (UI.uiElements.gameContainer) {
-        UI.uiElements.gameContainer.addEventListener('mousemove', handleMouseMove, false);
-        UI.uiElements.gameContainer.addEventListener('mouseleave', handleMouseLeave, false);
-    } else {
-        console.error("Cannot add mouse listeners: #game-container not found.");
-    }
+    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('keyup', handleKeyUp);
+    UI.uiElements.gameContainer.addEventListener('mousemove', handleMouseMove, false);
+    UI.uiElements.gameContainer.addEventListener('mouseleave', handleMouseLeave, false);
     UI.setupUIEventListeners(); // Setup listeners for UI elements (buttons, sliders, etc.)
 
     // Initial state update
@@ -182,40 +144,33 @@ function gameLoop(timestamp) {
     // --- Difficulty Calculation ---
     // Difficulty increases over time, influenced by base setting
     const effectiveElapsedTime = state.elapsedTime * state.settings.baseDifficulty;
-    const timeDifficulty = Math.min(1.0, Math.pow(effectiveElapsedTime / (CONFIG.MAX_DIFFICULTY_TIME || 240), (CONFIG.DIFFICULTY_POWER_SCALE || 1.2))); // Add fallback defaults
-    // Combine time difficulty with base difficulty
+    const timeDifficulty = Math.min(1.0, Math.pow(effectiveElapsedTime / CONFIG.MAX_DIFFICULTY_TIME, CONFIG.DIFFICULTY_POWER_SCALE));
+    // Combine time difficulty with base difficulty (optional, could just use timeDifficulty)
     state.difficultyFactor = timeDifficulty * (1 + (state.settings.baseDifficulty -1)*0.5) ; // Example combination
     state.difficultyFactor = Math.max(0, Math.min(2.0, state.difficultyFactor)); // Clamp difficulty factor (e.g., 0 to 2.0)
 
 
     // --- Audio Analysis ---
-    if (state.analyser && state.dataArray && state.audioContext) { // Check if audio components are ready
-        const audioDataRaw = AUDIO.getAudioIntensity(state.analyser, state.dataArray, state.audioContext);
-        // Smooth audio data for less jittery gameplay responses
-        const smoothingFactor = Math.min(1.0, deltaTime * 15); // Smoothing factor based on deltaTime
-        state.audioData.smoothedIntensity = THREE.MathUtils.lerp(state.audioData.smoothedIntensity, audioDataRaw.overallIntensity, smoothingFactor);
-        state.audioData.smoothedBass = THREE.MathUtils.lerp(state.audioData.smoothedBass, audioDataRaw.bass, smoothingFactor);
-        state.audioData.smoothedTreble = THREE.MathUtils.lerp(state.audioData.smoothedTreble, audioDataRaw.treble, smoothingFactor);
-        state.audioData.smoothedLowMid = THREE.MathUtils.lerp(state.audioData.smoothedLowMid, audioDataRaw.lowMid, smoothingFactor);
-        state.audioData.smoothedHighMid = THREE.MathUtils.lerp(state.audioData.smoothedHighMid, audioDataRaw.highMid, smoothingFactor);
-        // Keep raw data as well if needed
-        state.audioData.average = audioDataRaw.average;
-        state.audioData.bass = audioDataRaw.bass;
-        state.audioData.lowMid = audioDataRaw.lowMid;
-        state.audioData.highMid = audioDataRaw.highMid;
-        state.audioData.treble = audioDataRaw.treble;
-        state.audioData.overallIntensity = audioDataRaw.overallIntensity;
-    } else {
-        // Reset audio data if context/analyser not available
-        Object.keys(state.audioData).forEach(key => state.audioData[key] = 0);
-    }
-
+    const audioDataRaw = AUDIO.getAudioIntensity(state.analyser, state.dataArray, state.audioContext);
+    // Smooth audio data for less jittery gameplay responses
+    const smoothingFactor = Math.min(1.0, deltaTime * 15); // Smoothing factor based on deltaTime
+    state.audioData.smoothedIntensity = THREE.MathUtils.lerp(state.audioData.smoothedIntensity, audioDataRaw.overallIntensity, smoothingFactor);
+    state.audioData.smoothedBass = THREE.MathUtils.lerp(state.audioData.smoothedBass, audioDataRaw.bass, smoothingFactor);
+    state.audioData.smoothedTreble = THREE.MathUtils.lerp(state.audioData.smoothedTreble, audioDataRaw.treble, smoothingFactor);
+    state.audioData.smoothedLowMid = THREE.MathUtils.lerp(state.audioData.smoothedLowMid, audioDataRaw.lowMid, smoothingFactor);
+    state.audioData.smoothedHighMid = THREE.MathUtils.lerp(state.audioData.smoothedHighMid, audioDataRaw.highMid, smoothingFactor);
+    // Keep raw data as well if needed
+    state.audioData.average = audioDataRaw.average;
+    state.audioData.bass = audioDataRaw.bass;
+    state.audioData.lowMid = audioDataRaw.lowMid;
+    state.audioData.highMid = audioDataRaw.highMid;
+    state.audioData.treble = audioDataRaw.treble;
+    state.audioData.overallIntensity = audioDataRaw.overallIntensity;
 
 
     // --- Game Logic Updates ---
-    // Add checks for player/boss existence
-    if (state.player) PLAYER.updatePlayer(deltaTime, state.player, state.camera, state.renderer, state.mouseTargetWorldPosition);
-    if (state.boss) BOSS.updateBoss(deltaTime, state.elapsedTime, state.boss, state.camera, state.renderer, state.bossLight);
+    PLAYER.updatePlayer(deltaTime, state.player, state.camera, state.renderer, state.mouseTargetWorldPosition);
+    BOSS.updateBoss(deltaTime, state.elapsedTime, state.boss, state.camera, state.renderer, state.bossLight);
     BULLET.updateBullets(deltaTime, state.elapsedTime); // Handles pattern switching and bullet movement/spawning/shader updates
 
     // --- Collision Detection ---
@@ -231,9 +186,7 @@ function gameLoop(timestamp) {
     UTILS.applyCameraShake(currentTime); // Apply camera shake effect if active
 
     // --- Rendering ---
-    if (state.renderer && state.scene && state.camera) { // Check if renderer/scene/camera exist
-        state.renderer.render(state.scene, state.camera);
-    }
+    state.renderer.render(state.scene, state.camera);
 
     // --- Game Over Checks ---
     if (state.playerHealth <= 0 && state.gameRunning) {
@@ -249,22 +202,10 @@ function gameLoop(timestamp) {
 // --- Game State Management Functions ---
 
 export function startGame() {
-    const { audioPlayer } = UI.uiElements; // uiElements is now potentially null if caching failed
-    if (!audioPlayer) {
-        console.error("Cannot start game: Audio player element not found.");
-        UI.showOverlay("Error: Audio player missing. Please reload.");
-        return;
-    }
-    if (!audioPlayer.src || audioPlayer.readyState < audioPlayer.HAVE_METADATA) { // HAVE_METADATA (1) is usually enough to start trying setup
+    const { audioPlayer } = UI.uiElements;
+    if (!audioPlayer || !audioPlayer.src || audioPlayer.readyState < audioPlayer.HAVE_METADATA) {
         console.error("Audio not ready.");
-        UI.showOverlay("Audio not loaded or ready. Please upload a file.");
-        // Attempt to trigger audio loading/setup again maybe?
-        if (audioPlayer.src) {
-             // If src exists but not ready, maybe try loading again or wait
-             console.log("Audio src exists but not ready, state:", audioPlayer.readyState);
-        } else {
-             console.log("No audio src.");
-        }
+        UI.showOverlay("Audio not loaded. Please upload a file.");
         return;
     }
      // Double-check audio context (might be needed if setup failed silently)
@@ -293,11 +234,8 @@ export function startGame() {
             alert("Could not start audio playback automatically. Please click the screen or button again.");
             // Don't necessarily stop the game here, let the user retry starting
         });
-    } else if (state.audioContext.state === 'running') {
-         proceedWithStart();
     } else {
-        console.error("AudioContext is in an unexpected state:", state.audioContext.state);
-        UI.showOverlay(`Audio Error (${state.audioContext.state}). Please reload.`);
+        proceedWithStart();
     }
 }
 
@@ -311,9 +249,7 @@ function proceedWithStart() {
          return; // Prevent starting
     }
 
-    console.log("Starting game with settings:", JSON.stringify(state.settings));
-    console.log("Enabled patterns:", CONFIG.getEnabledPatternNames());
-
+    console.log("Starting game with settings:", state.settings);
     resetGameState(); // Reset all game variables to initial state
     UI.hideOverlay(); // Hide the start menu/overlay
     onWindowResize(); // Ensure layout is correct
@@ -331,12 +267,7 @@ function proceedWithStart() {
             console.log("Audio playback started.");
             // Start the game loop *after* audio starts playing
             if (state.animationFrameId) cancelAnimationFrame(state.animationFrameId);
-            // Ensure gameLoop isn't started if stopGame was called immediately after play() promise resolution
-            if (state.gameRunning) {
-                state.animationFrameId = requestAnimationFrame(gameLoop);
-            } else {
-                 console.log("Game was stopped before animation frame could start.");
-            }
+            state.animationFrameId = requestAnimationFrame(gameLoop);
         }).catch(e => {
             console.error("Error playing audio:", e);
             alert(`Could not start audio playback: ${e.message}. Please try again.`);
@@ -351,32 +282,19 @@ function proceedWithStart() {
 export function stopGame(reason = "Game Over") {
     console.log(`Stopping game: ${reason}`);
     const wasRunning = state.gameRunning;
-    // Check if already stopped OR if animation frame is already null
     if (!wasRunning && state.animationFrameId === null) {
         console.log("stopGame called but game already stopped.");
-        // Ensure overlay is shown even if called when already stopped
-        if (UI.uiElements.overlay?.style.display === 'none') {
-            let message = `${reason}. Upload audio, adjust settings, and click Start.`;
-             if (state.startTime > 0) { // Provide time if available
-                 const finalTime = ((performance.now() - state.startTime) / 1000).toFixed(2);
-                 message = `${reason}! You survived for ${finalTime} seconds. Try again!`;
-             }
-             UI.showOverlay(message);
-        }
-        return;
+        return; // Avoid stopping multiple times
     }
 
-    state.gameRunning = false; // Set flag to stop the loop *first*
+    state.gameRunning = false; // Set flag to stop the loop
 
     // Stop the animation loop
     if (state.animationFrameId) {
         cancelAnimationFrame(state.animationFrameId);
-        state.animationFrameId = null; // Set to null *after* cancelling
+        state.animationFrameId = null;
         console.log("Animation frame cancelled.");
-    } else {
-        console.log("No active animation frame to cancel.");
     }
-
 
     // Pause and reset audio
     const { audioPlayer } = UI.uiElements;
@@ -385,10 +303,8 @@ export function stopGame(reason = "Game Over") {
             audioPlayer.pause();
             console.log("Audio paused.");
         }
-        // Resetting currentTime can sometimes cause issues if done immediately after pause
-        // or if the audio source is changed/removed later. Resetting in resetGameState or start might be safer.
-        // audioPlayer.currentTime = 0;
-        // console.log("Audio player time reset to 0.");
+        audioPlayer.currentTime = 0; // Reset to beginning for next playthrough
+        console.log("Audio player time reset to 0.");
     } else {
         console.warn("Audio player not found during stopGame.");
     }
@@ -403,21 +319,13 @@ export function stopGame(reason = "Game Over") {
     } else {
          message = `${reason}. Upload audio, adjust settings, and click Start.`;
     }
-    // Ensure UI elements exist before showing overlay
-     if (UI.uiElements.overlay && UI.uiElements.overlayMessage && UI.uiElements.gameContainer) {
-         UI.showOverlay(message);
-     } else {
-         console.error("Cannot show overlay - UI elements missing.");
-         alert(message); // Fallback alert
-     }
-
+    UI.showOverlay(message);
 
     // Reset visuals immediately (health bar, vignette)
     UI.updateHealthVisuals(); // Reset vignette based on current (likely 0) health
     // Full game state reset happens in resetGameState() before next start
     console.log("Game stopped.");
 }
-
 
 export function resetGameState() {
     console.log("Resetting game state...");
@@ -432,27 +340,19 @@ export function resetGameState() {
     state.lastBulletSpawnTime = 0;
     state.lastPatternChangeTime = 0;
 
-     // Reset Player state based on *current* settings
-    state.maxHealth = state.settings.startHealth; // Ensure maxHealth reflects latest setting
-    state.playerHealth = state.maxHealth;
-    if (state.player && state.camera) { // Check camera exists for positioning
+     // Reset Player
+    state.playerHealth = state.maxHealth; // Use current maxHealth from settings
+    if (state.player) {
         state.player.position.set(0, state.camera.bottom + CONFIG.PLAYER_RADIUS + 0.5, 0);
         state.player.rotation.set(0, 0, 0);
-        if (state.player.material) { // Check material exists
-             state.player.material.color.set(CONFIG.PLAYER_COLOR_NORMAL);
-        }
+        state.player.material.color.set(CONFIG.PLAYER_COLOR_NORMAL);
         state.player.visible = true;
         state.player.userData = { lastBossDamageTime: 0 }; // Reset collision cooldown
         state.mouseTargetWorldPosition.copy(state.player.position); // Reset mouse target
-    } else if (state.player) {
-         // Fallback if camera doesn't exist somehow
-         state.player.position.set(0, -5, 0); // Approx bottom
-         state.mouseTargetWorldPosition.copy(state.player.position);
     }
 
-
     // Reset Boss
-    if (state.boss && state.camera) { // Check camera exists
+    if (state.boss) {
         state.boss.position.set(0, state.camera.top - 1.5, 0);
         state.boss.scale.set(1, 1, 1);
         state.boss.rotation.set(0, 0, 0);
@@ -461,14 +361,8 @@ export function resetGameState() {
             state.boss.material.color.setHex(CONFIG.BOSS_COLOR_BASE);
             state.boss.material.emissive.setHex(CONFIG.BOSS_COLOR_BASE);
             state.boss.material.emissiveIntensity = 0.2;
-        } else if (state.boss.material) {
-             // Fallback for other material types if needed
-             state.boss.material.color?.setHex(CONFIG.BOSS_COLOR_BASE);
         }
         state.boss.userData = { lastAvg: 0 }; // Reset smoothed average
-    } else if (state.boss) {
-        // Fallback if camera doesn't exist
-        state.boss.position.set(0, 5, 0); // Approx top
     }
 
     // Reset Bullets
@@ -488,19 +382,10 @@ export function resetGameState() {
     state.cameraShakeDuration = 0;
     state.cameraShakeIntensity = 0;
     state.cameraShakeStartTime = 0;
-    // Reset camera position immediately only if camera exists
-    if (state.camera) {
-         state.camera.position.copy(originalCameraPos);
-         // Ensure originalCameraPos is also correct
-         if (!originalCameraPos.equals(state.camera.position)) {
-            originalCameraPos.copy(state.camera.position);
-         }
-    }
-
+    if (state.camera) state.camera.position.copy(originalCameraPos); // Reset camera position immediately
 
     // Reset Pattern State
-    const enabledPatterns = CONFIG.getEnabledPatternNames();
-    state.currentBulletPattern = enabledPatterns.length > 0 ? enabledPatterns[0] : 'randomSpread'; // Reset to first enabled or default
+    state.currentBulletPattern = CONFIG.getEnabledPatternNames()[0] || 'randomSpread'; // Reset to first enabled
     state.spiralAngle = 0;
     state.wallDirection = Math.random() > 0.5 ? 1 : -1;
 
@@ -508,15 +393,10 @@ export function resetGameState() {
     Object.keys(state.keys).forEach(key => state.keys[key] = false);
     state.mousePosition.set(0, 0);
 
-    // Reset Audio Player Position
+    // Reset Audio Player Position (should already be handled by stopGame, but good practice)
     const { audioPlayer } = UI.uiElements;
     if (audioPlayer && audioPlayer.readyState > 0) { // Check readyState before setting currentTime
-        try {
-         audioPlayer.currentTime = 0;
-         console.log("Audio currentTime reset to 0.");
-        } catch (e) {
-             console.warn("Could not reset audio currentTime:", e);
-        }
+        audioPlayer.currentTime = 0;
     }
 
     // Reset UI Display (Stats)
@@ -525,6 +405,54 @@ export function resetGameState() {
 
     console.log("Game state reset complete.");
 }
+
+
+function readAndApplySettings() {
+    // Settings are already updated in state.settings via UI event handlers
+    // We just need to ensure maxHealth is correct
+    state.maxHealth = state.settings.startHealth;
+    // Log applied settings for debugging
+    console.log("Applying settings:", state.settings);
+    console.log("Enabled patterns:", CONFIG.getEnabledPatternNames());
+}
+
+// --- Collision Handling ---
+function checkCollisions() {
+    // Check Bullet -> Player Collisions
+    const bulletDamage = BULLET.checkBulletCollisions(); // Returns damage amount or 0
+    if (bulletDamage > 0) {
+        applyDamage(bulletDamage, 'bullet');
+        if (state.playerHealth <= 0) return; // Stop checking if player died
+    }
+
+    // Check Boss -> Player Collisions
+    PLAYER.checkBossCollision(state.player, state.boss); // Handles damage internally via applyDamage
+}
+
+// Centralized damage application to modify state
+export function applyDamage(amount, source) {
+    if (!state.player || state.playerHealth <= 0) return; // Ignore damage if already dead
+
+    state.playerHealth -= amount;
+    state.playerHealth = Math.max(0, state.playerHealth); // Clamp health at 0
+
+    console.log(`Hit! Source: ${source}, Damage: ${amount}, Health Left: ${state.playerHealth}`);
+
+    // Trigger visual/audio feedback
+    PLAYER.handlePlayerHit(); // Flash player color
+    UI.updateHealthVisuals(); // Update vignette immediately
+    UI.updateGameStatsUI(); // Update health display
+
+    // Apply camera shake
+    const shakeIntensity = (source === 'boss') ? CONFIG.CAMERA_SHAKE_BOSS_INTENSITY : CONFIG.CAMERA_SHAKE_BULLET_INTENSITY;
+    const shakeDuration = (source === 'boss') ? CONFIG.CAMERA_SHAKE_BOSS_DURATION : CONFIG.CAMERA_SHAKE_BULLET_DURATION;
+    UTILS.shakeCamera(shakeIntensity, shakeDuration);
+
+    // Check for immediate game over ONLY after applying damage and effects
+    // The game loop will handle the actual stopping on the next frame check
+    // (This prevents stopping mid-frame potentially)
+}
+
 
 // --- Event Handlers ---
 function handleKeyDown(event) {
@@ -540,19 +468,21 @@ function handleKeyUp(event) {
 }
 
 function handleMouseMove(event) {
-    // Check necessary components exist
-    if (state.settings.controlScheme === 'mouse' && state.gameRunning && state.camera && state.player && UI.uiElements.gameContainer) {
+    if (state.settings.controlScheme === 'mouse' && state.gameRunning && state.camera) {
         const rect = UI.uiElements.gameContainer.getBoundingClientRect();
         // Convert mouse coordinates from screen space to NDC (-1 to +1)
         state.mousePosition.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
         state.mousePosition.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
 
         // Convert NDC to World Coordinates
+        // We need to unproject from the camera's perspective
         const targetPosNDC = new THREE.Vector3(state.mousePosition.x, state.mousePosition.y, 0.5); // z=0.5 is mid-way in clip space
         targetPosNDC.unproject(state.camera);
 
-        // Clamp target position within game boundaries
-        const playerRadius = CONFIG.PLAYER_RADIUS ?? 0.15; // Use fallback
+        // Clamp target position within game boundaries (similar to player clamping)
+        const aspect = state.renderer.domElement.width / state.renderer.domElement.height;
+        const frustumHeight = state.camera.top - state.camera.bottom;
+        const playerRadius = CONFIG.PLAYER_RADIUS;
         const minX = state.camera.left + playerRadius;
         const maxX = state.camera.right - playerRadius;
         const minY = state.camera.bottom + playerRadius;
@@ -574,21 +504,12 @@ function handleMouseLeave() {
 
 function onWindowResize() {
     const container = UI.uiElements.gameContainer;
-    // Check all required components exist
-    if (!container || !state.renderer || !state.camera) {
-         console.warn("Cannot resize - missing container, renderer, or camera.");
-         return;
-    }
-
+    if (!container || !state.renderer || !state.camera) return;
 
     const containerWidth = container.clientWidth;
     const containerHeight = container.clientHeight;
 
-    // Check for valid dimensions
-    if (!containerWidth || !containerHeight) {
-        console.warn("Cannot resize - container has zero dimensions.");
-        return;
-    }
+    if (!containerWidth || !containerHeight) return; // Avoid resizing if container has no dimensions
 
     state.renderer.setSize(containerWidth, containerHeight);
 
@@ -605,38 +526,28 @@ function onWindowResize() {
     resetObjectPositions();
 
     // Update original camera pos used for shake reset
-    originalCameraPos.copy(state.camera.position);
-    console.log(`Window resized: ${containerWidth}x${containerHeight}, Camera L/R/T/B: ${state.camera.left.toFixed(1)}/${state.camera.right.toFixed(1)}/${state.camera.top.toFixed(1)}/${state.camera.bottom.toFixed(1)}`);
+    originalCameraPos.set(state.camera.position.x, state.camera.position.y, state.camera.position.z);
+    console.log("Window resized, camera updated.");
 }
 
 function resetObjectPositions() {
-    // Check required objects exist
-    if (!state.camera) {
-        console.warn("Cannot reset object positions - camera missing.");
-        return;
-    }
+    if (!state.camera) return;
      // Place player near the bottom
     if (state.player) {
-        state.player.position.y = state.camera.bottom + (CONFIG.PLAYER_RADIUS ?? 0.15) + 0.5;
+        state.player.position.y = state.camera.bottom + CONFIG.PLAYER_RADIUS + 0.5;
         state.player.position.x = 0; // Center horizontally initially
-        // Also reset mouse target to new player position
-        state.mouseTargetWorldPosition.copy(state.player.position);
     }
     // Place boss near the top
     if (state.boss) {
         state.boss.position.y = state.camera.top - 1.5;
         state.boss.position.x = 0; // Center horizontally initially
-        // Update boss light position if boss exists
-         if (state.bossLight) {
-             state.bossLight.position.copy(state.boss.position).setZ(2);
-         }
     }
-
+    // Update boss light position
+    if (state.bossLight && state.boss) {
+         state.bossLight.position.copy(state.boss.position).setZ(2);
+    }
 }
 
+
 // --- Start the application ---
-// Wrap init in a DOMContentLoaded listener for extra safety,
-// although script at end of body should be sufficient.
-document.addEventListener('DOMContentLoaded', () => {
-    init();
-});
+init();
