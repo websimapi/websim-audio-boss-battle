@@ -68,7 +68,7 @@ export const state = {
 
     // Replay State
     replayMode: false,      // Are we currently watching a replay?
-    replayData: [],         // Array to store {t, x, y} player positions
+    replayData: [],         // Array to store {t, x, y, health} player state
     replayIndex: 0,         // Current index being read in replayData
     gameSeed: 0,            // Seed used for the last/current game run
 };
@@ -142,31 +142,24 @@ function gameLoop(timestamp) {
 
     // --- Time Calculation ---
     const currentTime = performance.now();
-    // Calculate deltaTime, avoiding large jumps on the first frame or after pauses
     const deltaTime = (state.lastFrameTime > 0) ? Math.min((currentTime - state.lastFrameTime) / 1000, 0.1) : 0.016; // Cap delta time
     state.lastFrameTime = currentTime;
     state.elapsedTime = (state.startTime > 0) ? (currentTime - state.startTime) / 1000 : 0;
 
     // --- Difficulty Calculation ---
-    // Difficulty increases over time, influenced by base setting
     const effectiveElapsedTime = state.elapsedTime * state.settings.baseDifficulty;
     const timeDifficulty = Math.min(1.0, Math.pow(effectiveElapsedTime / CONFIG.MAX_DIFFICULTY_TIME, CONFIG.DIFFICULTY_POWER_SCALE));
-    // Combine time difficulty with base difficulty (optional, could just use timeDifficulty)
     state.difficultyFactor = timeDifficulty * (1 + (state.settings.baseDifficulty -1)*0.5) ; // Example combination
     state.difficultyFactor = Math.max(0, Math.min(2.0, state.difficultyFactor)); // Clamp difficulty factor (e.g., 0 to 2.0)
 
-
     // --- Audio Analysis ---
-    // Audio analysis runs the same way in normal and replay modes
     const audioDataRaw = AUDIO.getAudioIntensity(state.analyser, state.dataArray, state.audioContext);
-    // Smooth audio data for less jittery gameplay responses
     const smoothingFactor = Math.min(1.0, deltaTime * 15); // Smoothing factor based on deltaTime
     state.audioData.smoothedIntensity = THREE.MathUtils.lerp(state.audioData.smoothedIntensity, audioDataRaw.overallIntensity, smoothingFactor);
     state.audioData.smoothedBass = THREE.MathUtils.lerp(state.audioData.smoothedBass, audioDataRaw.bass, smoothingFactor);
     state.audioData.smoothedTreble = THREE.MathUtils.lerp(state.audioData.smoothedTreble, audioDataRaw.treble, smoothingFactor);
     state.audioData.smoothedLowMid = THREE.MathUtils.lerp(state.audioData.smoothedLowMid, audioDataRaw.lowMid, smoothingFactor);
     state.audioData.smoothedHighMid = THREE.MathUtils.lerp(state.audioData.smoothedHighMid, audioDataRaw.highMid, smoothingFactor);
-    // Keep raw data as well if needed
     state.audioData.average = audioDataRaw.average;
     state.audioData.bass = audioDataRaw.bass;
     state.audioData.lowMid = audioDataRaw.lowMid;
@@ -174,36 +167,66 @@ function gameLoop(timestamp) {
     state.audioData.treble = audioDataRaw.treble;
     state.audioData.overallIntensity = audioDataRaw.overallIntensity;
 
-
     // --- Game Logic Updates ---
+    // Player position update (handles replay mode internally)
     PLAYER.updatePlayer(deltaTime, state.player, state.camera, state.renderer, state.mouseTargetWorldPosition);
     BOSS.updateBoss(deltaTime, state.elapsedTime, state.boss, state.camera, state.renderer, state.bossLight);
-    BULLET.updateBullets(deltaTime, state.elapsedTime); // Handles pattern switching and bullet movement/spawning/shader updates
+    BULLET.updateBullets(deltaTime, state.elapsedTime);
 
-    // --- Record Player Position (if not in replay mode) ---
-    if (!state.replayMode && state.player) {
-        state.replayData.push({
-            t: state.elapsedTime,
-            x: state.player.position.x,
-            y: state.player.position.y
-        });
+    // --- Replay Data Handling ---
+    if (state.replayMode) {
+        // Find the correct segment in replay data based on elapsed time
+        if (state.replayData && state.replayData.length > 0) {
+             // Ensure replayIndex is valid before starting the loop
+             if (state.replayIndex < 0 || state.replayIndex >= state.replayData.length - 1) {
+                 state.replayIndex = 0;
+             }
+             // Advance replay index
+            while (state.replayIndex < state.replayData.length - 2 && state.elapsedTime >= state.replayData[state.replayIndex + 1].t) {
+                state.replayIndex++;
+            }
+
+            // Update player health based on the *start* of the current replay segment
+            // This reflects the health *at* that point in recorded time.
+            const dataPoint1 = state.replayData[state.replayIndex];
+            if (dataPoint1 && typeof dataPoint1.health === 'number') {
+                state.playerHealth = dataPoint1.health;
+                // Ensure health doesn't exceed max (just in case replay data is weird)
+                state.playerHealth = Math.min(state.playerHealth, state.maxHealth);
+            } else if (state.replayData.length > 0 && typeof state.replayData[0].health === 'number') {
+                // Fallback for the very beginning or if data point is missing health
+                state.playerHealth = state.replayData[0].health;
+                state.playerHealth = Math.min(state.playerHealth, state.maxHealth);
+            } else {
+                 // Absolute fallback if no health data found at all
+                 state.playerHealth = state.maxHealth;
+            }
+        } else {
+            // No replay data, set to max health? Or should this not happen?
+            state.playerHealth = state.maxHealth;
+        }
+    } else {
+        // Record Player State (if not in replay mode and player exists)
+        if (state.player) {
+            state.replayData.push({
+                t: state.elapsedTime,
+                x: state.player.position.x,
+                y: state.player.position.y,
+                health: state.playerHealth // Record health along with position
+            });
+        }
+        // Handle regeneration only in normal mode
+        PLAYER.handleRegeneration(currentTime);
+
+        // Collision Detection only in normal mode
+        checkCollisions();
     }
 
-    // --- Collision Detection (skipped in replay mode) ---
-    if (!state.replayMode) {
-        checkCollisions(); // Handles both bullet-player and boss-player
-    }
-
-    // --- Player State Updates (skipped in replay mode) ---
-    if (!state.replayMode) {
-        const regenerated = PLAYER.handleRegeneration(currentTime); // Handle player health regeneration
-        if (regenerated) UI.updateHealthVisuals(); // Update vignette if health changed
-    }
-
-    // --- Visual Updates ---
-    UI.updateGameStatsUI(); // Update health, time, intensity displays
-    UI.updateEnvironmentVisuals(deltaTime); // Update background color, ambient light
-    UTILS.applyCameraShake(currentTime); // Apply camera shake effect if active (skipped internally in replay mode)
+    // --- Visual Updates (Run in both modes) ---
+    UI.updateGameStatsUI(); // Update health display, time, etc.
+    UI.updateHealthVisuals(); // Update vignette based on current state.playerHealth
+    UI.updateEnvironmentVisuals(deltaTime); // Update background, lights
+    UTILS.applyCameraShake(currentTime); // Apply camera shake effect (internally skips if replayMode)
 
     // --- Rendering ---
     state.renderer.render(state.scene, state.camera);
@@ -211,14 +234,18 @@ function gameLoop(timestamp) {
     // --- Game Over / Replay End Checks ---
     if (state.replayMode) {
         // Check replay end conditions
-        const replayEnded = state.replayIndex >= state.replayData.length - 2; // Reached end of data
+        const replayEnded = state.replayIndex >= state.replayData.length - 2; // Reached near end of data
         const audioEnded = UI.uiElements.audioPlayer?.ended ?? false;
-        if ((replayEnded || audioEnded) && state.gameRunning) {
-             stopGame("Replay Finished");
-             return;
+        // End replay slightly before audio ends or data ends to avoid sudden jumps
+        const timeThreshold = (state.replayData && state.replayData.length > 0)
+                               ? state.replayData[state.replayData.length - 1].t - 0.1
+                               : Infinity;
+        if ((replayEnded || audioEnded || state.elapsedTime >= timeThreshold) && state.gameRunning) {
+            stopGame("Replay Finished");
+            return;
         }
     } else {
-         // Check normal game over conditions
+        // Check normal game over conditions
         if (state.playerHealth <= 0 && state.gameRunning) {
             stopGame("Player defeated"); // Stop game if health is zero
             return; // Exit loop immediately
@@ -232,6 +259,7 @@ function gameLoop(timestamp) {
 
 // --- Game State Management Functions ---
 
+// Function to start a new game
 export function startGame() {
     // Set replayMode false explicitly for a new game
     state.replayMode = false;
@@ -438,37 +466,25 @@ export function resetGameState() {
     // Reset Player
     state.playerHealth = state.maxHealth; // Use current maxHealth from settings
     if (state.player) {
-        state.player.position.set(0, state.camera.bottom + CONFIG.PLAYER_RADIUS + 0.5, 0);
-        state.player.rotation.set(0, 0, 0);
-        state.player.material.color.set(CONFIG.PLAYER_COLOR_NORMAL);
-        // Reset opacity/transparency based on replay mode status after reset
-         if (state.player.material instanceof THREE.MeshBasicMaterial) {
-             if (state.replayMode) {
-                 state.player.material.transparent = true;
-                 state.player.material.opacity = 0.6;
-             } else {
-                 state.player.material.transparent = false;
-                 state.player.material.opacity = 1.0;
-             }
-              state.player.material.needsUpdate = true;
-         }
-        state.player.visible = true;
-        state.player.userData = { lastBossDamageTime: 0 }; // Reset collision cooldown
-        state.mouseTargetWorldPosition.copy(state.player.position); // Reset mouse target
-    }
-
-    // Reset Boss
-    if (state.boss) {
-        state.boss.position.set(0, state.camera.top - 1.5, 0);
-        state.boss.scale.set(1, 1, 1);
-        state.boss.rotation.set(0, 0, 0);
-        state.boss.visible = true;
-        if (state.boss.material instanceof THREE.MeshStandardMaterial) {
-            state.boss.material.color.setHex(CONFIG.BOSS_COLOR_BASE);
-            state.boss.material.emissive.setHex(CONFIG.BOSS_COLOR_BASE);
-            state.boss.material.emissiveIntensity = 0.2;
+        // Reset position based on replay data if in replay mode and data exists
+        if (state.replayMode && state.replayData && state.replayData.length > 0) {
+            state.player.position.x = state.replayData[0].x;
+            state.player.position.y = state.replayData[0].y;
+            state.replayIndex = 0; // Reset replay index
+        } else {
+             // Default start position
+             state.player.position.y = state.camera.bottom + CONFIG.PLAYER_RADIUS + 0.5;
+             state.player.position.x = 0; // Center horizontally initially
         }
-        state.boss.userData = { lastAvg: 0 }; // Reset smoothed average
+    }
+    // Place boss near the top
+    if (state.boss) {
+        state.boss.position.y = state.camera.top - 1.5;
+        state.boss.position.x = 0; // Center horizontally initially
+    }
+    // Update boss light position
+    if (state.bossLight && state.boss) {
+         state.bossLight.position.copy(state.boss.position).setZ(2);
     }
 
     // Reset Bullets
@@ -477,7 +493,6 @@ export function resetGameState() {
     // Reset Lighting
     if (state.bossLight) {
         state.bossLight.intensity = 0; // Turn off boss light
-        if (state.boss) state.bossLight.position.copy(state.boss.position).setZ(2);
     }
     if (state.ambientLight) {
         state.ambientLight.intensity = 1.0; // Reset ambient light intensity
@@ -551,12 +566,11 @@ export function applyDamage(amount, source) {
     state.playerHealth -= amount;
     state.playerHealth = Math.max(0, state.playerHealth); // Clamp health at 0
 
-    // console.log(`Hit! Source: ${source}, Damage: ${amount}, Health Left: ${state.playerHealth}`); // Spammy log
-
     // Trigger visual/audio feedback
     PLAYER.handlePlayerHit(); // Flash player color
-    UI.updateHealthVisuals(); // Update vignette immediately
-    UI.updateGameStatsUI(); // Update health display
+    // UI Updates are now handled centrally in the game loop every frame
+    // UI.updateHealthVisuals();
+    // UI.updateGameStatsUI();
 
     // Apply camera shake
     const shakeIntensity = (source === 'boss') ? CONFIG.CAMERA_SHAKE_BOSS_INTENSITY : CONFIG.CAMERA_SHAKE_BULLET_INTENSITY;
