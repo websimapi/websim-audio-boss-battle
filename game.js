@@ -468,8 +468,11 @@ function handleKeyUp(event) {
 }
 
 function handleMouseMove(event) {
-    if (state.settings.controlScheme === 'mouse' && state.gameRunning && state.camera) {
+    if (state.settings.controlScheme === 'mouse' && state.gameRunning && state.camera && state.player) { 
         const rect = UI.uiElements.gameContainer.getBoundingClientRect();
+        // Avoid calculations if rect is invalid
+        if (!rect.width || !rect.height) return;
+
         // Convert mouse coordinates from screen space to NDC (-1 to +1)
         state.mousePosition.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
         state.mousePosition.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
@@ -481,8 +484,8 @@ function handleMouseMove(event) {
 
         // Clamp target position within game boundaries (similar to player clamping)
         const aspect = state.renderer.domElement.width / state.renderer.domElement.height;
-        const frustumHeight = state.camera.top - state.camera.bottom;
-        const playerRadius = CONFIG.PLAYER_RADIUS;
+        // Use camera properties directly for boundaries
+        const playerRadius = CONFIG.PLAYER_RADIUS; 
         const minX = state.camera.left + playerRadius;
         const maxX = state.camera.right - playerRadius;
         const minY = state.camera.bottom + playerRadius;
@@ -490,17 +493,28 @@ function handleMouseMove(event) {
 
         state.mouseTargetWorldPosition.x = Math.max(minX, Math.min(maxX, targetPosNDC.x));
         state.mouseTargetWorldPosition.y = Math.max(minY, Math.min(maxY, targetPosNDC.y));
-        state.mouseTargetWorldPosition.z = state.player.position.z; // Keep player's z-depth
+        // Check if player exists before accessing its position
+        if (state.player) {
+            state.mouseTargetWorldPosition.z = state.player.position.z; // Keep player's z-depth
+        } else {
+            state.mouseTargetWorldPosition.z = 0; // Default z if player doesn't exist yet
+        }
     }
 }
 
 function handleMouseLeave() {
     // When mouse leaves, set the target to the player's current position
     // This prevents the player from snapping back if using mouse controls
+     // Temporarily commented out to test if this interferes with lerp movement
+    /*
      if (state.settings.controlScheme === 'mouse' && state.player) {
         state.mouseTargetWorldPosition.copy(state.player.position);
     }
+    */
 }
+
+// ...rest of file...
+
 
 function onWindowResize() {
     const container = UI.uiElements.gameContainer;
