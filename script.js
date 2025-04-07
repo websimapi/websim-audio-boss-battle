@@ -851,7 +851,6 @@ function resetGameState() {
 
     if (timeSurvivedDisplay) timeSurvivedDisplay.textContent = '0.00';
     if (intensityDisplay) intensityDisplay.textContent = '0.00';
-    if (playerHealthDisplay) playerHealthDisplay.textContent = MAX_HEALTH.toString();
     updateHealthVisuals();
 }
 
@@ -936,7 +935,447 @@ function startGame(startInReplayMode = false) {
     });
 }
 
-// ... rest of the code (getAudioIntensity, gameLoop, updates, etc.) ...
+// --- Health and Visuals ---
+
+function updateHealthVisuals() {
+    if (!gameContainer || !playerHealthDisplay) return;
+
+    // Update health text
+    playerHealthDisplay.textContent = Math.max(0, Math.round(playerHealth)).toString();
+
+    // Calculate health percentage (ensure health doesn't go below 0 for calculation)
+    const healthPercentage = Math.max(0, playerHealth) / MAX_HEALTH;
+
+    // Calculate vignette intensity based on health loss
+    // More health loss = more intense vignette
+    const healthLossFactor = 1 - healthPercentage; // 0 = full health, 1 = zero health
+
+    // Map health loss to vignette parameters
+    // Adjust these values to fine-tune the effect
+    const maxBlur = 100; // Max blur in pixels at zero health
+    const maxSpread = 80; // Max spread in pixels at zero health
+    const maxAlpha = 0.75; // Max opacity at zero health
+
+    const currentBlur = (maxBlur * healthLossFactor).toFixed(1);
+    const currentSpread = (maxSpread * healthLossFactor).toFixed(1);
+    const currentAlpha = (maxAlpha * healthLossFactor).toFixed(2);
+
+    // Apply styles via CSS variables
+    gameContainer.style.setProperty('--vignette-blur', `${currentBlur}px`);
+    gameContainer.style.setProperty('--vignette-spread', `${currentSpread}px`);
+    gameContainer.style.setProperty('--vignette-alpha', currentAlpha);
+
+     // Optional: Change player color briefly on hit
+     if (player && player.userData.hitTimer > 0) {
+         player.material.color.set(PLAYER_COLOR_HIT);
+         player.userData.hitTimer -= 16; // Decrease timer (assuming ~60fps)
+     } else if (player && player.material.color.getHex() !== PLAYER_COLOR_NORMAL) {
+         player.material.color.set(PLAYER_COLOR_NORMAL);
+     }
+}
+
+function applySettingsFromReplay(settings) {
+    if (!settings) return;
+    console.log("Applying settings from replay data:", settings);
+
+    // Update internal game variables (used during the replay)
+    setting_baseDifficulty = settings.baseDifficulty ?? 1.0;
+    setting_bulletDensity = settings.bulletDensity ?? 1.0;
+    setting_patternComplexity = settings.patternComplexity ?? 1.0;
+    setting_startHealth = settings.startHealth ?? 100;
+    setting_regenMultiplier = settings.regenMultiplier ?? 1.0;
+    controlScheme = settings.controlScheme ?? 'wasd'; // Control scheme might not matter much for replay itself
+    enabledPatternNames = settings.enabledPatterns ?? ['randomSpread']; // Use patterns from replay
+    MAX_HEALTH = settings.MAX_HEALTH ?? 100; // CRUCIAL: Use MAX_HEALTH from replay
+
+    // Optionally update UI display elements (though they are disabled)
+    difficultySlider.value = setting_baseDifficulty;
+    difficultyValueSpan.textContent = setting_baseDifficulty.toFixed(1);
+    bulletDensitySlider.value = setting_bulletDensity;
+    bulletDensityValueSpan.textContent = setting_bulletDensity.toFixed(1);
+    patternComplexitySlider.value = setting_patternComplexity;
+    patternComplexityValueSpan.textContent = setting_patternComplexity.toFixed(1);
+    startHealthSlider.value = setting_startHealth;
+    startHealthValueSpan.textContent = setting_startHealth;
+    regenRateSlider.value = setting_regenMultiplier;
+    regenRateValueSpan.textContent = setting_regenMultiplier.toFixed(1);
+
+    controlSchemeRadios.forEach(radio => {
+        radio.checked = radio.value === controlScheme;
+    });
+
+    availablePatterns.forEach(pattern => {
+         const checkbox = document.getElementById(`pattern-${pattern.name}`);
+         const isEnabledInReplay = enabledPatternNames.includes(pattern.name);
+         pattern.enabled = isEnabledInReplay; // Update internal state
+         if(checkbox) checkbox.checked = isEnabledInReplay; // Update UI state
+    });
+}
+
+// --- Game Loop ---
+function gameLoop(currentTime) {
+    if (!gameRunning && !isReplaying) {
+        console.log("Game loop called but game not running/replaying.");
+        return;
+    }
+
+    animationFrameId = requestAnimationFrame(gameLoop);
+    const deltaTime = (currentTime - lastFrameTime) / 1000; // Time in seconds
+    lastFrameTime = currentTime;
+
+    // Avoid large deltaTime steps if tab was inactive
+    if (deltaTime > 0.5) {
+        console.warn("Large deltaTime detected, skipping frame:", deltaTime);
+        return;
+    }
+
+    const elapsedTime = (currentTime - startTime) / 1000; // Elapsed game time in seconds
+
+    // --- Replay Update ---
+    if (isReplaying) {
+        updateReplay(currentTime);
+    } else {
+    // --- Live Game Update ---
+        // Record frame *before* updates if recording
+        if (currentReplayRecording) {
+            recordReplayFrame(elapsedTime);
+        }
+
+        // Update based on controls/audio
+        updatePlayer(deltaTime);
+        updateBoss(deltaTime, elapsedTime);
+        updateBullets(deltaTime, elapsedTime); // Pass elapsed time for difficulty scaling
+        updateCamera(deltaTime);
+        updateLighting(deltaTime, elapsedTime);
+
+        // Check collisions
+        checkCollisions();
+
+        // Update health regeneration
+        updateRegeneration(currentTime);
+
+        // Update UI
+        timeSurvivedDisplay.textContent = elapsedTime.toFixed(2);
+        // Intensity display updated in updateLighting/updateBoss where it's calculated
+        // updateHealthVisuals(); // Call every frame might be overkill, call on change instead
+    }
+
+    // Always render
+    renderer.render(scene, camera);
+}
+
+// --- Update Functions ---
+
+function updatePlayer(deltaTime) {
+    if (!player || isReplaying) return; // Don't update player based on input during replay
+
+    const moveSpeed = 5;
+    const aspect = renderer.domElement.width / renderer.domElement.height;
+    const frustumHeight = camera.top - camera.bottom;
+    const frustumWidth = frustumHeight * aspect;
+    const minX = -frustumWidth / 2 + PLAYER_RADIUS;
+    const maxX = frustumWidth / 2 - PLAYER_RADIUS;
+    const minY = camera.bottom + PLAYER_RADIUS;
+    const maxY = camera.top - PLAYER_RADIUS;
+
+    if (controlScheme === 'wasd') {
+        let moveX = 0;
+        let moveY = 0;
+
+        if (keys['a'] || keys['arrowleft']) moveX -= 1;
+        if (keys['d'] || keys['arrowright']) moveX += 1;
+        if (keys['w'] || keys['arrowup']) moveY += 1;
+        if (keys['s'] || keys['arrowdown']) moveY -= 1;
+
+        // Normalize diagonal movement
+        const length = Math.sqrt(moveX * moveX + moveY * moveY);
+        if (length > 0) {
+            moveX = (moveX / length) * moveSpeed * deltaTime;
+            moveY = (moveY / length) * moveSpeed * deltaTime;
+        }
+
+        player.position.x += moveX;
+        player.position.y += moveY;
+
+    } else if (controlScheme === 'mouse') {
+        // Smoothly interpolate player position towards the mouse target world position
+        const lerpFactor = Math.min(1, deltaTime * 10); // Adjust 10 for faster/slower follow
+        player.position.lerp(mouseTargetWorldPosition, lerpFactor);
+    }
+
+    // Clamp player position to screen bounds
+    player.position.x = Math.max(minX, Math.min(maxX, player.position.x));
+    player.position.y = Math.max(minY, Math.min(maxY, player.position.y));
+
+     // Update player visuals (like hit effect cooldown) - Moved inside updateHealthVisuals
+     // updateHealthVisuals(); // Call here if needed every frame, but better on change
+}
+
+function updateBoss(deltaTime, elapsedTime) {
+    if (!boss) return;
+
+     // Get intensity (using a placeholder or simplified version if getAudioIntensity isn't fully reliable yet)
+    const { smoothedIntensity, smoothedBass, smoothedMid, smoothedHigh } = getAudioIntensity();
+    const normalizedIntensity = Math.min(1, smoothedIntensity / 150); // Normalize intensity (adjust 150 as needed)
+
+    // --- Movement ---
+    // Smooth horizontal oscillation based on time and maybe intensity
+    const oscillationSpeed = 0.5 + normalizedIntensity * 0.5; // Faster oscillation with higher intensity
+    const oscillationRange = 3 + normalizedIntensity * 2; // Wider range with higher intensity
+    const aspect = renderer.domElement.width / renderer.domElement.height;
+    const frustumHeight = camera.top - camera.bottom;
+    const frustumWidth = frustumHeight * aspect;
+    const maxBossX = frustumWidth / 2 - boss.geometry.parameters.radius * boss.scale.x - 0.5; // Adjust bounds based on boss size
+
+    boss.position.x = Math.sin(elapsedTime * oscillationSpeed) * Math.min(maxBossX, oscillationRange);
+    boss.position.y = camera.top - 1.5 - Math.sin(elapsedTime * oscillationSpeed * 1.5 + Math.PI / 4) * 0.2; // Slight vertical bob
+
+    // --- Rotation ---
+    // Rotate based on time and maybe bass hits
+    boss.rotation.x += deltaTime * (0.2 + smoothedBass * 0.01);
+    boss.rotation.y += deltaTime * (0.3 + smoothedMid * 0.01);
+    boss.rotation.z = Math.sin(elapsedTime * 1.5) * 0.1; // Gentle wobble
+
+    // --- Pulsating Scale ---
+    // Pulsate scale based on overall intensity
+    const baseScale = 1.0;
+    const pulseAmount = 0.15 * normalizedIntensity; // Scale pulse intensity with audio intensity
+    const scaleFactor = baseScale + Math.sin(elapsedTime * BOSS_PULSATE_SPEED * (1 + normalizedIntensity)) * pulseAmount;
+    boss.scale.setScalar(scaleFactor);
+
+    // --- Emissive Intensity ---
+    // Make the boss glow more with higher intensity
+    boss.material.emissiveIntensity = 0.1 + normalizedIntensity * 0.6 + Math.max(0, Math.sin(elapsedTime * 8) * 0.1 * smoothedHigh); // Base glow + intensity + high freq flicker
+
+    // --- Color Shift (Subtle) ---
+    // Slightly shift color towards white/yellow on high intensity
+    const baseColor = BOSS_COLOR_BASE;
+    const highIntensityColor = new THREE.Color(0xffcccc); // A lighter red/pinkish
+    boss.material.color.lerpColors(baseColor, highIntensityColor, normalizedIntensity * 0.5); // Blend based on intensity
+    boss.material.emissive.copy(boss.material.color); // Match emissive to base color
+
+    // Update point light attached to boss
+    if (bossLight) {
+        bossLight.position.copy(boss.position).setZ(boss.position.z + 2); // Keep light slightly in front
+        bossLight.intensity = 0.5 + normalizedIntensity * 1.5 + Math.max(0, Math.sin(elapsedTime*5 + smoothedBass*5) * 0.5); // More intense light overall
+        bossLight.color.copy(boss.material.color).lerp(new THREE.Color(0xffffff), 0.2); // Light color slightly whiter than boss
+    }
+
+     // Update intensity display
+     if (intensityDisplay) {
+        intensityDisplay.textContent = `${smoothedIntensity.toFixed(2)} (B:${smoothedBass.toFixed(1)} M:${smoothedMid.toFixed(1)} H:${smoothedHigh.toFixed(1)})`;
+    }
+}
+
+function updateBullets(deltaTime, elapsedTime) {
+     if (isReplaying) return; // Don't spawn new bullets during replay
+
+    const { smoothedIntensity, smoothedBass, smoothedMid, smoothedHigh } = getAudioIntensity();
+    const timeSinceStart = elapsedTime;
+
+    // Difficulty Scaling: Increases over time, maxing out at MAX_DIFFICULTY_TIME
+    const timeFactor = Math.min(1, timeSinceStart / MAX_DIFFICULTY_TIME);
+    // Use a power scale to make difficulty increase faster initially or later
+    difficultyFactor = Math.pow(timeFactor, DIFFICULTY_POWER_SCALE);
+
+    // --- Pattern Switching ---
+    const timeSincePatternChange = performance.now() - lastPatternChangeTime;
+    // Base change interval + influenced by complexity setting
+    const basePatternChangeInterval = 8000; // milliseconds (8 seconds base)
+    const complexityFactor = (2.0 - setting_patternComplexity); // Higher complexity = shorter interval
+    const patternChangeInterval = basePatternChangeInterval * complexityFactor * (1 - difficultyFactor * 0.3); // Interval shortens slightly as difficulty increases
+    const intensityThresholdForChange = 50; // Don't change patterns during very quiet parts
+
+    if (timeSincePatternChange > Math.max(3000, patternChangeInterval) && smoothedIntensity > intensityThresholdForChange) { // Min 3 seconds between changes
+        changeBulletPattern(smoothedIntensity, difficultyFactor);
+        lastPatternChangeTime = performance.now();
+        console.log(`Changed pattern to: ${currentBulletPattern} at ${elapsedTime.toFixed(2)}s (Difficulty: ${difficultyFactor.toFixed(2)})`);
+    }
+
+    // --- Bullet Spawning ---
+    const timeSinceLastSpawn = performance.now() - lastBulletSpawnTime;
+    // Base spawn rate + difficulty + density setting + current intensity
+    const baseSpawnInterval = 150; // milliseconds (lower = more frequent)
+    const densityFactor = (2.0 - setting_bulletDensity); // Higher density = shorter interval
+    const spawnInterval = baseSpawnInterval * densityFactor / (1 + difficultyFactor * 2 + smoothedIntensity * 0.01); // Gets much faster with difficulty/intensity
+
+    if (timeSinceLastSpawn > Math.max(25, spawnInterval)) { // Max spawn rate capped (e.g., ~40fps)
+        executeBulletPattern(smoothedIntensity, smoothedBass, smoothedMid, smoothedHigh, difficultyFactor);
+        lastBulletSpawnTime = performance.now();
+    }
+
+    // --- Update Existing Bullets ---
+    for (let i = bullets.length - 1; i >= 0; i--) {
+        const bullet = bullets[i];
+        bullet.position.addScaledVector(bullet.userData.velocity, deltaTime);
+        bullet.userData.lifetime -= deltaTime;
+
+        // Update shader time uniform if it exists
+        if (bullet.material.uniforms && bullet.material.uniforms.time) {
+            bullet.material.uniforms.time.value += deltaTime;
+        }
+
+        // Remove bullets that are off-screen or expired
+        const aspect = renderer.domElement.width / renderer.domElement.height;
+        const frustumHeight = camera.top - camera.bottom;
+        const frustumWidth = frustumHeight * aspect;
+        const offScreenMargin = 2.0; // Allow bullets to go slightly off-screen before removing
+
+        if (bullet.userData.lifetime <= 0 ||
+            bullet.position.x < -frustumWidth / 2 - offScreenMargin || bullet.position.x > frustumWidth / 2 + offScreenMargin ||
+            bullet.position.y < camera.bottom - offScreenMargin || bullet.position.y > camera.top + offScreenMargin)
+         {
+            scene.remove(bullet);
+             if (bullet.geometry) bullet.geometry.dispose();
+             if (bullet.material) bullet.material.dispose();
+             // Dispose shader uniforms if applicable
+              if (bullet.material.uniforms) {
+                 Object.values(bullet.material.uniforms).forEach(uniform => {
+                     if (uniform.value && typeof uniform.value.dispose === 'function') {
+                         uniform.value.dispose();
+                     }
+                 });
+             }
+            bullets.splice(i, 1);
+        }
+    }
+}
+
+function checkCollisions() {
+    if (!player || bullets.length === 0 || isReplaying) return;
+
+    const playerWorldPos = player.position;
+
+    for (let i = bullets.length - 1; i >= 0; i--) {
+        const bullet = bullets[i];
+        const distanceSq = playerWorldPos.distanceToSquared(bullet.position);
+        const collisionRadiusSq = Math.pow(PLAYER_RADIUS + bullet.userData.radius, 2);
+
+        if (distanceSq < collisionRadiusSq) {
+            // Collision detected
+            scene.remove(bullet);
+            if (bullet.geometry) bullet.geometry.dispose();
+            if (bullet.material) bullet.material.dispose();
+             // Dispose shader uniforms if applicable
+              if (bullet.material.uniforms) {
+                 Object.values(bullet.material.uniforms).forEach(uniform => {
+                     if (uniform.value && typeof uniform.value.dispose === 'function') {
+                         uniform.value.dispose();
+                     }
+                 });
+             }
+            bullets.splice(i, 1);
+
+            // Apply damage (can be adjusted based on bullet type later)
+            const damage = 10; // Example base damage
+            playerHealth -= damage;
+            console.log(`Hit! Health: ${playerHealth}`);
+
+            // Trigger camera shake
+            triggerCameraShake(0.15, 150); // Intensity 0.15, Duration 150ms
+
+            // Trigger player hit visual effect
+            player.userData.hitTimer = PLAYER_HIT_DURATION; // Set timer for visual effect
+
+            // Update health display and vignette
+            updateHealthVisuals();
+
+
+            // Check for game over
+            if (playerHealth <= 0) {
+                stopGame("Game Over");
+                break; // Stop checking collisions after game over
+            }
+        }
+    }
+}
+
+function updateRegeneration(currentTime) {
+     if (isReplaying || setting_regenMultiplier <= 0) return; // No regen during replay or if multiplier is 0
+
+    const timeSinceLastRegen = currentTime - lastRegenTime;
+    const regenInterval = PLAYER_REGEN_INTERVAL / setting_regenMultiplier; // Faster regen with higher multiplier
+
+    if (playerHealth < MAX_HEALTH && timeSinceLastRegen >= regenInterval) {
+        playerHealth += PLAYER_REGEN_RATE;
+        playerHealth = Math.min(playerHealth, MAX_HEALTH); // Cap at max health
+        lastRegenTime = currentTime; // Reset timer
+        console.log(`Regen! Health: ${playerHealth}`);
+        updateHealthVisuals(); // Update display and vignette
+    }
+}
+
+// --- Replay Update Logic ---
+function updateReplay(currentTime) {
+    if (!loadedReplayData || !player || !boss) return;
+
+    const replayElapsedTime = (currentTime - replayStartTime) / 1000;
+
+    // Find the current frame based on elapsed time
+    while (replayFrameIndex < loadedReplayData.frames.length - 1 &&
+           loadedReplayData.frames[replayFrameIndex + 1].time <= replayElapsedTime) {
+        replayFrameIndex++;
+    }
+
+    // Find the target frame (next frame) for interpolation
+    const currentFrame = loadedReplayData.frames[replayFrameIndex];
+    const nextFrame = loadedReplayData.frames[Math.min(replayFrameIndex + 1, loadedReplayData.frames.length - 1)];
+
+    if (!currentFrame) {
+        console.warn("Replay ended or current frame invalid.");
+        stopGame("Replay Finished"); // Or handle differently
+        return;
+    }
+
+    // Calculate interpolation factor (alpha) between current and next frame
+    let alpha = 0;
+    if (nextFrame && currentFrame.time < nextFrame.time) {
+        alpha = (replayElapsedTime - currentFrame.time) / (nextFrame.time - currentFrame.time);
+        alpha = Math.max(0, Math.min(1, alpha)); // Clamp alpha between 0 and 1
+    } else if (replayElapsedTime >= currentFrame.time) {
+        alpha = 1; // If it's the last frame or times are the same, snap to current/next
+    }
+
+    // Interpolate player position
+    if (currentFrame.playerPos && nextFrame.playerPos) {
+        player.position.x = THREE.MathUtils.lerp(currentFrame.playerPos.x, nextFrame.playerPos.x, alpha);
+        player.position.y = THREE.MathUtils.lerp(currentFrame.playerPos.y, nextFrame.playerPos.y, alpha);
+    } else if (currentFrame.playerPos) {
+         player.position.x = currentFrame.playerPos.x; // Snap if no next frame pos
+         player.position.y = currentFrame.playerPos.y;
+    }
+
+    // Interpolate boss position (if recorded - might need to add this to recording)
+    // For now, just run the normal boss update logic based on replay time for visual consistency
+    updateBoss(0, replayElapsedTime); // Update boss visuals based on replay time (deltaTime 0)
+
+    // Update health directly from frame data (or interpolate if desired)
+    playerHealth = currentFrame.health !== undefined ? currentFrame.health : playerHealth;
+    updateHealthVisuals(); // Update display and vignette based on replay health
+
+    // Update UI based on replay time
+    timeSurvivedDisplay.textContent = replayElapsedTime.toFixed(2);
+     // Update intensity display based on *current* audio analysis during replay for visual effects
+     const { smoothedIntensity } = getAudioIntensity();
+     if (intensityDisplay) intensityDisplay.textContent = smoothedIntensity.toFixed(2);
+
+    // Stop replay if we've reached or passed the recorded duration
+    if (loadedReplayData.duration && replayElapsedTime >= loadedReplayData.duration) {
+        console.log("Replay duration reached.");
+        // Snap to final frame state before stopping
+        const finalFrame = loadedReplayData.frames[loadedReplayData.frames.length - 1];
+        if (finalFrame) {
+            if(finalFrame.playerPos) player.position.set(finalFrame.playerPos.x, finalFrame.playerPos.y, player.position.z);
+            playerHealth = finalFrame.health !== undefined ? finalFrame.health : playerHealth;
+            updateHealthVisuals();
+        }
+        stopGame("Replay Finished");
+    } else if (replayFrameIndex >= loadedReplayData.frames.length - 1 && alpha >= 1) {
+         // Also stop if we've processed the last frame and interpolation is complete
+         console.log("Reached end of replay frames.");
+         stopGame("Replay Finished");
+    }
+}
 
 function stopGame(reason = "Game Over") {
     console.log(`Stopping game: ${reason}`);
@@ -945,7 +1384,10 @@ function stopGame(reason = "Game Over") {
 
     if (!wasRunning && !wasReplaying) { // Check if it wasn't running OR replaying
         console.log("stopGame called but game/replay already stopped.");
-        showOverlay(reason, loadedReplayData ? loadedReplayData.duration?.toFixed(2) : (currentReplayRecording?.duration?.toFixed(2) ?? null));
+        // Ensure overlay is shown correctly even if called multiple times
+        const lastRecordedTime = currentReplayRecording?.duration?.toFixed(2) ?? null;
+        const loadedReplayTime = loadedReplayData?.duration?.toFixed(2) ?? null;
+        showOverlay(reason, loadedReplayTime ?? lastRecordedTime); // Show overlay with appropriate time
         return;
     }
 
@@ -960,6 +1402,8 @@ function stopGame(reason = "Game Over") {
     if (audioPlayer) {
         if (!audioPlayer.paused) {
             audioPlayer.pause();
+            // Don't reset currentTime here, allow it to stay where it stopped
+            // audioPlayer.currentTime = 0; // REMOVED - reset happens in startGame/resetGameState
             console.log("Audio paused in stopGame.");
         }
     } else {
@@ -980,10 +1424,10 @@ function stopGame(reason = "Game Over") {
 
     isReplaying = false; // Ensure replay mode is definitely off after stopping and showing overlay
 
-    // Reset visual stats (health will be reset on restart by resetGameState)
+    // Reset visual stats
     if (timeSurvivedDisplay) timeSurvivedDisplay.textContent = '0.00';
     if (intensityDisplay) intensityDisplay.textContent = '0.00';
-    updateHealthVisuals(); // Reset vignette
+    updateHealthVisuals(); // Reset vignette etc.
 }
 
 init(); // Initialize the application
