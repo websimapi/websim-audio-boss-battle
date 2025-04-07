@@ -65,7 +65,7 @@ export const state = {
 
 
     // Settings (initialized with defaults, updated from UI)
-    settings: { ...CONFIG.defaultSettings, ...CONFIG }, // Merge defaults and exported constants/functions if needed
+    settings: { ...CONFIG.defaultSettings },
 };
 
 // Store original camera position for shake reset
@@ -468,7 +468,7 @@ function handleKeyUp(event) {
 }
 
 function handleMouseMove(event) {
-    if (state.settings.controlScheme === 'mouse' && state.gameRunning && state.camera && state.player) { 
+    if (state.settings.controlScheme === 'mouse' && state.gameRunning && state.camera && state.player) {
         const rect = UI.uiElements.gameContainer.getBoundingClientRect();
         // Avoid calculations if rect is invalid
         if (!rect.width || !rect.height) return;
@@ -485,7 +485,7 @@ function handleMouseMove(event) {
         // Clamp target position within game boundaries (similar to player clamping)
         const aspect = state.renderer.domElement.width / state.renderer.domElement.height;
         // Use camera properties directly for boundaries
-        const playerRadius = CONFIG.PLAYER_RADIUS; 
+        const playerRadius = CONFIG.PLAYER_RADIUS;
         const minX = state.camera.left + playerRadius;
         const maxX = state.camera.right - playerRadius;
         const minY = state.camera.bottom + playerRadius;
