@@ -462,4 +462,3 @@ export function updateEnvironmentVisuals(deltaTime) {
 }
 
 // Make sure uiElements is accessible if needed elsewhere, though it's mostly used internally here.
-export { uiElements };
