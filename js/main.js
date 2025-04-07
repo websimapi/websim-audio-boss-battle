@@ -7,6 +7,9 @@ import * as Player from './player.js';
 import * as Boss from './boss.js';
 import * as Bullets from './bullets.js';
 import * as UI from './ui.js';
+// Import the new modules (even if just for side effects or future use)
+import * as BulletPatterns from './bulletPatterns.js';
+import * as BulletShaders from './bulletShaders.js';
 // import * as Utils from './utils.js'; // If utils are added
 
 // --- Game State ---
@@ -268,7 +271,6 @@ function stopGame(reason = "Game Over") {
     console.log("Game stopped.");
 }
 
-
 // --- Main Game Loop ---
 function gameLoop(timestamp) {
     if (!gameState.gameRunning) {
@@ -277,7 +279,6 @@ function gameLoop(timestamp) {
          animationFrameId = null;
          return;
     }
-
 
     // Request next frame immediately
     animationFrameId = requestAnimationFrame(gameLoop);
@@ -298,11 +299,10 @@ function gameLoop(timestamp) {
     // Optional: Clamp max difficulty factor if needed
     // gameState.difficultyFactor = Math.max(0, Math.min(1.5, gameState.difficultyFactor));
 
-
     // --- Audio Analysis ---
     const audioDataRaw = Audio.getAudioIntensity();
     // Smooth the audio data values for less jittery effects
-    const smoothingFactor = Math.min(1.0, deltaTime * 15); // Adjust smoothing speed
+    const smoothingFactor = Math.min(1.0, deltaTime * 18); // Slightly faster smoothing
     gameState.audioData.smoothedIntensity = THREE.MathUtils.lerp(gameState.audioData.smoothedIntensity, audioDataRaw.overallIntensity, smoothingFactor);
     gameState.audioData.smoothedBass = THREE.MathUtils.lerp(gameState.audioData.smoothedBass, audioDataRaw.bass, smoothingFactor);
     gameState.audioData.smoothedTreble = THREE.MathUtils.lerp(gameState.audioData.smoothedTreble, audioDataRaw.treble, smoothingFactor);
@@ -315,7 +315,6 @@ function gameLoop(timestamp) {
     gameState.audioData.highMid = audioDataRaw.highMid;
     gameState.audioData.treble = audioDataRaw.treble;
     gameState.audioData.overallIntensity = audioDataRaw.overallIntensity;
-
 
     // --- Update Game Objects ---
     Player.updatePlayer(deltaTime, gameState);
