@@ -96,6 +96,13 @@ let availablePatterns = [
 ];
 let enabledPatternNames = []; 
 
+// --- Smoothed Audio Variables (Declare globally) ---
+let smoothedIntensity = 0;
+let smoothedBass = 0;
+let smoothedTreble = 0;
+let smoothedLowMid = 0;
+let smoothedHighMid = 0;
+
 // --- Initialization and Setup ---
 function init() {
     scene = new THREE.Scene();
@@ -516,9 +523,11 @@ function resetGameState() {
         boss.scale.set(1, 1, 1);
         boss.rotation.set(0, 0, 0);
         boss.visible = true;
-        boss.material.color.set(BOSS_COLOR_BASE);
-        boss.material.emissive.set(BOSS_COLOR_BASE);
-        boss.material.emissiveIntensity = 0.2;
+        if (boss.material) { // Check if material exists
+            boss.material.color.set(BOSS_COLOR_BASE);
+            boss.material.emissive.set(BOSS_COLOR_BASE);
+            boss.material.emissiveIntensity = 0.2;
+        }
         boss.userData = {}; // Clear any temporary data like lastAvg
     }
 
@@ -541,7 +550,9 @@ function resetGameState() {
     cameraShakeDuration = 0;
     cameraShakeIntensity = 0;
     cameraShakeStartTime = 0;
-    camera.position.copy(originalCameraPos); // Ensure camera is back to original position
+    if (camera) { // Check if camera exists
+        camera.position.copy(originalCameraPos); // Ensure camera is back to original position
+    }
 
     // Reset input state
     Object.keys(keys).forEach(key => keys[key] = false);
@@ -554,12 +565,7 @@ function resetGameState() {
     // Reset visual health effects (vignette)
     updateHealthVisuals(true); // Pass true to force reset
 
-    // Reset audio playback position (handled in stopGame now)
-    // if (audioPlayer) {
-    //     audioPlayer.currentTime = 0;
-    // }
-
-    // Reset smoothed audio values
+    // Reset smoothed audio values (This was the location of the error)
     smoothedIntensity = 0;
     smoothedBass = 0;
     smoothedTreble = 0;
@@ -1533,6 +1539,44 @@ function gameLoop(timestamp) {
         stopGame("Song Finished");
         return; 
     }
+}
+
+function getAudioIntensity() {
+    if (!analyser || !dataArray) {
+        return { overallIntensity: 0, bass: 0, lowMid: 0, highMid: 0, treble: 0, average: 0 };
+    }
+
+    analyser.getByteFrequencyData(dataArray);
+    const frequencyData = Array.from(dataArray);
+    const bassRange = [0, 128];
+    const lowMidRange = [128, 256];
+    const midRange = [256, 512];
+    const highMidRange = [512, 768];
+    const trebleRange = [768, 1024];
+
+    const bassData = frequencyData.slice(bassRange[0], bassRange[1]);
+    const lowMidData = frequencyData.slice(lowMidRange[0], lowMidRange[1]);
+    const midData = frequencyData.slice(midRange[0], midRange[1]);
+    const highMidData = frequencyData.slice(highMidRange[0], highMidRange[1]);
+    const trebleData = frequencyData.slice(trebleRange[0], trebleRange[1]);
+
+    const overallIntensity = (Math.max(...frequencyData) / 256) * 2;
+    const bass = (Math.max(...bassData) / 256) * 2;
+    const lowMid = (Math.max(...lowMidData) / 256) * 2;
+    const mid = (Math.max(...midData) / 256) * 2;
+    const highMid = (Math.max(...highMidData) / 256) * 2;
+    const treble = (Math.max(...trebleData) / 256) * 2;
+    const average = (Math.max(...frequencyData) / 256);
+
+    return {
+        overallIntensity: overallIntensity,
+        bass: bass,
+        lowMid: lowMid,
+        mid: mid,
+        highMid: highMid,
+        treble: treble,
+        average: average
+    };
 }
 
 init();
