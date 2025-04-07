@@ -15,13 +15,14 @@
             <label for="audio-upload" class="button">Upload Audio</label>
             <input type="file" id="audio-upload" accept="audio/*" style="display: none;">
             <button id="start-button" disabled>Start Game</button>
-            <label for="replay-upload" class="button">Load Replay</label>
+            <!-- Replay Buttons Grouped -->
+            <label for="replay-upload" class="button">Load Replay File</label>
             <input type="file" id="replay-upload" accept=".json" style="display: none;">
-            <button id="save-replay-button" style="display: none;">Save Replay</button>
-            <button id="play-last-replay-button" style="display: none;">Play Last Replay</button>
+            <button id="load-last-replay-button" disabled>Load Last Game</button>
+            <button id="save-replay-button" style="display: none;">Save Last Replay</button>
         </div>
         <div id="loading-message" style="display: none;">Loading audio...</div>
-        <div id="replay-loading-message" style="display: none;">Loading replay...</div>
+        <div id="replay-loading-message" style="display: none;">Loading replay file...</div>
         <div id="replay-info" style="display: none; margin-top: 1em; color: #ccc;">
             <p>Playing replay: <strong id="replay-filename"></strong></p>
             <p>Original Song: <strong id="replay-songname"></strong></p>

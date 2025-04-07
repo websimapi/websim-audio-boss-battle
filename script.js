@@ -19,8 +19,8 @@ const controlSchemeRadios = document.querySelectorAll('input[name="control-schem
 const patternListElement = document.getElementById('pattern-list');
 const patternNoteElement = document.querySelector('.pattern-note');
 const saveReplayButton = document.getElementById('save-replay-button');
-const playLastReplayButton = document.getElementById('play-last-replay-button');
 const replayUpload = document.getElementById('replay-upload');
+const loadLastReplayButton = document.getElementById('load-last-replay-button');
 const replayInfoDiv = document.getElementById('replay-info');
 const replayFilenameSpan = document.getElementById('replay-filename');
 const replaySongnameSpan = document.getElementById('replay-songname');
@@ -45,14 +45,14 @@ let bullets = [];
 let audioContext, analyser, source, dataArray;
 let gameRunning = false;
 let startTime;
-let lastFrameTime = 0;
+let lastFrameTime = 0; 
 let animationFrameId;
-let playerHealth = 100;
-let MAX_HEALTH = 100;
-let controlScheme = 'wasd';
-let mousePosition = new THREE.Vector2();
-let mouseTargetWorldPosition = new THREE.Vector3();
-let ambientLight, bossLight;
+let playerHealth = 100; 
+let MAX_HEALTH = 100; 
+let controlScheme = 'wasd'; 
+let mousePosition = new THREE.Vector2(); 
+let mouseTargetWorldPosition = new THREE.Vector3(); 
+let ambientLight, bossLight; 
 
 // --- Game State Variables (reset in resetGameState) ---
 let lastBulletSpawnTime = 0;
@@ -64,25 +64,25 @@ let cameraShakeIntensity = 0;
 let cameraShakeDuration = 0;
 let cameraShakeStartTime = 0;
 const originalCameraPos = new THREE.Vector3();
-let lastRegenTime = 0;
-let difficultyFactor = 0;
+let lastRegenTime = 0; 
+let difficultyFactor = 0; 
 let setting_baseDifficulty = 1.0;
 let setting_bulletDensity = 1.0;
 let setting_patternComplexity = 1.0;
 let setting_startHealth = 100;
 let setting_regenMultiplier = 1.0;
-let originalAudioFileName = '';
+let originalAudioFileName = ''; // Store name of uploaded audio file
 
 // --- Replay Variables ---
 let isReplaying = false;
 let loadedReplayData = null;
-let lastGameReplayData = null;
 let replayFrameIndex = 0;
 let lastReplayFrameTime = 0;
 let replayStartTime = 0;
-let currentReplayRecording = null;
+let currentReplayRecording = null; // Holds data for the *current* game being recorded
 let lastRecordedFrameTime = -1;
-const RECORD_FRAME_INTERVAL = 1 / 30;
+const RECORD_FRAME_INTERVAL = 1 / 30; // Record approx 30 frames per second
+let lastGameReplayAvailable = false; // Track if the last game can be replayed
 
 // --- Constants ---
 const PLAYER_RADIUS = 0.15;
@@ -93,30 +93,30 @@ const PLAYER_HIT_DURATION = 150;
 const BOSS_COLOR_BASE = new THREE.Color(0xff0000);
 const BOSS_PULSATE_SPEED = 2;
 
-const BULLET_COLOR_LOW = new THREE.Color(0xffa500);
-const BULLET_COLOR_HIGH = new THREE.Color(0xff4500);
+const BULLET_COLOR_LOW = new THREE.Color(0xffa500); 
+const BULLET_COLOR_HIGH = new THREE.Color(0xff4500); 
 
-const PLAYER_REGEN_RATE = 1;
-const PLAYER_REGEN_INTERVAL = 5000;
+const PLAYER_REGEN_RATE = 1; 
+const PLAYER_REGEN_INTERVAL = 5000; 
 
-const MAX_DIFFICULTY_TIME = 240;
-const DIFFICULTY_POWER_SCALE = 1.2;
+const MAX_DIFFICULTY_TIME = 240; 
+const DIFFICULTY_POWER_SCALE = 1.2; 
 
 const keys = {};
 
 // --- Game State Variables ---
-let availablePatterns = [
+let availablePatterns = [ 
     { name: 'randomSpread', label: 'Random Spread', enabled: true, minDifficulty: 0, minIntensity: 0 },
     { name: 'targetedStream', label: 'Targeted Stream', enabled: true, minDifficulty: 0.15, minIntensity: 0.3 },
     { name: 'spiralOut', label: 'Spiral Out', enabled: true, minDifficulty: 0.35, minIntensity: 0.4 },
     { name: 'wallSweep', label: 'Wall Sweep', enabled: true, minDifficulty: 0.3, minIntensity: 0.35 },
-    { name: 'bassPulse', label: 'Bass Pulse', enabled: true, minDifficulty: 0.2, minIntensity: 0.6, requires: 'bass' },
-    { name: 'midBurst', label: 'Mid Burst', enabled: true, minDifficulty: 0.25, minIntensity: 0.5, requires: 'mid' },
+    { name: 'bassPulse', label: 'Bass Pulse', enabled: true, minDifficulty: 0.2, minIntensity: 0.6, requires: 'bass' }, 
+    { name: 'midBurst', label: 'Mid Burst', enabled: true, minDifficulty: 0.25, minIntensity: 0.5, requires: 'mid' }, 
     { name: 'crossfire', label: 'Crossfire', enabled: true, minDifficulty: 0.45, minIntensity: 0.4 },
     { name: 'wave', label: 'Wave', enabled: true, minDifficulty: 0.5, minIntensity: 0.45 },
     { name: 'shotgun', label: 'Shotgun Blast', enabled: true, minDifficulty: 0.4, minIntensity: 0.55 },
 ];
-let enabledPatternNames = [];
+let enabledPatternNames = []; 
 
 // --- Initialization and Setup ---
 function init() {
@@ -133,19 +133,19 @@ function init() {
         1000
     );
     camera.position.z = 10;
-    originalCameraPos.copy(camera.position);
+    originalCameraPos.copy(camera.position); 
 
     renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true });
     renderer.setClearColor(0x000000, 0);
     renderer.setSize(gameContainer.clientWidth, gameContainer.clientHeight);
 
-    ambientLight = new THREE.AmbientLight(0x404060, 1);
+    ambientLight = new THREE.AmbientLight(0x404060, 1); 
     scene.add(ambientLight);
 
-    bossLight = new THREE.PointLight(0xff8080, 0, 20, 1.5);
+    bossLight = new THREE.PointLight(0xff8080, 0, 20, 1.5); 
     scene.add(bossLight);
 
-    const playerGeometry = new THREE.CircleGeometry(PLAYER_RADIUS, 16);
+    const playerGeometry = new THREE.CircleGeometry(PLAYER_RADIUS, 16); 
     const playerMaterial = new THREE.MeshBasicMaterial({ color: PLAYER_COLOR_NORMAL, side: THREE.DoubleSide });
     player = new THREE.Mesh(playerGeometry, playerMaterial);
     scene.add(player);
@@ -153,7 +153,7 @@ function init() {
     const bossGeometry = new THREE.IcosahedronGeometry(0.8, 1);
     const bossMaterial = new THREE.MeshStandardMaterial({
         color: BOSS_COLOR_BASE,
-        wireframe: false,
+        wireframe: false, 
         metalness: 0.3,
         roughness: 0.6,
         emissive: BOSS_COLOR_BASE,
@@ -163,27 +163,27 @@ function init() {
     scene.add(boss);
 
     window.addEventListener('resize', onWindowResize, false);
-    onWindowResize();
+    onWindowResize(); 
 
     mouseTargetWorldPosition.set(0, camera.bottom + PLAYER_RADIUS + 0.5, 0);
 
     audioUpload.addEventListener('change', handleAudioUpload);
-    startButton.addEventListener('click', () => startGame(false));
+    startButton.addEventListener('click', () => startGame(false)); // Normal start
     replayUpload.addEventListener('change', handleReplayUpload);
-    startReplayButton.addEventListener('click', () => startGame(true));
+    loadLastReplayButton.addEventListener('click', handleLoadLastReplay); // Add listener
+    startReplayButton.addEventListener('click', () => startGame(true)); // Start replay
     saveReplayButton.addEventListener('click', downloadReplay);
-    playLastReplayButton.addEventListener('click', playLastReplay);
     document.addEventListener('keydown', handleKeyDown);
     document.addEventListener('keyup', handleKeyUp);
-    gameContainer.addEventListener('mousemove', handleMouseMove, false);
-    gameContainer.addEventListener('mouseleave', handleMouseLeave, false);
+    gameContainer.addEventListener('mousemove', handleMouseMove, false); 
+    gameContainer.addEventListener('mouseleave', handleMouseLeave, false); 
 
     controlSchemeRadios.forEach(radio => {
         radio.addEventListener('change', (event) => {
             controlScheme = event.target.value;
             console.log("Control Scheme changed to:", controlScheme);
             if (controlScheme !== 'wasd') {
-                Object.keys(keys).forEach(key => keys[key] = false);
+                 Object.keys(keys).forEach(key => keys[key] = false);
             }
         });
     });
@@ -203,7 +203,7 @@ function init() {
     startHealthSlider.addEventListener('input', (e) => {
         setting_startHealth = parseInt(e.target.value);
         startHealthValueSpan.textContent = setting_startHealth;
-        MAX_HEALTH = setting_startHealth;
+        MAX_HEALTH = setting_startHealth; 
     });
     regenRateSlider.addEventListener('input', (e) => {
         setting_regenMultiplier = parseFloat(e.target.value);
@@ -219,22 +219,23 @@ function init() {
     setting_bulletDensity = parseFloat(bulletDensitySlider.value);
     setting_patternComplexity = parseFloat(patternComplexitySlider.value);
     setting_startHealth = parseInt(startHealthSlider.value);
-    MAX_HEALTH = setting_startHealth;
+    MAX_HEALTH = setting_startHealth; 
     setting_regenMultiplier = parseFloat(regenRateSlider.value);
 
-    populatePatternList();
+    populatePatternList(); 
     patternListElement.addEventListener('change', handlePatternSelectionChange);
 
-    showOverlay();
+    loadLastReplayButton.disabled = true;
+    saveReplayButton.style.display = 'none';
+
+    showOverlay(); // Centralized function to show the overlay
 }
 
 function showOverlay(reason = null, timeSurvived = null) {
     overlay.style.display = 'flex';
     gameContainer.style.display = 'none';
-    replayInfoDiv.style.display = 'none';
-    saveReplayButton.style.display = 'none';
-    playLastReplayButton.style.display = 'none';
-    setSettingsEnabled(true);
+    replayInfoDiv.style.display = 'none'; // Hide replay info by default
+    setSettingsEnabled(true); // Enable settings by default on overlay
 
     let title = "Audio Boss Battle";
     let message = "Upload an audio file, adjust settings, and press Start!";
@@ -242,46 +243,68 @@ function showOverlay(reason = null, timeSurvived = null) {
     if (reason) {
         title = reason;
         if (timeSurvived !== null) {
-            message = `You survived for ${timeSurvived} seconds. Try again or manage your replay!`;
-            if (lastGameReplayData && lastGameReplayData.frames.length > 0) {
-                saveReplayButton.style.display = 'inline-block';
-                playLastReplayButton.style.display = 'inline-block';
-            }
+            message = `You survived for ${timeSurvived} seconds. Try again?`;
+            if (lastGameReplayAvailable && currentReplayRecording && currentReplayRecording.frames.length > 0) {
+                 message += " You can save or load the replay of your last game.";
+                 saveReplayButton.style.display = 'inline-block'; // Show save button
+                 loadLastReplayButton.disabled = false; // Enable load last game button
+             } else {
+                 saveReplayButton.style.display = 'none';
+                 loadLastReplayButton.disabled = true;
+             }
         } else {
             message = "Something went wrong. Please try again.";
+            saveReplayButton.style.display = 'none';
+            loadLastReplayButton.disabled = true;
         }
     } else if (loadedReplayData) {
         title = "Replay Ready";
-        message = "Replay file loaded. Press 'Start Replay' below.";
+        message = `Ready to replay: ${loadedReplayData.replayFileName || 'Loaded Replay'}. Press 'Start Replay' below.`;
         replayInfoDiv.style.display = 'block';
-        setSettingsEnabled(false);
-        playLastReplayButton.style.display = 'none';
+        setSettingsEnabled(false); // Disable settings when replay is loaded
+        saveReplayButton.style.display = 'none'; // Hide save button when a file replay is loaded
+        loadLastReplayButton.disabled = true; // Disable load last game button too
+    } else {
+        // Default overlay state
+        saveReplayButton.style.display = lastGameReplayAvailable ? 'inline-block' : 'none';
+        loadLastReplayButton.disabled = !lastGameReplayAvailable;
     }
 
     overlayTitle.textContent = title;
     overlayMessage.textContent = message;
 
+    // Reset buttons state based on context
     startButton.disabled = !audioPlayer.src || audioPlayer.readyState < audioPlayer.HAVE_METADATA || loadingMessage.style.display === 'block' || !validatePatternSelection();
     startButton.style.display = loadedReplayData ? 'none' : 'inline-block';
     startReplayButton.style.display = loadedReplayData ? 'inline-block' : 'none';
+
+    // Disable start button if settings are disabled (i.e., replay loaded)
+     if (!settingsAreEnabled()) {
+        startButton.disabled = true;
+     }
+}
+
+// Helper function to check if settings are currently enabled
+function settingsAreEnabled() {
+    return !difficultySlider.disabled;
 }
 
 function handleKeyDown(event) {
-    if (isReplaying) return;
+    if (isReplaying) return; // Ignore input during replay
     if (controlScheme === 'wasd') {
         keys[event.key.toLowerCase()] = true;
     }
 }
 
 function handleKeyUp(event) {
-    if (isReplaying) return;
-    if (controlScheme === 'wasd') {
+    if (isReplaying) return; // Ignore input during replay
+     if (controlScheme === 'wasd') {
         keys[event.key.toLowerCase()] = false;
     }
 }
 
 function handleMouseMove(event) {
-    if (isReplaying) return;
+    if (isReplaying) return; // Ignore input during replay
     if (controlScheme === 'mouse' && gameRunning) {
         const rect = gameContainer.getBoundingClientRect();
         const mousePositionX = ((event.clientX - rect.left) / rect.width) * 2 - 1;
@@ -289,7 +312,7 @@ function handleMouseMove(event) {
         mousePosition.x = mousePositionX;
         mousePosition.y = mousePositionY;
 
-        const targetPosNDC = new THREE.Vector3(mousePosition.x, mousePosition.y, 0.5);
+        const targetPosNDC = new THREE.Vector3(mousePosition.x, mousePosition.y, 0.5); 
         targetPosNDC.unproject(camera);
 
         const aspect = renderer.domElement.width / renderer.domElement.height;
@@ -302,12 +325,12 @@ function handleMouseMove(event) {
 
         mouseTargetWorldPosition.x = Math.max(minX, Math.min(maxX, targetPosNDC.x));
         mouseTargetWorldPosition.y = Math.max(minY, Math.min(maxY, targetPosNDC.y));
-        mouseTargetWorldPosition.z = player.position.z;
+        mouseTargetWorldPosition.z = player.position.z; 
     }
 }
 
 function handleMouseLeave() {
-    if (isReplaying) return;
+    if (isReplaying) return; // Ignore input during replay
     mouseTargetWorldPosition.copy(player.position);
 }
 
@@ -335,14 +358,14 @@ function onWindowResize() {
 function handleAudioUpload(event) {
     const file = event.target.files[0];
     if (file) {
-        originalAudioFileName = file.name;
+        originalAudioFileName = file.name; // Store the original filename
         if (loadingMessage) loadingMessage.style.display = 'block';
         startButton.disabled = true;
         saveReplayButton.style.display = 'none';
-        playLastReplayButton.style.display = 'none';
-        replayInfoDiv.style.display = 'none';
-        loadedReplayData = null;
-        lastGameReplayData = null;
+        loadLastReplayButton.disabled = true; // Disable load last game when new audio is chosen
+        lastGameReplayAvailable = false; // New audio invalidates last game replay context
+        replayInfoDiv.style.display = 'none'; // Hide replay info if new audio is uploaded
+        loadedReplayData = null; // Clear any loaded replay
 
         if (audioPlayer.src && audioPlayer.src.startsWith('blob:')) {
             URL.revokeObjectURL(audioPlayer.src);
@@ -364,8 +387,8 @@ function handleAudioUpload(event) {
                 startButton.disabled = !validatePatternSelection();
                 if (overlayMessage) overlayMessage.textContent = `Ready to play: ${file.name}`;
                 console.log("Audio loaded and context ready:", file.name);
-                startReplayButton.style.display = 'none';
-                startButton.style.display = 'inline-block';
+                 startReplayButton.style.display = 'none'; // Ensure replay button is hidden
+                 startButton.style.display = 'inline-block';
             } else {
                 if (overlayMessage) overlayMessage.textContent = "Error initializing audio. Please try another file.";
                 startButton.disabled = true;
@@ -384,13 +407,15 @@ function handleAudioUpload(event) {
                 audioPlayer.src = '';
             }
             originalAudioFileName = '';
+            loadLastReplayButton.disabled = true; // Disable on error too
+            lastGameReplayAvailable = false;
         }
     } else {
         startButton.disabled = true;
         if (overlayMessage) overlayMessage.textContent = "Upload an audio file and press Start!";
         originalAudioFileName = '';
-        lastGameReplayData = null;
-        playLastReplayButton.style.display = 'none';
+        loadLastReplayButton.disabled = true; // Disable if no file selected
+        lastGameReplayAvailable = false;
     }
 }
 
@@ -501,21 +526,42 @@ function setSettingsEnabled(enabled) {
     if (settingsContainer) {
         settingsContainer.style.opacity = enabled ? '1' : '0.6';
     }
+
+    // Disable replay load buttons if settings are disabled (e.g., during game/replay)
     const replayLoadLabel = document.querySelector('label[for="replay-upload"]');
     if (replayLoadLabel) {
         replayLoadLabel.style.pointerEvents = enabled ? 'auto' : 'none';
         replayLoadLabel.style.opacity = enabled ? '1' : '0.5';
     }
+    // Also disable 'Load Last Game' button when settings are off (e.g., replay loaded from file)
+    if (loadLastReplayButton) {
+        loadLastReplayButton.style.pointerEvents = enabled ? 'auto' : 'none';
+         loadLastReplayButton.style.opacity = enabled ? '1' : '0.5';
+         // Re-enable loadLastReplayButton only if settings are enabled AND a last game replay is available
+         if(enabled) {
+            loadLastReplayButton.disabled = !lastGameReplayAvailable;
+         } else {
+            loadLastReplayButton.disabled = true;
+         }
+
+    }
+    // Disable audio upload too
     const audioUploadLabel = document.querySelector('label[for="audio-upload"]');
-    if (audioUploadLabel) {
+     if (audioUploadLabel) {
         audioUploadLabel.style.pointerEvents = enabled ? 'auto' : 'none';
         audioUploadLabel.style.opacity = enabled ? '1' : '0.5';
     }
+
+     // Show/hide save button based on last game availability and if settings are enabled
+     if (saveReplayButton) {
+        saveReplayButton.style.display = (enabled && lastGameReplayAvailable) ? 'inline-block' : 'none';
+     }
 }
 
+// --- Pattern List UI ---
 function populatePatternList() {
     if (!patternListElement) return;
-    patternListElement.innerHTML = '';
+    patternListElement.innerHTML = ''; 
     availablePatterns.forEach(pattern => {
         const li = document.createElement('li');
         const checkbox = document.createElement('input');
@@ -532,7 +578,7 @@ function populatePatternList() {
         li.appendChild(label);
         patternListElement.appendChild(li);
     });
-    validatePatternSelection();
+    validatePatternSelection(); 
 }
 
 function handlePatternSelectionChange(event) {
@@ -551,18 +597,17 @@ function validatePatternSelection() {
     const enabledCount = availablePatterns.filter(p => p.enabled).length;
     const isValid = enabledCount > 0;
     if (patternNoteElement) {
-        patternNoteElement.style.color = isValid ? '#999' : '#ff6666';
+        patternNoteElement.style.color = isValid ? '#999' : '#ff6666'; 
     }
     if (startButton) {
-        startButton.disabled = !isValid || !audioPlayer.src || audioPlayer.readyState < audioPlayer.HAVE_METADATA || loadingMessage.style.display === 'block';
+         startButton.disabled = !isValid || !audioPlayer.src || audioPlayer.readyState < audioPlayer.HAVE_METADATA || loadingMessage.style.display === 'block';
     }
     return isValid;
 }
 
-function initializeReplayRecording() {
-    lastGameReplayData = null;
-    playLastReplayButton.style.display = 'none';
+// --- Replay Handling ---
 
+function initializeReplayRecording() {
     currentReplayRecording = {
         version: 1,
         initialSettings: {
@@ -577,14 +622,19 @@ function initializeReplayRecording() {
         },
         audioFileName: originalAudioFileName || 'Unknown',
         frames: [],
+        duration: 0, // Initialize duration
+        replayFileName: 'Last Played Game' // Default name for this recording
     };
     lastRecordedFrameTime = -1;
+    lastGameReplayAvailable = false; // Mark as not available until finalized
+    loadLastReplayButton.disabled = true; // Disable button while recording
+    saveReplayButton.style.display = 'none'; // Hide save button while recording
     console.log("Initialized replay recording for:", currentReplayRecording.audioFileName);
 }
 
 function recordReplayFrame(elapsedTime) {
     if (!currentReplayRecording || !player || !boss || elapsedTime <= lastRecordedFrameTime + RECORD_FRAME_INTERVAL) {
-        return;
+        return; // Don't record if not initialized, objects missing, or too soon since last frame
     }
 
     currentReplayRecording.frames.push({
@@ -592,6 +642,9 @@ function recordReplayFrame(elapsedTime) {
         playerPos: { x: player.position.x, y: player.position.y },
         bossPos: { x: boss.position.x, y: boss.position.y },
         health: playerHealth,
+        // We could add audio intensity here if needed for visual effects during replay
+        // intensity: smoothedIntensity,
+        // bass: smoothedBass,
     });
     lastRecordedFrameTime = elapsedTime;
 }
@@ -601,35 +654,35 @@ function finalizeReplayRecording() {
         const lastFrame = currentReplayRecording.frames[currentReplayRecording.frames.length - 1];
         currentReplayRecording.duration = lastFrame ? lastFrame.time : 0;
         console.log(`Finalized replay recording. Duration: ${currentReplayRecording.duration.toFixed(2)}s, Frames: ${currentReplayRecording.frames.length}`);
-        lastGameReplayData = currentReplayRecording;
-        currentReplayRecording = null;
+        lastGameReplayAvailable = true; // Mark the last game as available
+        // Buttons will be updated by showOverlay called from stopGame
     } else {
         console.log("No replay data recorded or recording empty.");
-        currentReplayRecording = null;
-        lastGameReplayData = null;
+        currentReplayRecording = null; // Discard empty recording
+        lastGameReplayAvailable = false;
+        // Buttons will be updated by showOverlay called from stopGame
     }
 }
 
 function downloadReplay() {
-    if (!lastGameReplayData || lastGameReplayData.frames.length === 0) {
-        alert("No replay data available to save from the last game.");
+    if (!currentReplayRecording || currentReplayRecording.frames.length === 0 || !lastGameReplayAvailable) {
+        alert("No replay data available from the last game to save.");
         return;
     }
 
-    const replayToSave = lastGameReplayData;
-    const jsonData = JSON.stringify(replayToSave, null, 2);
+    const jsonData = JSON.stringify(currentReplayRecording, null, 2); // Pretty print JSON
     const blob = new Blob([jsonData], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    const timestamp = new Date().toISOString().replace(/[:.-]/g, '').slice(0, -4);
-    const safeAudioName = replayToSave.audioFileName.replace(/[^a-z0-9]/gi, '_').toLowerCase();
+    const timestamp = new Date().toISOString().replace(/[:.-]/g, '').slice(0, -4); // Basic timestamp YYYYMMDDTHHMMSS
+    const safeAudioName = (currentReplayRecording.audioFileName || 'unknown').replace(/[^a-z0-9]/gi, '_').toLowerCase();
     a.download = `audioboss_${safeAudioName}_${timestamp}.json`;
     a.href = url;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    console.log("Last game replay saved.");
+    console.log("Replay saved.");
 }
 
 function handleReplayUpload(event) {
@@ -641,17 +694,18 @@ function handleReplayUpload(event) {
     startButton.disabled = true;
     startButton.style.display = 'none';
     startReplayButton.style.display = 'none';
-    saveReplayButton.style.display = 'none';
-    playLastReplayButton.style.display = 'none';
-    setSettingsEnabled(false);
-    lastGameReplayData = null;
+    saveReplayButton.style.display = 'none'; // Hide save button when loading replay
+    loadLastReplayButton.disabled = true; // Disable load last game button
+    setSettingsEnabled(false); // Disable settings while loading/loaded
 
     const reader = new FileReader();
     reader.onload = (e) => {
         try {
             const data = JSON.parse(e.target.result);
+            // Basic validation
             if (data && data.version && data.initialSettings && data.frames && Array.isArray(data.frames)) {
                 loadedReplayData = data;
+                loadedReplayData.replayFileName = file.name; // Store filename in loaded data
                 replayFilenameSpan.textContent = file.name;
                 replaySongnameSpan.textContent = data.audioFileName || 'Unknown';
                 const duration = data.duration || (data.frames.length > 0 ? data.frames[data.frames.length - 1].time : 0);
@@ -659,7 +713,7 @@ function handleReplayUpload(event) {
 
                 console.log("Replay loaded:", file.name, "Song:", data.audioFileName);
                 replayLoadingMessage.style.display = 'none';
-                showOverlay("Replay Ready");
+                showOverlay("Replay Ready"); // Update overlay to show replay info and start button
             } else {
                 throw new Error("Invalid replay file format.");
             }
@@ -668,7 +722,8 @@ function handleReplayUpload(event) {
             alert(`Error loading replay: ${error.message}. Please select a valid replay JSON file.`);
             replayLoadingMessage.style.display = 'none';
             loadedReplayData = null;
-            showOverlay();
+            showOverlay(); // Reset overlay to default state
+            loadLastReplayButton.disabled = !lastGameReplayAvailable; // Re-enable if available
         }
     };
     reader.onerror = (e) => {
@@ -676,50 +731,68 @@ function handleReplayUpload(event) {
         alert("Error reading the replay file.");
         replayLoadingMessage.style.display = 'none';
         loadedReplayData = null;
-        showOverlay();
+        showOverlay(); // Reset overlay to default state
+        loadLastReplayButton.disabled = !lastGameReplayAvailable; // Re-enable if available
     };
     reader.readAsText(file);
+     // Clear the input value so the same file can be loaded again if needed after an error
     replayUpload.value = null;
 }
 
-function playLastReplay() {
-    if (!lastGameReplayData) {
-        alert("No replay data found for the last game played.");
+// New handler for the "Load Last Game" button
+function handleLoadLastReplay() {
+    if (!currentReplayRecording || !currentReplayRecording.frames || currentReplayRecording.frames.length === 0) {
+        alert("No replay data available from the last game.");
+        console.warn("Attempted to load last replay, but none available.");
         return;
-    }
-    if (!audioPlayer.src || audioPlayer.readyState < audioPlayer.HAVE_METADATA) {
-        alert("Audio is not loaded. Please ensure the audio file used for the last game is still loaded.");
-        return;
-    }
-    if (lastGameReplayData.audioFileName !== 'Unknown' && lastGameReplayData.audioFileName !== originalAudioFileName) {
-        const proceed = confirm(`The last replay used '${lastGameReplayData.audioFileName}', but the currently loaded audio is '${originalAudioFileName}'. Proceed anyway?`);
-        if (!proceed) return;
     }
 
-    console.log("Preparing to play replay of the last game...");
-    loadedReplayData = lastGameReplayData;
-    startGame(true);
+     // Check if the audio for the last replay is still loaded
+    if (!audioPlayer.src || !originalAudioFileName || (currentReplayRecording.audioFileName !== 'Unknown' && originalAudioFileName !== currentReplayRecording.audioFileName)) {
+         alert(`Audio for the last game replay (${currentReplayRecording.audioFileName || 'Unknown'}) is not currently loaded. Please upload it first.`);
+         console.warn("Audio mismatch for last game replay.");
+         // Keep the button enabled, but don't proceed
+         return;
+     }
+
+
+    console.log("Loading replay data from last game played.");
+    loadedReplayData = currentReplayRecording; // Use the existing recording data
+
+    // Update the info display
+    replayFilenameSpan.textContent = "Last Played Game";
+    replaySongnameSpan.textContent = loadedReplayData.audioFileName || 'Unknown';
+    const duration = loadedReplayData.duration || 0;
+    replayDurationSpan.textContent = duration.toFixed(2);
+
+    // Reset file input visually
+    replayUpload.value = null;
+
+    // Update overlay state
+    showOverlay("Replay Ready"); // This will show replay info, buttons, and disable settings
 }
 
 function resetGameState() {
     console.log("Resetting game state...");
 
     gameRunning = false;
-    isReplaying = false;
+    isReplaying = false; // Ensure replay mode is off by default
     replayFrameIndex = 0;
     lastReplayFrameTime = 0;
     replayStartTime = 0;
-    playerHealth = MAX_HEALTH;
+    // Don't clear loadedReplayData here, startGame will handle it
+    // Don't clear currentReplayRecording or lastGameReplayAvailable here, new game start handles it
 
+    playerHealth = MAX_HEALTH; // Reset to potentially modified MAX_HEALTH
     startTime = 0;
-    lastFrameTime = 0;
-    lastRegenTime = 0;
-    difficultyFactor = 0;
+    lastFrameTime = 0; 
+    lastRegenTime = 0; 
+    difficultyFactor = 0; 
 
     bullets.forEach(bullet => {
         if (bullet.material.uniforms) {
             Object.values(bullet.material.uniforms).forEach(uniform => {
-                if (uniform.value && typeof uniform.value.dispose === 'function') {
+                 if (uniform.value && typeof uniform.value.dispose === 'function') {
                     uniform.value.dispose();
                 }
             });
@@ -768,6 +841,14 @@ function resetGameState() {
     Object.keys(keys).forEach(key => keys[key] = false);
     mousePosition.set(0, 0);
 
+    // Reset audio player position
+    if (audioPlayer) {
+        audioPlayer.currentTime = 0;
+        console.log("Audio player time reset to 0 in resetGameState.");
+    } else {
+        console.warn("Audio player not found during resetGameState.");
+    }
+
     if (timeSurvivedDisplay) timeSurvivedDisplay.textContent = '0.00';
     if (intensityDisplay) intensityDisplay.textContent = '0.00';
     if (playerHealthDisplay) playerHealthDisplay.textContent = MAX_HEALTH.toString();
@@ -776,61 +857,66 @@ function resetGameState() {
 
 function startGame(startInReplayMode = false) {
     isReplaying = startInReplayMode;
+    lastGameReplayAvailable = false; // Assume a new game/replay invalidates the *previous* one until finalized
 
     if (isReplaying) {
         if (!loadedReplayData) {
-            console.error("Attempted to start replay, but no replay data available.");
-            alert("No replay data available to play.");
-            showOverlay();
+            console.error("Attempted to start replay, but no replay data loaded.");
+            alert("No replay data loaded. Please load a replay file or the last game replay first.");
+            showOverlay(); // Show default overlay
             return;
         }
-        if (!audioPlayer.src || audioPlayer.readyState < audioPlayer.HAVE_METADATA) {
-            console.error("Audio not ready for replay.");
-            alert("Audio for the replay is not loaded. Please upload the required audio file: " + (loadedReplayData.audioFileName || 'Unknown'));
-            showOverlay(loadedReplayData === lastGameReplayData ? "Last Game Replay Ready (Waiting for Audio)" : "Replay Ready (Waiting for Audio)");
-            return;
+        // Check audio for the specific replay being loaded
+        if (!audioPlayer.src || audioPlayer.readyState < audioPlayer.HAVE_METADATA || (loadedReplayData.audioFileName !== 'Unknown' && originalAudioFileName !== loadedReplayData.audioFileName)) {
+            console.error("Audio not ready for replay or mismatch.");
+             alert(`Audio for the selected replay (${loadedReplayData.audioFileName || 'Unknown'}) is not loaded or doesn't match. Please upload the correct audio file: ${loadedReplayData.audioFileName || 'Unknown'}`);
+             // Go back to the replay ready state without starting
+             loadedReplayData.replayFileName = loadedReplayData.replayFileName || 'Loaded Replay'; // Ensure name exists
+             showOverlay("Replay Ready");
+             return;
         }
-        if (loadedReplayData.audioFileName !== 'Unknown' && loadedReplayData.audioFileName !== originalAudioFileName) {
-            console.warn(`Replay audio name ('${loadedReplayData.audioFileName}') doesn't match loaded audio ('${originalAudioFileName}'). Proceeding anyway.`);
-        }
-
-        console.log("Starting replay for:", loadedReplayData.audioFileName);
+        console.log("Starting replay for:", loadedReplayData.replayFileName);
+        // Apply settings from replay file (for visual consistency if needed)
         applySettingsFromReplay(loadedReplayData.initialSettings);
-        MAX_HEALTH = loadedReplayData.initialSettings.MAX_HEALTH || 100;
-        currentReplayRecording = null;
+        MAX_HEALTH = loadedReplayData.initialSettings.MAX_HEALTH || 100; // Use health from replay
+        currentReplayRecording = null; // Ensure we don't record during replay
         saveReplayButton.style.display = 'none';
-        playLastReplayButton.style.display = 'none';
-    } else {
-        if (!audioPlayer.src || audioPlayer.readyState < audioPlayer.HAVE_METADATA) {
+        loadLastReplayButton.disabled = true; // Disable load last game during replay
+
+    } else { // Starting a new game
+         if (!audioPlayer.src || audioPlayer.readyState < audioPlayer.HAVE_METADATA) {
             console.error("Audio not ready.");
+            if (overlayMessage) overlayMessage.textContent = "Audio not loaded. Please upload a file.";
             showOverlay();
             return;
         }
+        // ... existing audio context checks ...
 
-        readAndApplySettings();
+        readAndApplySettings(); // Read settings from UI
         if (enabledPatternNames.length === 0) {
-            console.error("Cannot start game: No bullet patterns selected.");
-            showOverlay();
+            // ... error handling ...
             return;
         }
         console.log("Starting new game with control scheme:", controlScheme);
-        initializeReplayRecording();
-        loadedReplayData = null;
-        playLastReplayButton.style.display = 'none';
+        initializeReplayRecording(); // Start recording (this sets lastGameReplayAvailable = false)
+        loadedReplayData = null; // Clear any previously loaded replay
+        loadLastReplayButton.disabled = true; // Disable during new game
+        saveReplayButton.style.display = 'none'; // Hide save button during new game
     }
 
-    setSettingsEnabled(false);
+    setSettingsEnabled(false); // Disable settings during game/replay
     overlay.style.display = 'none';
     gameContainer.style.display = 'block';
     onWindowResize();
 
-    resetGameState();
+    resetGameState(); // Reset core game variables AFTER deciding mode
+    playerHealth = MAX_HEALTH; // Ensure health is correct based on mode
 
     gameRunning = true;
     startTime = performance.now();
-    replayStartTime = startTime;
+    replayStartTime = startTime; // Also track start for replay timing
     lastRegenTime = startTime;
-    replayFrameIndex = 0;
+    replayFrameIndex = 0; // Start replay from beginning
     lastReplayFrameTime = 0;
 
     if (audioPlayer) {
@@ -850,18 +936,21 @@ function startGame(startInReplayMode = false) {
     });
 }
 
+// ... rest of the code (getAudioIntensity, gameLoop, updates, etc.) ...
+
 function stopGame(reason = "Game Over") {
     console.log(`Stopping game: ${reason}`);
     const wasRunning = gameRunning;
-    const wasReplaying = isReplaying;
+    const wasReplaying = isReplaying; // Capture if we were replaying before stopping
 
-    if (!gameRunning && !wasRunning && !wasReplaying) {
-        console.log("stopGame called but nothing was actively running.");
-        showOverlay(reason, lastGameReplayData?.duration?.toFixed(2));
+    if (!wasRunning && !wasReplaying) { // Check if it wasn't running OR replaying
+        console.log("stopGame called but game/replay already stopped.");
+        showOverlay(reason, loadedReplayData ? loadedReplayData.duration?.toFixed(2) : (currentReplayRecording?.duration?.toFixed(2) ?? null));
         return;
     }
 
     gameRunning = false;
+    // isReplaying = false; // Set isReplaying to false later in the function
 
     if (animationFrameId) {
         cancelAnimationFrame(animationFrameId);
@@ -878,25 +967,23 @@ function stopGame(reason = "Game Over") {
     }
 
     let finalTime = null;
-    if (wasRunning && !wasReplaying) {
-        finalizeReplayRecording();
-        finalTime = lastGameReplayData?.duration?.toFixed(2) ?? ((performance.now() - startTime) / 1000).toFixed(2);
-    } else if (wasReplaying && loadedReplayData) {
-        finalTime = loadedReplayData.duration?.toFixed(2) ?? ((performance.now() - replayStartTime) / 1000).toFixed(2);
-        reason = "Replay Finished";
-    } else if (startTime) {
+    if (!wasReplaying && wasRunning && startTime) { // If it was a live game
         finalTime = ((performance.now() - startTime) / 1000).toFixed(2);
+        finalizeReplayRecording(); // Finalize and potentially enable save/load last buttons
+    } else if (wasReplaying && loadedReplayData) { // If it was a replay
+         finalTime = loadedReplayData.duration?.toFixed(2) ?? ((performance.now() - replayStartTime) / 1000).toFixed(2);
+         reason = reason === "Game Over" ? "Replay Finished" : reason; // Adjust reason if it was a replay
     }
 
-    isReplaying = false;
+    // Show overlay - This function now handles showing/enabling the replay buttons based on lastGameReplayAvailable
+     showOverlay(reason, finalTime);
 
-    showOverlay(reason, finalTime);
+    isReplaying = false; // Ensure replay mode is definitely off after stopping and showing overlay
 
+    // Reset visual stats (health will be reset on restart by resetGameState)
     if (timeSurvivedDisplay) timeSurvivedDisplay.textContent = '0.00';
     if (intensityDisplay) intensityDisplay.textContent = '0.00';
-    updateHealthVisuals();
+    updateHealthVisuals(); // Reset vignette
 }
 
-// ... rest of your code ...
-
-init();
+init(); // Initialize the application

@@ -29,107 +29,86 @@ body {
 
 #overlay p {
     margin-bottom: 1.5em;
-}
-
-#overlay p#overlay-message {
-    max-width: 80%; /* Prevent message from getting too wide */
-    line-height: 1.4; /* Improve readability */
+    max-width: 500px; /* Prevent message from getting too wide */
 }
 
 #controls {
     display: flex;
-    gap: 1em;
+    gap: 0.8em; /* Slightly reduced gap */
     align-items: center; /* Align items vertically */
     flex-wrap: wrap; /* Allow wrapping on smaller screens */
     justify-content: center; /* Center buttons when wrapped */
-    margin-bottom: 1.5em; /* Add some space below the buttons */
+    margin-bottom: 1em; /* Add some space below controls */
 }
 
-#control-scheme-select {
-    display: flex;
-    gap: 1em;
-    color: #ccc;
-}
-
-#control-scheme-select label {
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    gap: 0.3em;
-    font-size: 0.9em; /* Match other setting text */
-}
-
-#control-scheme-select input[type="radio"] {
-    cursor: pointer;
-}
-
-.button {
-    padding: 10px 20px;
+#controls > .button,
+#controls > button {
+    padding: 10px 18px;
     background-color: #444;
     color: #eee;
     border: none;
     border-radius: 5px;
     cursor: pointer;
-    font-size: 1em;
-    transition: background-color 0.3s ease;
+    font-size: 0.95em; /* Slightly smaller font */
+    transition: background-color 0.3s ease, opacity 0.3s ease;
 }
 
-.button:hover:not(:disabled) {
+#controls > .button:hover:not(:disabled),
+#controls > button:hover:not(:disabled) {
     background-color: #666;
 }
 
-#play-last-replay-button {
-    padding: 10px 20px;
-    background-color: #5a5; /* Greenish to distinguish replay actions */
-    color: #fff;
-    border: none;
-    border-radius: 5px;
-    cursor: pointer;
-    font-size: 1em;
-    transition: background-color 0.3s ease;
-}
-#play-last-replay-button:hover:not(:disabled) {
-     background-color: #6b6;
-}
-#play-last-replay-button:disabled {
+#controls > button:disabled {
     background-color: #333;
     color: #888;
     cursor: not-allowed;
+    opacity: 0.7;
 }
 
 #save-replay-button {
-     padding: 10px 20px;
-     background-color: #46a; /* Bluish for save action */
-     color: #fff;
-     border: none;
-     border-radius: 5px;
-     cursor: pointer;
-     font-size: 1em;
-     transition: background-color 0.3s ease;
+    background-color: #464; /* Greenish tint for save */
 }
 #save-replay-button:hover:not(:disabled) {
-    background-color: #57b;
+    background-color: #585;
 }
 
-button:disabled {
-    background-color: #333;
-    color: #888;
-    cursor: not-allowed;
+#load-last-replay-button {
+    background-color: #447; /* Bluish tint for load */
+}
+#load-last-replay-button:hover:not(:disabled) {
+    background-color: #559;
+}
+
+#start-replay-button, /* Apply general button style to start replay in info div */
+#replay-info button {
+    padding: 8px 15px;
+    background-color: #5a5;
+    color: #fff;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 0.9em;
+    transition: background-color 0.3s ease;
+    margin-top: 1em; /* Ensure margin */
+}
+#start-replay-button:hover,
+#replay-info button:hover {
+    background-color: #6b6;
 }
 
 #loading-message, #replay-loading-message {
-    order: 1;
+    order: 1; /* Ensure loading message appears below controls if wrapped */
     width: 100%; /* Take full width for centering */
     text-align: center;
+    margin-top: 0.5em; /* Reduced margin */
+    font-size: 0.9em;
 }
 
 #loading-message {
-    margin-top: 1em;
     color: #aaa;
 }
 
 #replay-loading-message {
-    margin-top: 1em;
     color: #aaa;
 }
 
@@ -298,22 +277,6 @@ button:disabled {
 }
 #replay-info strong {
     color: #eee;
-}
-
-#replay-info button {
-    margin-top: 1em;
-    padding: 8px 15px;
-    background-color: #5a5;
-    color: #fff;
-    border: none;
-    border-radius: 4px;
-    cursor: pointer;
-    font-size: 0.9em;
-    transition: background-color 0.3s ease;
-}
-
-#replay-info button:hover {
-    background-color: #6b6;
 }
 
 #game-container {
