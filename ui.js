@@ -37,6 +37,8 @@ export function cacheUIElements() {
         startHealthValueSpan: document.getElementById('start-health-value'),
         regenRateValueSpan: document.getElementById('regen-rate-value'),
         gameSettingsContainer: document.getElementById('game-settings'),
+        // New Setting Element
+        proximityBombToggle: document.getElementById('proximity-bomb-toggle'),
     };
     // Add a check to ensure essential elements were found
     if (!uiElements.canvas || !uiElements.overlay || !uiElements.gameContainer) {
@@ -82,6 +84,9 @@ export function setupUIEventListeners() {
     uiElements.patternComplexitySlider?.addEventListener('input', handleSettingChange);
     uiElements.startHealthSlider?.addEventListener('input', handleSettingChange);
     uiElements.regenRateSlider?.addEventListener('input', handleSettingChange);
+
+    // New Toggle Switch Listener
+    uiElements.proximityBombToggle?.addEventListener('change', handleSettingChange);
 
     // Pattern Selection Checkboxes
     uiElements.patternListElement?.addEventListener('change', handlePatternSelectionChange);
@@ -210,6 +215,10 @@ function handleSettingChange(event) {
         case 'regen-rate-slider':
             state.settings.regenMultiplier = parsedValue;
             break;
+        case 'proximity-bomb-toggle': // Handle new toggle
+            state.settings.enableProximityBombs = event.target.checked;
+            console.log("Proximity Bombs Toggled:", state.settings.enableProximityBombs);
+            break;
     }
     updateSettingsDisplay();
 }
@@ -229,7 +238,9 @@ export function updateSettingsDisplay() {
     const { settings } = state;
     const {
         difficultyValueSpan, bulletDensityValueSpan, patternComplexityValueSpan,
-        startHealthValueSpan, regenRateValueSpan, playerHealthDisplay
+        startHealthValueSpan, regenRateValueSpan, playerHealthDisplay,
+        // New element reference
+        proximityBombToggle
     } = uiElements;
 
     if (difficultyValueSpan) difficultyValueSpan.textContent = settings.baseDifficulty.toFixed(1);
@@ -237,6 +248,9 @@ export function updateSettingsDisplay() {
     if (patternComplexityValueSpan) patternComplexityValueSpan.textContent = settings.patternComplexity.toFixed(1);
     if (startHealthValueSpan) startHealthValueSpan.textContent = settings.startHealth;
     if (regenRateValueSpan) regenRateValueSpan.textContent = settings.regenMultiplier.toFixed(1);
+
+    // Update toggle state (important for initialization/reset)
+    if (proximityBombToggle) proximityBombToggle.checked = settings.enableProximityBombs;
 
     // Update the main health display if it's visible (relevant before game start)
     // Use state.playerHealth which reflects changes from the slider immediately if game not running
@@ -290,12 +304,14 @@ export function setSettingsEnabled(enabled) {
      const {
         difficultySlider, bulletDensitySlider, patternComplexitySlider,
         startHealthSlider, regenRateSlider, controlSchemeRadios,
-        patternListElement, gameSettingsContainer, audioUpload
+        patternListElement, gameSettingsContainer, audioUpload,
+        // New element reference
+        proximityBombToggle
     } = uiElements;
 
     const elementsToToggle = [
         difficultySlider, bulletDensitySlider, patternComplexitySlider,
-        startHealthSlider, regenRateSlider
+        startHealthSlider, regenRateSlider, proximityBombToggle // Add toggle here
     ];
     controlSchemeRadios?.forEach(radio => elementsToToggle.push(radio));
     // Corrected querySelector and removed extra parenthesis

@@ -57,6 +57,7 @@ export const state = {
     currentBulletPattern: CONFIG.availablePatterns.find(p => p.enabled)?.name || 'randomSpread', // Start with first enabled
     spiralAngle: 0, // State for spiral pattern
     wallDirection: 1, // State for wall pattern
+    lastBombDropTime: 0, // State for proximity bombs
 
     // Effects State
     cameraShakeIntensity: 0,
@@ -387,6 +388,7 @@ export function resetGameState() {
     // Reset Pattern State
     state.currentBulletPattern = CONFIG.getEnabledPatternNames()[0] || 'randomSpread'; // Reset to first enabled
     state.spiralAngle = 0;
+    state.lastBombDropTime = 0; // Reset bomb timer
     state.wallDirection = Math.random() > 0.5 ? 1 : -1;
 
     // Reset Input State
@@ -419,9 +421,10 @@ function readAndApplySettings() {
 // --- Collision Handling ---
 function checkCollisions() {
     // Check Bullet -> Player Collisions
-    const bulletDamage = BULLET.checkBulletCollisions(); // Returns damage amount or 0
-    if (bulletDamage > 0) {
-        applyDamage(bulletDamage, 'bullet');
+    const collisionResult = BULLET.checkBulletCollisions(); // Returns { damage, source } or 0
+    if (collisionResult && collisionResult.damage > 0) {
+        // Use source from collision result ('bullet' or 'bomb')
+        applyDamage(collisionResult.damage, collisionResult.source);
         if (state.playerHealth <= 0) return; // Stop checking if player died
     }
 
@@ -444,8 +447,8 @@ export function applyDamage(amount, source) {
     UI.updateGameStatsUI(); // Update health display
 
     // Apply camera shake
-    const shakeIntensity = (source === 'boss') ? CONFIG.CAMERA_SHAKE_BOSS_INTENSITY : CONFIG.CAMERA_SHAKE_BULLET_INTENSITY;
-    const shakeDuration = (source === 'boss') ? CONFIG.CAMERA_SHAKE_BOSS_DURATION : CONFIG.CAMERA_SHAKE_BULLET_DURATION;
+    const shakeIntensity = (source === 'boss') ? CONFIG.CAMERA_SHAKE_BOSS_INTENSITY : (source === 'bomb' ? CONFIG.CAMERA_SHAKE_BOSS_INTENSITY * 0.7 : CONFIG.CAMERA_SHAKE_BULLET_INTENSITY); // Slightly less shake for bombs than boss direct hit
+    const shakeDuration = (source === 'boss') ? CONFIG.CAMERA_SHAKE_BOSS_DURATION : (source === 'bomb' ? CONFIG.CAMERA_SHAKE_BOSS_DURATION * 0.7 : CONFIG.CAMERA_SHAKE_BULLET_DURATION);
     UTILS.shakeCamera(shakeIntensity, shakeDuration);
 
     // Check for immediate game over ONLY after applying damage and effects

@@ -6,8 +6,11 @@ import {
     BOSS_SCALE_BASE, BOSS_SCALE_PULSE_FACTOR, BOSS_SCALE_LERP_FACTOR,
     BOSS_EMISSIVE_INTENSITY_BASE, BOSS_EMISSIVE_INTENSITY_BASS_FACTOR, BOSS_EMISSIVE_INTENSITY_FACTOR,
     BOSS_LIGHT_BASS_FACTOR, BOSS_LIGHT_INTENSITY_FACTOR, BOSS_LIGHT_DIFFICULTY_FACTOR, BOSS_LIGHT_LERP_FACTOR,
-    BOSS_ROTATION_SPEED_BASE, BOSS_ROTATION_SPEED_INTENSITY_FACTOR, BOSS_ROTATION_SPEED_DIFFICULTY_FACTOR
+    BOSS_ROTATION_SPEED_BASE, BOSS_ROTATION_SPEED_INTENSITY_FACTOR, BOSS_ROTATION_SPEED_DIFFICULTY_FACTOR,
+    PROXIMITY_BOMB_THRESHOLD_DISTANCE, PROXIMITY_BOMB_COOLDOWN_BASE, PROXIMITY_BOMB_COOLDOWN_INTENSITY_FACTOR,
+    PROXIMITY_BOMB_AUDIO_TRIGGER_THRESHOLD
 } from './config.js';
+import { spawnBullet } from './bullet.js'; // Import spawnBullet for bombs
 import { state } from './game.js'; // Access game state (difficultyFactor, audioData)
 
 export function createBoss(scene) {
@@ -29,7 +32,8 @@ export function createBoss(scene) {
 export function updateBoss(deltaTime, elapsedTime, boss, camera, renderer, bossLight) {
     if (!boss || !boss.visible || !state.audioData) return; // Ensure boss and audio data exist
 
-    const { smoothedIntensity, smoothedBass, average, smoothedTreble, smoothedLowMid } = state.audioData;
+    const { smoothedIntensity, smoothedBass, average, smoothedTreble, smoothedLowMid, bass } = state.audioData; // Added raw bass
+    const { player, settings } = state; // Get player and settings
     const difficultyFactor = state.difficultyFactor;
 
     // --- Swaying Movement ---
@@ -85,4 +89,27 @@ export function updateBoss(deltaTime, elapsedTime, boss, camera, renderer, bossL
     // Apply rotation based on delta time for frame rate independence
     boss.rotation.x = (boss.rotation.x + (0.006 * rotSpeedFactor * deltaTime * 60)) % (Math.PI * 2); // Simulate 60fps speed
     boss.rotation.y = (boss.rotation.y + (0.009 * rotSpeedFactor * deltaTime * 60)) % (Math.PI * 2);
+
+    // --- Proximity Bomb Logic ---
+    if (settings.enableProximityBombs && player && player.visible) {
+        const distanceSq = boss.position.distanceToSquared(player.position);
+        const thresholdSq = PROXIMITY_BOMB_THRESHOLD_DISTANCE * PROXIMITY_BOMB_THRESHOLD_DISTANCE;
+
+        if (distanceSq < thresholdSq) {
+            const now = performance.now();
+            // Dynamic cooldown based on intensity (less intense = longer cooldown)
+            const dynamicCooldown = PROXIMITY_BOMB_COOLDOWN_BASE + (1.0 - smoothedIntensity) * PROXIMITY_BOMB_COOLDOWN_INTENSITY_FACTOR;
+            const timeSinceLastBomb = now - (state.lastBombDropTime || 0);
+
+            // Check cooldown, audio trigger (using raw bass for punchiness)
+            if (timeSinceLastBomb > dynamicCooldown && bass > PROXIMITY_BOMB_AUDIO_TRIGGER_THRESHOLD) {
+                 console.log(`Player close (${Math.sqrt(distanceSq).toFixed(1)} < ${PROXIMITY_BOMB_THRESHOLD_DISTANCE}), bass (${bass.toFixed(2)} > ${PROXIMITY_BOMB_AUDIO_TRIGGER_THRESHOLD}), cooldown (${timeSinceLastBomb.toFixed(0)} > ${dynamicCooldown.toFixed(0)}) -> Dropping bomb!`);
+                spawnBullet({
+                    type: 'bomb',
+                    targetX: player.position.x // Target player's current X
+                });
+                state.lastBombDropTime = now; // Update last drop time
+            }
+        }
+    }
 }
