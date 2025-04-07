@@ -31,12 +31,18 @@ body {
     margin-bottom: 1.5em;
 }
 
+#overlay p#overlay-message {
+    max-width: 80%; /* Prevent message from getting too wide */
+    line-height: 1.4; /* Improve readability */
+}
+
 #controls {
     display: flex;
     gap: 1em;
     align-items: center; /* Align items vertically */
     flex-wrap: wrap; /* Allow wrapping on smaller screens */
     justify-content: center; /* Center buttons when wrapped */
+    margin-bottom: 1.5em; /* Add some space below the buttons */
 }
 
 #control-scheme-select {
@@ -70,6 +76,39 @@ body {
 
 .button:hover:not(:disabled) {
     background-color: #666;
+}
+
+#play-last-replay-button {
+    padding: 10px 20px;
+    background-color: #5a5; /* Greenish to distinguish replay actions */
+    color: #fff;
+    border: none;
+    border-radius: 5px;
+    cursor: pointer;
+    font-size: 1em;
+    transition: background-color 0.3s ease;
+}
+#play-last-replay-button:hover:not(:disabled) {
+     background-color: #6b6;
+}
+#play-last-replay-button:disabled {
+    background-color: #333;
+    color: #888;
+    cursor: not-allowed;
+}
+
+#save-replay-button {
+     padding: 10px 20px;
+     background-color: #46a; /* Bluish for save action */
+     color: #fff;
+     border: none;
+     border-radius: 5px;
+     cursor: pointer;
+     font-size: 1em;
+     transition: background-color 0.3s ease;
+}
+#save-replay-button:hover:not(:disabled) {
+    background-color: #57b;
 }
 
 button:disabled {
