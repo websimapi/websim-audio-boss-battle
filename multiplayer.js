@@ -871,9 +871,11 @@ function startMPGameAsPlayer() {
     }
     
     // Start game loop
-    import('./game.js').then(GAME => {
+    import('./game.js').then(game => {
         if (state.animationFrameId) cancelAnimationFrame(state.animationFrameId);
-        state.animationFrameId = requestAnimationFrame(GAME.gameLoop);
+        state.animationFrameId = requestAnimationFrame(function(timestamp) {
+            game.gameLoop(timestamp);
+        });
     });
     
     // Start position broadcast interval
@@ -917,9 +919,11 @@ function startMPGameAsSpectator() {
     }
     
     // Start game loop
-    import('./game.js').then(GAME => {
+    import('./game.js').then(game => {
         if (state.animationFrameId) cancelAnimationFrame(state.animationFrameId);
-        state.animationFrameId = requestAnimationFrame(GAME.gameLoop);
+        state.animationFrameId = requestAnimationFrame(function(timestamp) {
+            game.gameLoop(timestamp);
+        });
     });
     
     // Update UI to show spectator mode
