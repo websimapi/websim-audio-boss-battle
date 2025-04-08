@@ -1,7 +1,7 @@
 // --- Player Logic ---
 import * as THREE from 'three';
 import { PLAYER_RADIUS, PLAYER_COLOR_NORMAL, PLAYER_COLOR_HIT, PLAYER_HIT_DURATION, PLAYER_BASE_SPEED, MOUSE_FOLLOW_LERP_FACTOR, PLAYER_REGEN_RATE, PLAYER_REGEN_INTERVAL } from './config.js';
-import { state } from './state.js'; // Access game state like keys, controlScheme, health, etc.
+import { state } from './game.js'; // Access game state like keys, controlScheme, health, etc.
 import { applyDamage } from './game.js'; // To handle boss collision damage
 
 export function createPlayer(scene) {

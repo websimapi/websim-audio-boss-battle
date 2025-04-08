@@ -8,7 +8,7 @@ import {
     BOSS_LIGHT_BASS_FACTOR, BOSS_LIGHT_INTENSITY_FACTOR, BOSS_LIGHT_DIFFICULTY_FACTOR, BOSS_LIGHT_LERP_FACTOR,
     BOSS_ROTATION_SPEED_BASE, BOSS_ROTATION_SPEED_INTENSITY_FACTOR, BOSS_ROTATION_SPEED_DIFFICULTY_FACTOR
 } from './config.js';
-import { state } from './state.js'; // Access game state (difficultyFactor, audioData)
+import { state } from './game.js'; // Access game state (difficultyFactor, audioData)
 import { seededRandom } from './utils.js'; // Use seeded random
 
 export function createBoss(scene) {

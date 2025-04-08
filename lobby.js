@@ -1,6 +1,5 @@
 import { v4 as uuidv4 } from 'uuid';
-import { state } from './state.js';
-import { prepareMultiplayerGame, triggerStartGameFlow, prepareSpectatorMode, stopGame } from './game.js';
+import { state, prepareMultiplayerGame, triggerStartGameFlow, prepareSpectatorMode, stopGame } from './game.js';
 import * as UI from './ui.js';
 import { defaultSettings, availablePatterns } from './config.js';
 
@@ -84,40 +83,31 @@ function setupSubscriptions() {
     roomStateUnsubscribe?.();
     presenceUnsubscribe?.();
     presenceUpdateReqUnsubscribe?.();
-    roomStateUnsubscribe = null;
-    presenceUnsubscribe = null;
-    presenceUpdateReqUnsubscribe = null;
 
     roomStateUnsubscribe = room.subscribeRoomState((currentRoomState) => {
         UI.updateLobbyMatchList(currentRoomState?.matches || {}, room.clientId);
 
         const myPresence = room.presence[room.clientId];
-        const myCurrentMatchId = myPresence?.currentMatchId;
-
-        if (myCurrentMatchId) {
-            const currentMatch = currentRoomState?.matches?.[myCurrentMatchId];
+        if (myPresence?.currentMatchId) {
+            const currentMatch = currentRoomState?.matches?.[myPresence.currentMatchId];
             if (currentMatch) {
                 handleMatchUpdate(currentMatch);
             } else {
-                console.warn(`Match ${myCurrentMatchId} disappeared from room state while client ${room.clientId} was in it.`);
+                console.warn(`Match ${myPresence.currentMatchId} disappeared from room state.`);
                 leaveCurrentMatch("Match disappeared");
-                if (state.gameRunning) {
-                    stopGame("Match Disappeared");
-                } else {
-                    UI.showOverlay('multiplayer-lobby', "The match you were in is no longer available.");
-                }
+                stopGame("Back to Lobby"); 
             }
         }
     });
 
     presenceUnsubscribe = room.subscribePresence((currentPresence) => {
-        UI.updateLobbyPlayerList(room.peers || {}, room.clientId);
+        UI.updateLobbyPlayerList(room.peers || {}, room.clientId); 
 
         const myMatchId = currentPresence[room.clientId]?.currentMatchId;
         if (myMatchId && UI.uiElements.matchRoomOverlay?.style.display === 'flex') {
             const currentMatch = room.roomState?.matches?.[myMatchId];
             if (currentMatch) {
-                UI.updateMatchRoomView(currentMatch, currentPresence, room.clientId);
+                UI.updateMatchRoomView(currentMatch, room.presence, room.clientId);
             }
         }
         if (state.isHost && state.currentMatchId === myMatchId) {
@@ -131,13 +121,10 @@ function setupSubscriptions() {
 
     room.onmessage = (event) => {
         const data = event.data;
-        console.log("onmessage event:", data); 
         switch (data.type) {
-            case "connected":
-                console.log(`Client connected event: ${data.clientId}, ${data.username}`);
+            case "connected": 
                 break;
-            case "disconnected":
-                console.log(`Client disconnected event: ${data.clientId}, ${data.username}`);
+            case "disconnected": 
                 handlePotentialHostDisconnect(data.clientId);
                 break;
             default:
@@ -337,7 +324,8 @@ function hostStartMatch() {
          return;
     }
 
-    const patternsValid = currentMatch.settings?.enabledPatterns?.length > 0;
+    const enabledPatterns = currentMatch.settings?.enabledPatterns || [];
+    const patternsValid = enabledPatterns.length > 0;
     if (!patternsValid) {
         console.error("Cannot start match: No patterns selected in match settings.");
         alert("Cannot start match: Select at least one bullet pattern.");
@@ -424,12 +412,14 @@ function handleMatchUpdate(matchData) {
     if (matchData.settings) {
         if (JSON.stringify(state.settings) !== JSON.stringify(matchData.settings)) {
             console.log("Match settings updated:", matchData.settings);
+            // Merge incoming settings with defaults, then assign to state
             const newEffectiveSettings = { ...defaultSettings, ...matchData.settings };
             state.settings = newEffectiveSettings;
             state.maxHealth = state.settings.startHealth;
             if (!state.gameRunning) state.playerHealth = state.maxHealth;
             if (UI.uiElements.matchRoomOverlay?.style.display === 'flex') {
-                UI.syncMatchSettingsUI(newEffectiveSettings, true); 
+                // Use the merged settings to sync UI
+                UI.syncMatchSettingsUI(newEffectiveSettings, true); // Force update for MP settings
                 if (state.isHost) UI.checkHostCanStart();
             }
         }

@@ -15,7 +15,7 @@ import {
     BULLET_SHADER_OPACITY_BASE, BULLET_SHADER_OPACITY_INTENSITY
 } from './config.js';
 import { availablePatterns, getEnabledPatternNames } from './config.js';
-import { state } from './state.js'; // Access game state
+import { state } from './game.js'; // Access game state
 import { shakeCamera, seededRandom } from './utils.js'; // For pattern effects and seeded random
 
 // --- Shader Definitions ---
