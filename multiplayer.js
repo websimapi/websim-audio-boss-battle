@@ -10,7 +10,8 @@ export const multiplayerState = {
     roomCode: '',
     isConnected: false,
     lobbyPlayers: [],
-    gameStarted: false
+    gameStarted: false,
+    lobbyType: 'private' // Add new property to track lobby type
 };
 
 // Initialize WebsimSocket connection
@@ -91,11 +92,12 @@ function handleMessage(event) {
 }
 
 // Create a new game lobby
-export function createLobby() {
+export function createLobby(isPublic = false) {
     if (!multiplayerState.isConnected) return false;
     
     // Set self as host
     multiplayerState.isHost = true;
+    multiplayerState.lobbyType = isPublic ? 'public' : 'private';
     
     // Update presence to show as host
     multiplayerState.room.updatePresence({
@@ -107,15 +109,16 @@ export function createLobby() {
     multiplayerState.room.updateRoomState({
         gameStarted: false,
         settings: state.settings,
-        hostId: multiplayerState.room.clientId
+        hostId: multiplayerState.room.clientId,
+        isPublic: isPublic // Store public status in room state
     });
     
     showLobbyUI();
     return true;
 }
 
-// Join an existing lobby by host ID
-export async function joinLobby(hostId) {
+// Join an existing lobby by room code
+export async function joinLobby(roomCode) {
     if (!multiplayerState.isConnected) return false;
     
     try {
@@ -129,6 +132,30 @@ export async function joinLobby(hostId) {
         return true;
     } catch (error) {
         console.error("Failed to join lobby:", error);
+        return false;
+    }
+}
+
+// Find and join a public lobby
+export async function joinPublicLobby() {
+    if (!multiplayerState.isConnected) return false;
+    
+    try {
+        // For simplicity, let's assume we can check the room state to find public lobbies
+        // In a real implementation, you might need a lobby discovery service
+        const publicLobbies = Object.values(multiplayerState.room.roomState)
+            .filter(lobby => lobby.isPublic && !lobby.gameStarted);
+        
+        if (publicLobbies.length > 0) {
+            // Join the first available public lobby
+            const publicLobby = publicLobbies[0];
+            return await joinLobby(publicLobby.hostId);
+        } else {
+            alert("No public lobbies available. Try creating one!");
+            return false;
+        }
+    } catch (error) {
+        console.error("Failed to find public lobbies:", error);
         return false;
     }
 }
@@ -241,6 +268,14 @@ function updateLobbyUI() {
     const roomCodeElement = document.getElementById('room-code');
     if (roomCodeElement) {
         roomCodeElement.textContent = multiplayerState.roomCode;
+    }
+    
+    // Update lobby visibility indicator
+    const lobbyVisibilityIndicator = document.getElementById('lobby-visibility-indicator');
+    if (lobbyVisibilityIndicator) {
+        const isPublic = multiplayerState.room.roomState.isPublic;
+        lobbyVisibilityIndicator.textContent = isPublic ? 'Public' : 'Private';
+        lobbyVisibilityIndicator.className = `lobby-visibility ${isPublic ? 'public' : 'private'}`;
     }
     
     // Update start button visibility (host only)

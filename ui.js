@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { availablePatterns, setPatternEnabled, getEnabledPatternNames } from './config.js';
 import { setupAudioContext as initializeAudio, closeAudioContext } from './audio.js';
 import { state, startGame, stopGame, resetGameState, startReplay } from './game.js';
-import { initializeMultiplayer, createLobby, joinLobby, toggleReady, startMultiplayerGame, sendChatMessage, showLobbyUI, hideLobbyUI } from './multiplayer.js';
+import { initializeMultiplayer, createLobby, joinLobby, joinPublicLobby, toggleReady, startMultiplayerGame, sendChatMessage, showLobbyUI, hideLobbyUI } from './multiplayer.js';
 
 // --- DOM Element References ---
 // Make uiElements exportable so other modules could potentially access it if needed (though prefer passing elements)
@@ -129,6 +129,8 @@ export function setupUIEventListeners() {
     const copyRoomCodeButton = document.getElementById('copy-room-code');
     const sendChatButton = document.getElementById('send-chat-button');
     const chatInput = document.getElementById('chat-input');
+    const publicLobbyToggle = document.getElementById('public-lobby-toggle'); // New element
+    const findPublicLobbyButton = document.getElementById('find-public-lobby-button'); // New element
 
     // Initialize multiplayer on page load
     initializeMultiplayer().then(success => {
@@ -141,12 +143,21 @@ export function setupUIEventListeners() {
 
     // Create Lobby Button
     createLobbyButton?.addEventListener('click', async () => {
-        const success = await createLobby();
+        const isPublic = publicLobbyToggle?.checked || false;
+        const success = await createLobby(isPublic);
         if (!success) {
             alert("Failed to create lobby. Please try again.");
         }
     });
 
+    // Find Public Lobby Button
+    findPublicLobbyButton?.addEventListener('click', async () => {
+        const success = await joinPublicLobby();
+        if (!success) {
+            alert("No public lobbies found or failed to join. Try creating one!");
+        }
+    });
+    
     // Join Lobby Button
     joinLobbyButton?.addEventListener('click', async () => {
         const roomCode = prompt("Enter room code to join:");

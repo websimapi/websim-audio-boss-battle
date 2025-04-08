@@ -805,3 +805,93 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
         font-size: 1.6rem;
     }
 }
+
+/* Multiplayer controls style */
+.multiplayer-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.8em;
+    justify-content: center;
+    align-items: center;
+    margin-top: 0.5em;
+}
+
+/* Toggle switch for public/private lobby */
+.lobby-type-selector {
+    display: flex;
+    align-items: center;
+}
+
+.toggle-switch {
+    position: relative;
+    display: inline-block;
+    width: 100px;
+    height: 34px;
+    user-select: none;
+}
+
+.toggle-switch input {
+    opacity: 0;
+    width: 0;
+    height: 0;
+}
+
+.toggle-slider {
+    position: absolute;
+    cursor: pointer;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background-color: var(--background-light);
+    transition: .4s;
+    border-radius: 34px;
+}
+
+.toggle-slider:before {
+    position: absolute;
+    content: "";
+    height: 26px;
+    width: 26px;
+    left: 4px;
+    bottom: 4px;
+    background-color: var(--text-light);
+    transition: .4s;
+    border-radius: 50%;
+}
+
+.toggle-label {
+    margin-left: 8px;
+    color: var(--text-medium);
+    position: absolute;
+    right: 10px;
+    top: 9px;
+    font-size: 0.8rem;
+}
+
+input:checked + .toggle-slider {
+    background-color: var(--success-color);
+}
+
+input:checked + .toggle-slider:before {
+    transform: translateX(65px);
+}
+
+/* Lobby visibility indicator */
+.lobby-visibility {
+    padding: 0.3em 0.6em;
+    border-radius: 4px;
+    font-size: 0.8rem;
+    font-weight: bold;
+    text-transform: uppercase;
+}
+
+.lobby-visibility.public {
+    background-color: rgba(68, 255, 136, 0.2);
+    color: var(--success-color);
+}
+
+.lobby-visibility.private {
+    background-color: rgba(255, 68, 68, 0.2);
+    color: var(--danger-color);
+}
