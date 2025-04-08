@@ -806,6 +806,66 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
     background-color: rgba(10, 10, 15, 0.5);
 }
 
+/* Add styles for lobby list */
+#lobbies-list-container {
+    margin-top: 1.5em;
+    width: 100%;
+}
+
+#lobbies-list-container h3 {
+    margin-top: 0;
+    color: var(--text-light);
+    font-family: var(--font-primary);
+    text-align: center;
+    margin-bottom: 1em;
+}
+
+.lobbies-list {
+    background-color: var(--background-medium);
+    border: 1px solid var(--background-light);
+    border-radius: 10px;
+    padding: 1em;
+    max-height: 200px;
+    overflow-y: auto;
+    margin-bottom: 1em;
+}
+
+.lobby-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0.8em;
+    background-color: var(--background-dark);
+    border-radius: 8px;
+    margin-bottom: 0.8em;
+    border: 1px solid var(--background-light);
+}
+
+.lobby-item:last-child {
+    margin-bottom: 0;
+}
+
+.lobby-info {
+    flex: 1;
+}
+
+.lobby-name {
+    margin: 0;
+    font-weight: bold;
+    color: var(--text-light);
+}
+
+.lobby-details {
+    margin: 0.3em 0 0 0;
+    font-size: 0.85rem;
+    color: var(--text-medium);
+}
+
+#refresh-lobbies {
+    display: block;
+    margin: 0 auto;
+}
+
 /* --- Responsive Adjustments --- */
 @media (max-width: 768px) {
     .overlay-content {

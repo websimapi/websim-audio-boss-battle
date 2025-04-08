@@ -164,6 +164,9 @@ export function showMultiplayerOverlay() {
     UI.uiElements.multiplayerOverlay.style.display = 'flex';
     hideJoinForm();
     
+    // Fetch available lobbies immediately
+    fetchLobbies();
+    
     // Initialize settings panel (do this each time to ensure settings are current)
     initSettingsPanel();
 }
@@ -188,9 +191,180 @@ function showJoinForm() {
 
 // Hide the join form and show create/join buttons
 function hideJoinForm() {
-    UI.uiElements.createJoinSection = document.getElementById('create-join-section'); // Add this line to fix the reference
+    if (!UI.uiElements.createJoinSection) {
+        UI.uiElements.createJoinSection = document.getElementById('create-join-section');
+    }
     UI.uiElements.createJoinSection.style.display = 'flex';
     UI.uiElements.joinForm.style.display = 'none';
+    
+    // Show lobby list instead
+    if (!document.getElementById('lobbies-list')) {
+        createLobbiesList();
+    }
+    document.getElementById('lobbies-list-container').style.display = 'block';
+}
+
+// Create the lobbies list UI
+function createLobbiesList() {
+    const lobbiesContainer = document.createElement('div');
+    lobbiesContainer.id = 'lobbies-list-container';
+    lobbiesContainer.innerHTML = `
+        <h3>Available Lobbies</h3>
+        <div id="lobbies-list" class="lobbies-list">
+            <p>Loading lobbies...</p>
+        </div>
+        <button id="refresh-lobbies" class="button secondary-action">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18">
+                <path d="M12 4C16.4183 4 20 7.58172 20 12C20 16.4183 16.4183 20 12 20C7.58172 20 4 16.4183 4 12C4 9.12613 5.4943 6.61796 7.6676 5.15625V7.5H9.6676V2.5H4.6676V4.5H6.36048C3.77639 6.20406 2 8.91027 2 12C2 17.5228 6.47715 22 12 22C17.5228 22 22 17.5228 22 12C22 6.47715 17.5228 2 12 2V4Z"></path>
+            </svg>
+            Refresh
+        </button>
+    `;
+    
+    // Insert after create/join section
+    UI.uiElements.createJoinSection.parentNode.insertBefore(
+        lobbiesContainer,
+        UI.uiElements.createJoinSection.nextSibling
+    );
+    
+    // Add refresh event listener
+    document.getElementById('refresh-lobbies').addEventListener('click', fetchLobbies);
+}
+
+// Fetch available lobbies
+function fetchLobbies() {
+    const lobbiesList = document.getElementById('lobbies-list');
+    if (!lobbiesList) return;
+    
+    lobbiesList.innerHTML = '<p>Loading lobbies...</p>';
+    
+    // Simulate fetching lobbies (in a real impl, you'd call an API)
+    // For this demo, we'll create a random number of dummy lobbies
+    setTimeout(() => {
+        // In a real implementation, this would be an API call to get available rooms
+        // For this demo, we'll just simulate some random lobbies
+        const dummyLobbies = [];
+        const lobbyCount = Math.floor(Math.random() * 3) + 1; // 1-3 lobbies
+        
+        for (let i = 0; i < lobbyCount; i++) {
+            dummyLobbies.push({
+                id: `lobby-${Math.floor(Math.random() * 10000)}`,
+                hostName: `Player${Math.floor(Math.random() * 100)}`,
+                playerCount: Math.floor(Math.random() * 3) + 1,
+                songName: `Song ${i+1}`,
+                inProgress: Math.random() > 0.7 // 30% chance game is in progress
+            });
+        }
+        
+        if (dummyLobbies.length === 0) {
+            lobbiesList.innerHTML = '<p>No active lobbies found.</p>';
+            return;
+        }
+        
+        lobbiesList.innerHTML = '';
+        dummyLobbies.forEach(lobby => {
+            const lobbyItem = document.createElement('div');
+            lobbyItem.className = 'lobby-item';
+            lobbyItem.innerHTML = `
+                <div class="lobby-info">
+                    <p class="lobby-name">Host: ${lobby.hostName}</p>
+                    <p class="lobby-details">Players: ${lobby.playerCount} · Song: ${lobby.songName}</p>
+                </div>
+                <button class="button ${lobby.inProgress ? 'secondary-action' : 'primary-action'}">
+                    ${lobby.inProgress ? 'Spectate' : 'Join'}
+                </button>
+            `;
+            
+            // Add join handler
+            const joinButton = lobbyItem.querySelector('button');
+            joinButton.addEventListener('click', () => {
+                joinLobby(lobby.id);
+            });
+            
+            lobbiesList.appendChild(lobbyItem);
+        });
+    }, 1000);
+}
+
+// Join a lobby by ID
+function joinLobby(lobbyId) {
+    UI.uiElements.lobbyStatus.textContent = 'Joining lobby...';
+    
+    try {
+        // Initialize WebsimSocket with the specified room ID
+        mpState.room = new WebsimSocket({ roomId: lobbyId });
+        mpState.room.initialize().then(() => {
+            // Set up event listeners for room events
+            setupRoomEventListeners();
+            
+            mpState.isHost = false;
+            mpState.lobbyCode = lobbyId;
+            mpState.hostId = mpState.room.roomState.hostId || '';
+            
+            // Update UI
+            UI.uiElements.lobbyCode.textContent = mpState.lobbyCode;
+            UI.uiElements.hostControls.style.display = 'none';
+            UI.uiElements.lobbyContainer.style.display = 'block';
+            UI.uiElements.joinForm.style.display = 'none';
+            document.getElementById('lobbies-list-container').style.display = 'none';
+            
+            // Check if the game has already started
+            if (mpState.room.roomState.gameStarted) {
+                // Join as spectator
+                mpState.joinedMidGame = true;
+                mpState.gameStarted = true;
+                
+                // Update status message
+                UI.uiElements.lobbyStatus.textContent = 'Game in progress. Joining as spectator...';
+                
+                // Set presence as spectator
+                mpState.room.updatePresence({
+                    isReady: false,
+                    isHost: false,
+                    isSpectating: true,
+                    health: state.settings.startHealth,
+                    position: { x: 0, y: 0 }
+                });
+                
+                // Start the game as spectator
+                startMPGameAsSpectator();
+            } else {
+                // Normal join - not a spectator
+                UI.uiElements.lobbyStatus.textContent = 'Joined lobby! Get ready for the game.';
+                
+                // Set initial presence
+                mpState.room.updatePresence({
+                    isReady: false,
+                    isHost: false,
+                    isSpectating: false,
+                    health: state.settings.startHealth,
+                    position: { x: 0, y: 0 }
+                });
+            }
+            
+            // Apply the host's settings
+            if (mpState.room.roomState.settings) {
+                Object.assign(state.settings, mpState.room.roomState.settings);
+                UI.updateSettingsDisplay();
+            }
+            
+            // Update song info if available
+            if (mpState.room.roomState.songInfo) {
+                UI.uiElements.mpSongName.textContent = mpState.room.roomState.songInfo.name || "No song selected";
+                mpState.songDuration = mpState.room.roomState.songInfo.duration || 0;
+            }
+            
+            // Update players list
+            updatePlayersList();
+        }).catch(error => {
+            console.error('Failed to join lobby:', error);
+            UI.uiElements.lobbyStatus.textContent = 'Failed to join lobby. Please try again.';
+        });
+        
+    } catch (error) {
+        console.error('Failed to join lobby:', error);
+        UI.uiElements.lobbyStatus.textContent = 'Failed to join lobby. Please try again.';
+    }
 }
 
 // Create a new lobby
@@ -500,17 +674,8 @@ function checkAllPlayersReady() {
     const allPlayers = Object.entries(mpState.room.presence);
     const nonSpectators = allPlayers.filter(([_, data]) => !data.isSpectating);
     
-    // Need at least one other non-spectator player
-    if (nonSpectators.length <= 1) {
-        UI.uiElements.mpStartGameButton.disabled = true;
-        return;
-    }
-    
-    // Check if all non-spectator players are ready
-    const allReady = nonSpectators.every(([_, data]) => data.isReady);
-    
-    // Enable start button if all players are ready and we have audio
-    UI.uiElements.mpStartGameButton.disabled = !(allReady && UI.uiElements.audioPlayer.src);
+    // Enable start button if we have audio, regardless of player count or ready status
+    UI.uiElements.mpStartGameButton.disabled = !UI.uiElements.audioPlayer.src;
 }
 
 // Assign a new host if the current host disconnects
@@ -736,6 +901,12 @@ function initializeAudioContext() {
 // Start the multiplayer game (host only)
 function startMPGame() {
     if (!mpState.isHost || !mpState.room) return;
+    
+    // Ensure we have audio ready
+    if (!UI.uiElements.audioPlayer || !UI.uiElements.audioPlayer.src) {
+        UI.uiElements.lobbyStatus.textContent = 'Please select a song first.';
+        return;
+    }
     
     // Update room state to indicate game has started
     mpState.room.updateRoomState({
