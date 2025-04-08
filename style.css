@@ -413,11 +413,6 @@ label[for="match-audio-upload"].button[style*="opacity: 0.6"] svg {
     border-top: 1px solid var(--background-light); /* Separator */
     width: 100%;
 }
-#mp-pattern-selection {
-    padding-top: 1em;
-    border-top: 1px solid var(--background-light);
-    margin-top: 0.5em;
-}
 
 .settings-subtitle {
     margin: 0 0 1em 0;
@@ -439,11 +434,6 @@ label[for="match-audio-upload"].button[style*="opacity: 0.6"] svg {
     background-color: rgba(10, 10, 15, 0.6); /* Darker inner background */
     border-radius: 6px;
     border: 1px solid var(--background-light);
-}
-#mp-pattern-list {
-    margin-bottom: 1em;
-    background-color: rgba(10, 10, 15, 0.7); /* Darker background for contrast */
-    border: 1px solid var(--primary-color); /* Highlight border */
 }
 
 #pattern-list li, #mp-pattern-list li {
@@ -487,10 +477,6 @@ label[for="match-audio-upload"].button[style*="opacity: 0.6"] svg {
     text-align: center;
     margin-top: 1em;
     transition: color 0.3s ease, font-weight 0.3s ease;
-}
-#mp-pattern-note {
-    font-size: 1em;
-    color: var(--text-medium);
 }
 
 /* Style for invalid pattern selection note */
@@ -755,9 +741,6 @@ label[for="match-audio-upload"].button[style*="opacity: 0.6"] svg {
     min-height: 1.2em;
 }
 #match-game-settings .settings-grid {
-    margin-bottom: 1.5em; /* Add space between grid and pattern section */
-}
-#match-game-settings .settings-grid {
     /* Reuse single player grid styles */
 }
 #match-controls {
@@ -767,15 +750,6 @@ label[for="match-audio-upload"].button[style*="opacity: 0.6"] svg {
     margin-top: 1em;
     padding-top: 1em;
     border-top: 1px solid var(--background-light);
-}
-#player-ready-button.ready {
-    background-color: rgba(68, 255, 136, 0.2);
-    box-shadow: 0 0 10px rgba(68, 255, 136, 0.4);
-}
-#start-match-button:not(:disabled) {
-    background: linear-gradient(135deg, var(--success-color), var(--primary-color));
-    transform: scale(1.05);
-    box-shadow: 0 0 15px rgba(68, 255, 136, 0.5);
 }
 
 /* --- Game Container & Stats --- */
