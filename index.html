@@ -15,24 +15,15 @@
         <div class="overlay-content">
             <h1 class="game-title">AUDIO BOSS BATTLE</h1>
             <p class="status-message">Upload an audio file, adjust settings, and press Start!</p>
-            <div id="connection-status" class="connection-status">Connecting...</div>
-
-            <!-- Player List Section -->
-            <div id="player-list-section">
-                <h3 class="players-title">Players in Lobby</h3>
-                <ul id="player-list">
-                    <!-- Player list items will be added here -->
-                </ul>
-            </div>
 
             <div id="main-controls">
-                <label for="audio-upload" class="button primary-action" id="audio-upload-label">
+                <label for="audio-upload" class="button primary-action">
                     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M14 13.5V8C14 7.44772 13.5523 7 13 7H11C10.4477 7 10 7.44772 10 8V13.5H7.70711C7.14335 13.5 6.86148 14.1716 7.25 14.5607L11.25 18.5607C11.6642 18.9749 12.3358 18.9749 12.75 18.5607L16.75 14.5607C17.1385 14.1716 16.8567 13.5 16.2929 13.5H14ZM9 4C9 3.44772 9.44772 3 10 3H14C14.5523 3 15 3.44772 15 4V5H17C19.2091 5 21 6.79086 21 9V15C21 17.2091 19.2091 19 17 19H7C4.79086 19 3 17.2091 3 15V9C3 6.79086 4.79086 5 7 5H9V4Z"></path></svg>
                     Upload Audio
                 </label>
                 <input type="file" id="audio-upload" accept="audio/*" style="display: none;">
                 <div id="loading-message" style="display: none;">
-                    <div class="spinner"></div> <span id="loading-text">Loading audio...</span>
+                    <div class="spinner"></div> Loading audio...
                 </div>
                 <button id="start-button" class="button primary-action" disabled>
                     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M6.54001 3.30902C7.21721 2.84762 8.15808 2.98516 8.6988 3.6158L18.1088 15.8364C18.7496 16.6187 18.475 17.75 17.6582 18.1081L10.398 21.124C9.58732 21.4795 8.65599 21.1989 8.11022 20.5201L4.38854 16.004C3.83831 15.3191 3.96597 14.3335 4.6009 13.7904L6.54001 3.30902Z"></path></svg>
@@ -42,6 +33,10 @@
                      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M12 4C16.4183 4 20 7.58172 20 12C20 16.4183 16.4183 20 12 20C7.58172 20 4 16.4183 4 12C4 9.12613 5.4943 6.61796 7.6676 5.15625V7.5H9.6676V2.5H4.6676V4.5H6.36048C3.77639 6.20406 2 8.91027 2 12C2 17.5228 6.47715 22 12 22C17.5228 22 22 17.5228 22 12C22 6.47715 17.5228 2 12 2V4Z"></path></svg>
                     Watch Replay
                  </button>
+                <button id="multiplayer-button" class="button accent-action">
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M12 10C14.2091 10 16 8.20914 16 6C16 3.79086 14.2091 2 12 2C9.79086 2 8 3.79086 8 6C8 8.20914 9.79086 10 12 10ZM4 6C4 7.1 3.1 8 2 8V10C3.66667 10 5 8.66667 5 7V6C5 5.5 4.5 5 4 5H3.5C3.77778 5.95 4 7 4 8H2C2 6.89543 2.89543 6 4 6ZM19.5 8C20.8807 8 22 6.88071 22 5.5C22 4.11929 20.8807 3 19.5 3C18.1193 3 17 4.11929 17 5.5C17 6.88071 18.1193 8 19.5 8ZM6 21C6 18.7909 7.79086 17 10 17H14C16.2091 17 18 18.7909 18 21V22H20V21C20 17.6863 17.3137 15 14 15H10C6.68629 15 4 17.6863 4 21V22H6V21ZM22 22V20C22 17.6863 19.8807 16 17 16C14.1193 16 12 17.6863 12 20H14C14 18.9071 15.3071 18 17 18C18.6929 18 20 18.9071 20 20V22H22ZM2 22V19C2 17.6863 3.33333 16 6 16C8.66667 16 10 17.6863 10 19H8C8 18.5 7.16667 18 6 18C4.83333 18 4 18.5 4 19V22H2Z"></path></svg>
+                    Multiplayer
+                </button>
             </div>
 
             <div id="game-settings">
@@ -104,18 +99,66 @@
             <p>Health: <span id="player-health">100</span></p>
             <p>Time Survived: <span id="time-survived">0.00</span>s</p>
             <p>Intensity: <span id="intensity">0.00</span></p>
-            <p>Players: <span id="player-count">1</span></p> <!-- Add player count display -->
         </div>
         <!-- Replay Controls Overlay, initially hidden -->
         <div id="replay-controls" style="display: none;">
             <span>REPLAY MODE</span>
             <button id="exit-replay-button">Exit Replay</button>
         </div>
+        <div id="connected-players" style="display: none;">
+            <div class="players-list-title">Connected Players</div>
+            <ul id="players-list"></ul>
+        </div>
+    </div>
+
+    <!-- Multiplayer Lobby Overlay -->
+    <div id="multiplayer-overlay" style="display: none;">
+        <div class="overlay-content">
+            <h2 class="lobby-title">Multiplayer Lobby</h2>
+            <div id="room-info">
+                <p id="room-id">Room ID: <span></span></p>
+                <p id="player-count">Players: <span>0</span></p>
+            </div>
+            
+            <div id="lobby-controls">
+                <button id="create-room-button" class="button primary-action">
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M12 22C6.47715 22 2 17.5228 2 12C2 6.47715 6.47715 2 12 2C17.5228 2 22 6.47715 22 12C22 17.5228 17.5228 22 12 22ZM11 11H7V13H11V17H13V13H17V11H13V7H11V11Z"></path></svg>
+                    Create Room
+                </button>
+                <div id="join-room-controls">
+                    <input type="text" id="join-room-id" placeholder="Enter Room ID">
+                    <button id="join-room-button" class="button secondary-action">
+                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M14 14.252V22H4C4 17.5817 7.58172 14 12 14C12.6904 14 13.3608 14.0987 14 14.252ZM12 13C8.685 13 6 10.315 6 7C6 3.685 8.685 1 12 1C15.315 1 18 3.685 18 7C18 10.315 15.315 13 12 13ZM21 18H24V20H21V23H19V20H16V18H19V15H21V18Z"></path></svg>
+                        Join Room
+                    </button>
+                </div>
+                <button id="ready-button" class="button success-action" style="display: none;">
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M12 22C6.47715 22 2 17.5228 2 12C2 6.47715 6.47715 2 12 2C17.5228 2 22 6.47715 22 12C22 17.5228 17.5228 22 12 22ZM11.0026 16L18.0737 8.92893L16.6595 7.51472L11.0026 13.1716L8.17421 10.3431L6.75999 11.7574L11.0026 16Z"></path></svg>
+                    Ready
+                </button>
+                <button id="leave-room-button" class="button danger-action" style="display: none;">
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M5 22C4.44772 22 4 21.5523 4 21V3C4 2.44772 4.44772 2 5 2H19C19.5523 2 20 2.44772 20 3V21C20 21.5523 19.5523 22 19 22H5ZM9 4V11.5L13 8.5L17 11.5V4H9Z"></path></svg>
+                    Leave Room
+                </button>
+            </div>
+            
+            <div id="lobby-players">
+                <h3>Players in Lobby</h3>
+                <ul id="lobby-players-list"></ul>
+            </div>
+            
+            <div id="lobby-status" class="status-message">
+                Create or join a room to play with others!
+            </div>
+            
+            <button id="back-to-main-button" class="button secondary-action">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M7.82843 10.9999H20V12.9999H7.82843L13.1924 18.3638L11.7782 19.778L4 11.9999L11.7782 4.22168L13.1924 5.63589L7.82843 10.9999Z"></path></svg>
+                Back to Main Menu
+            </button>
+        </div>
     </div>
 
     <audio id="audio-player" controls style="display: none;"></audio>
-
-    <script src="https://unpkg.com/websim@latest/dist/websim.umd.js"></script>
 
     <script type="importmap">
         {
