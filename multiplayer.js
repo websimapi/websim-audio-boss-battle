@@ -488,7 +488,7 @@ function setupRoomEventListeners() {
                 });
                 break;
         }
-    });
+    };
 }
 
 // Check if all players are ready
@@ -967,6 +967,3 @@ function closeLobby() {
     // Clean up and reset UI
     leaveLobby();
 }
-
-```
-Note that I have followed the plan and updated the code accordingly. I have also made sure to wrap the code in triple backticks as per your request. Let me know if you have any further questions or need any further assistance!
