@@ -103,6 +103,76 @@ export function cacheUIElements() {
     }
 }
 
+// --- Pattern List Population ---
+function populatePatternList(isMp) {
+    const listElement = isMp ? uiElements.mpPatternListElement : uiElements.patternListElement;
+    const currentSettings = isMp ? (state.settings || defaultSettings) : (state.settings || defaultSettings); // Use state settings if available
+    const enabledPatternNames = currentSettings?.enabledPatterns || defaultSettings.enabledPatterns; // Fallback to default enabled
+
+    if (!listElement) return;
+    listElement.innerHTML = ''; // Clear existing items
+
+    availablePatterns.forEach(pattern => {
+        const li = document.createElement('li');
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.id = `${isMp ? 'mp-' : ''}pattern-${pattern.name}`;
+        checkbox.dataset.patternName = pattern.name; // Store name for event handler
+        checkbox.checked = enabledPatternNames.includes(pattern.name);
+
+        const label = document.createElement('label');
+        label.htmlFor = checkbox.id;
+        label.textContent = pattern.label || pattern.name; // Use label if available
+
+        li.appendChild(checkbox);
+        li.appendChild(label);
+        listElement.appendChild(li);
+    });
+
+    // Initial validation call after populating
+    updatePatternValidationUI(isMp);
+}
+
+// --- Pattern Selection Validation ---
+function updatePatternValidationUI(isMp) {
+    const listElement = isMp ? uiElements.mpPatternListElement : uiElements.patternListElement;
+    const noteElement = isMp ? uiElements.mpPatternNoteElement : uiElements.patternNoteElement;
+    const startButton = isMp ? uiElements.startMatchButton : uiElements.startButton;
+
+    if (!listElement || !noteElement) return;
+
+    const checkedBoxes = listElement.querySelectorAll('input[type="checkbox"]:checked');
+    const isValid = checkedBoxes.length > 0;
+
+    if (isValid) {
+        noteElement.textContent = `Selected ${checkedBoxes.length} pattern${checkedBoxes.length > 1 ? 's' : ''}.`;
+        noteElement.style.color = 'var(--text-dark)';
+        noteElement.style.fontWeight = 'normal';
+        noteElement.style.textShadow = 'none';
+    } else {
+        noteElement.textContent = 'Select at least one pattern.';
+        noteElement.style.color = 'rgb(255, 102, 102)'; // Use specific color for style targeting
+        noteElement.style.fontWeight = 'bold';
+        noteElement.style.textShadow = '0 0 5px var(--danger-color)';
+    }
+
+    // Enable/disable the relevant start button based on pattern validity
+    if (!isMp && uiElements.startButton) {
+         // SP start button also depends on audio being loaded
+         uiElements.startButton.disabled = !isValid || !state.audioLoaded;
+         if (!isValid) {
+             uiElements.startButton.title = "Select at least one pattern to start.";
+         } else if (!state.audioLoaded) {
+             uiElements.startButton.title = "Upload an audio file to start.";
+         } else {
+             uiElements.startButton.title = "Start the game.";
+         }
+    } else if (isMp && uiElements.startMatchButton) {
+         // MP start button depends on multiple factors, checkHostCanStart handles the logic
+         checkHostCanStart(); // Re-evaluate host start conditions
+    }
+}
+
 export function setupUIEventListeners() {
     if (!Object.keys(uiElements).length || !uiElements.canvas) { // Check for canvas as a proxy for initialization
         console.error("UI Elements not cached or essential elements missing. Call cacheUIElements() first.");
@@ -178,8 +248,8 @@ export function setupUIEventListeners() {
     populatePatternList(true); // Populate MP patterns (will be synced later)
     syncMatchSettingsUI(defaultSettings, false); // SP
     syncMatchSettingsUI(defaultSettings, true); // MP
-    validatePatternSelection(false); // Ensure SP button state is correct initially
-    validatePatternSelection(true); // Ensure MP start button state correct initially
+    updatePatternValidationUI(false); // Ensure SP button state is correct initially
+    updatePatternValidationUI(true); // Ensure MP start button state correct initially
     hideReplayControls(); // Ensure replay controls are hidden initially
 }
 
@@ -577,8 +647,9 @@ export function setSettingsEnabled(enabled, isMp) {
     });
 
     // Handle labels associated with disabled controls
-    const labels = document.querySelectorAll(`#${isMp ? 'match-game-settings' : 'game-settings'} label`);
-    labels.forEach(label => {
+    const settingsContainer = isMp ? uiElements.matchGameSettingsContainer : uiElements.gameSettingsContainer;
+    const labels = settingsContainer?.querySelectorAll('label');
+    labels?.forEach(label => {
         const controlId = label.htmlFor;
         const control = document.getElementById(controlId);
         if (control && control.disabled) {
@@ -592,8 +663,9 @@ export function setSettingsEnabled(enabled, isMp) {
 
      // Special handling for SP audio upload label appearance
      if (!isMp && uiElements.audioUploadLabel) {
-         uiElements.audioUploadLabel.style.opacity = enabled ? '1' : '0.6';
-         uiElements.audioUploadLabel.style.cursor = enabled ? 'pointer' : 'not-allowed';
+         // SP upload label is always enabled conceptually, just might not do anything if settings area disabled
+         uiElements.audioUploadLabel.style.opacity = '1';
+         uiElements.audioUploadLabel.style.cursor = 'pointer';
      }
       // Special handling for MP audio upload label appearance
       if (isMp && uiElements.matchAudioUploadLabel) {
@@ -605,6 +677,8 @@ export function setSettingsEnabled(enabled, isMp) {
          if (uiElements.matchAudioUpload) {
              uiElements.matchAudioUpload.disabled = !canUpload;
          }
+         // Show/hide based on host status as well
+         uiElements.matchAudioUploadLabel.style.display = state.isHost ? 'inline-flex' : 'none';
      }
 }
 
@@ -629,14 +703,10 @@ export function updateConnectionStatus(status, isError = false) {
 export function updateLobbyPlayerList(peers, selfId) {
     if (!uiElements.lobbyPlayersUl) return;
     uiElements.lobbyPlayersUl.innerHTML = ''; // Clear list
-    const sortedPeers = Object.values(peers).sort((a, b) => a.username.localeCompare(b.username));
+    const sortedPeers = Object.values(peers || {}).sort((a, b) => a.username.localeCompare(b.username));
 
     sortedPeers.forEach(peer => {
         const li = document.createElement('li');
-        li.dataset.clientId = peer.id;
-        if (peer.id === selfId) {
-            li.classList.add('is-self');
-        }
 
         const img = document.createElement('img');
         img.src = peer.avatarUrl || 'avatar-placeholder.png'; // Add a placeholder image?
@@ -655,96 +725,3 @@ export function updateLobbyPlayerList(peers, selfId) {
         uiElements.lobbyPlayersUl.appendChild(li);
     });
 }
-
-export function updateLobbyMatchList(matches, selfId) {
-    if (!uiElements.lobbyMatchesUl || !uiElements.noMatchesLi) return;
-    uiElements.lobbyMatchesUl.innerHTML = ''; // Clear list, except the "no matches" item template
-
-    const matchIds = Object.keys(matches || {}); // Handle null matches
-
-    if (matchIds.length === 0) {
-        uiElements.noMatchesLi.style.display = 'flex';
-        return;
-    }
-
-    uiElements.noMatchesLi.style.display = 'none';
-    // Sort matches by creation time? (Newest first)
-    const sortedMatchIds = matchIds.sort((a, b) => (matches[b]?.creationTime || 0) - (matches[a]?.creationTime || 0));
-
-    sortedMatchIds.forEach(matchId => {
-        const match = matches[matchId];
-        if (!match || !match.hostId) return; // Skip invalid match data
-
-        const li = document.createElement('li');
-        li.classList.add('match-item');
-        li.dataset.matchId = matchId;
-
-        const infoDiv = document.createElement('div');
-        infoDiv.classList.add('match-info');
-
-        const hostSpan = document.createElement('span');
-        hostSpan.classList.add('match-host');
-        hostSpan.textContent = `Host: ${match.hostUsername || 'Unknown'}`;
-        if (match.hostId === selfId) {
-            hostSpan.textContent += ' (You)';
-        }
-
-        const playersSpan = document.createElement('span');
-        playersSpan.classList.add('match-player-count');
-        const playerCount = Object.keys(match.playerSlots || {}).length;
-        const spectatorCount = Object.keys(match.spectatorSlots || {}).length;
-        playersSpan.textContent = `Players: ${playerCount}, Spectators: ${spectatorCount}`;
-
-        const statusSpan = document.createElement('span');
-        statusSpan.classList.add('match-status', match.status || 'unknown');
-        statusSpan.textContent = `Status: ${match.status || 'Unknown'}`;
-
-        infoDiv.appendChild(hostSpan);
-        infoDiv.appendChild(playersSpan);
-        infoDiv.appendChild(statusSpan);
-
-        const actionsDiv = document.createElement('div');
-        actionsDiv.classList.add('match-actions');
-
-        // Add buttons based on status and whether player is already in
-        const isInThisMatch = state.room?.presence[selfId]?.currentMatchId === matchId;
-        const isInAnyMatch = !!state.room?.presence[selfId]?.currentMatchId;
-        const canJoin = match.status === 'lobby' && !isInAnyMatch; // Can only join if not in *any* match
-        const canSpectate = !isInAnyMatch; // Can only spectate if not in *any* match
-
-        if (canJoin) {
-            const joinButton = document.createElement('button');
-            joinButton.textContent = 'Join';
-            joinButton.classList.add('button', 'secondary-action');
-            joinButton.onclick = () => {
-                window.dispatchEvent(new CustomEvent('ui-join-match', { detail: { matchId: matchId } }));
-            };
-            actionsDiv.appendChild(joinButton);
-        }
-        if (canSpectate) {
-            const spectateButton = document.createElement('button');
-            spectateButton.textContent = 'Spectate';
-            spectateButton.classList.add('button', 'secondary-action');
-            spectateButton.style.borderColor = 'var(--warning-color)'; // Style differently maybe
-            spectateButton.style.color = 'var(--warning-color)';
-            spectateButton.onclick = () => {
-                window.dispatchEvent(new CustomEvent('ui-spectate-match', { detail: { matchId: matchId } }));
-            };
-            actionsDiv.appendChild(spectateButton);
-        }
-        if (isInThisMatch) { // Check if specifically in *this* match
-            const currentMatchSpan = document.createElement('span');
-            currentMatchSpan.textContent = "(Current)";
-            currentMatchSpan.style.color = 'var(--accent-color)';
-            currentMatchSpan.style.fontStyle = 'italic';
-            currentMatchSpan.style.marginLeft = '10px';
-            actionsDiv.appendChild(currentMatchSpan);
-        }
-
-        li.appendChild(infoDiv);
-        li.appendChild(actionsDiv);
-        uiElements.lobbyMatchesUl.appendChild(li);
-    });
-}
-
-// ... (Implement missing functions)
