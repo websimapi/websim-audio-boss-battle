@@ -396,7 +396,7 @@ function startMultiplayerGameplay() {
 }
 
 // Subscribe to presence update requests (for damage etc.)
-export function subscribeToPresenceRequests() {
+function subscribeToPresenceRequests() {
     if (!multiplayerState.room) return;
     
     multiplayerState.room.subscribePresenceUpdateRequests((updateRequest, fromClientId) => {
@@ -717,5 +717,3 @@ function addChatMessage(username, message) {
     chatLog.appendChild(messageElement);
     chatLog.scrollTop = chatLog.scrollHeight; // Auto-scroll to bottom
 }
-
-export { subscribeToPresenceRequests, updateMultiplayerPositions, getMultiplayerTarget, checkMultiplayerBulletCollisions };
