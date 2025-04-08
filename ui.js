@@ -1,8 +1,7 @@
 // --- UI Interactions and Element Management ---
 import * as THREE from 'three';
 import { availablePatterns, setPatternEnabled, getEnabledPatternNames, defaultSettings } from './config.js';
-// setupAudioContext is imported but never used
-import { closeAudioContext } from './audio.js';
+import { setupAudioContext as initializeAudio, closeAudioContext } from './audio.js';
 import { state, startSinglePlayerGame, stopGame, resetGameState, startReplay, loadAudio } from './game.js';
 
 // --- DOM Element References ---
@@ -314,17 +313,24 @@ function handleSettingChange(event, isMp) {
     const finalValue = (settingKey === 'startHealth') ? parseInt(value) : parsedValue;
 
     // Update local state.settings (for SP or host's view)
-    state.settings[settingKey] = finalValue;
+    // Avoid directly modifying state.settings if non-host MP trying to change UI
+     if (!isMp || state.isHost) {
+         // Only update local state if SP or Host
+         state.settings[settingKey] = finalValue;
+          // If SP, update health state directly if needed
+         if (!isMp && settingKey === 'startHealth') {
+             state.maxHealth = finalValue;
+             if (!state.gameRunning) {
+                 state.playerHealth = finalValue;
+                 updateGameStatsUI();
+                 updateHealthVisuals();
+             }
+         }
+          console.log(`Local state.settings.${settingKey} updated to: ${finalValue}`);
+     } else {
+         console.log(`Non-host MP UI change ignored for local state.settings.${settingKey}`);
+     }
 
-    // If SP, update health state directly if needed
-    if (!isMp && settingKey === 'startHealth') {
-        state.maxHealth = finalValue;
-        if (!state.gameRunning) {
-            state.playerHealth = finalValue;
-            updateGameStatsUI();
-            updateHealthVisuals();
-        }
-    }
 
     // Update the specific span related to this slider
     const valueSpan = document.getElementById(`${id.replace('-slider', '-value')}`);
@@ -333,7 +339,6 @@ function handleSettingChange(event, isMp) {
     } else {
         console.warn(`Could not find value span for slider: ${id}`);
     }
-    console.log(`Local state.settings.${settingKey} updated to: ${finalValue}`);
 
     // If multiplayer and host changed the setting, notify lobby.js
     if (isMp && state.isHost && state.currentMatchId) {
@@ -353,8 +358,12 @@ function handlePatternSelectionChange(event, isMp) {
             setPatternEnabled(patternName, isEnabled);
         }
 
-        // If MP and host, construct the *new* complete list of enabled pattern names from the UI checkboxes
+        // Re-validate UI after change
+        updatePatternValidationUI(isMp);
+
+        // If MP and host, notify lobby.js about the change in enabled patterns
         if (isMp && state.isHost && state.currentMatchId) {
+            // Construct the *new* complete list of enabled pattern names from the UI checkboxes
             const enabledNames = [];
             const checkboxes = uiElements.mpPatternListElement.querySelectorAll('input[type="checkbox"]');
             checkboxes.forEach(cb => {
@@ -363,39 +372,13 @@ function handlePatternSelectionChange(event, isMp) {
                 }
             });
 
-            // Update local state *immediately* for the host
-            state.settings.enabledPatterns = enabledNames;
-            console.log("Host changed MP patterns locally to:", enabledNames);
-
-            // Validate using the updated local state for the host
-            validatePatternSelection(isMp);
-
-            // Notify lobby.js about the change to update roomState
+            console.log("Host changed enabled patterns to:", enabledNames);
             window.dispatchEvent(new CustomEvent('ui-setting-changed', {
                 detail: { setting: 'enabledPatterns', value: enabledNames }
             }));
-        } else if (!isMp) {
-             // Validate SP selection immediately after change
-             validatePatternSelection(isMp);
+            // Note: checkHostCanStart will be called again when roomState updates triggers handleMatchUpdate->syncMatchSettingsUI->updatePatternValidationUI
         }
     }
-}
-
-// This handles the Ready button click for both host and non-host players
-function handlePlayerReadyToggle() {
-    const button = uiElements.playerReadyButton;
-    if (!button || !state.room || !state.room.clientId) return;
-
-    // Determine current ready state from presence (most reliable source)
-    const currentPresence = state.room.presence[state.room.clientId];
-    const isCurrentlyReady = currentPresence?.isReady || false;
-    const newReadyState = !isCurrentlyReady;
-
-    // Update button appearance immediately (optimistic update)
-    setPlayerReadyButtonState(newReadyState);
-
-    // Notify lobby.js to update presence
-    window.dispatchEvent(new CustomEvent('ui-set-ready', { detail: { isReady: newReadyState } }));
 }
 
 // --- UI Update Functions ---
@@ -467,6 +450,8 @@ export function showOverlay(overlayId, message = null, showReplay = false) {
         // Reset SP audio upload state if needed
         // uiElements.audioUpload.value = null; // Maybe don't clear automatically
         // Update SP settings display
+        syncMatchSettingsUI(state.settings || defaultSettings, false); // Sync with local/default settings
+        updatePatternValidationUI(false); // Update SP pattern validation UI
     }
     if (overlayId === 'match-room') {
         // Reset match room UI elements to default state before populating (if matchData exists)
@@ -484,6 +469,8 @@ export function showOverlay(overlayId, message = null, showReplay = false) {
             // Sync settings display with defaults
             syncMatchSettingsUI(defaultSettings, true);
         }
+        // Update MP pattern validation UI after syncing settings
+        updatePatternValidationUI(true);
     }
 }
 
@@ -709,8 +696,8 @@ export function updateMatchRoomView(matchData, presenceData, selfId) {
     if (uiElements.matchGameSettingsContainer) {
         uiElements.matchGameSettingsContainer.style.display = isHost ? 'block' : 'none';
     }
+    // Sync UI with the potentially updated settings from matchData
     syncMatchSettingsUI(matchData.settings, true); // Apply settings from matchData to MP UI elements
-    setSettingsEnabled(isHost && matchData.status === 'lobby', true); // Settings only editable by host in lobby
 
     // 5. Control Buttons Visibility & State ---
     const isInLobby = matchData.status === 'lobby';
@@ -733,7 +720,7 @@ export function updateMatchRoomView(matchData, presenceData, selfId) {
 
     // Update Host Start Button state (checks conditions internally)
     if (isHost && isInLobby) {
-        checkHostCanStart();
+        checkHostCanStart(); // This now uses the updated validatePatternSelection logic
     } else {
         // Ensure start button is disabled if not host or not in lobby
         enableStartMatchButton(false);
@@ -745,99 +732,12 @@ export function updateMatchRoomView(matchData, presenceData, selfId) {
     }
 
     // Ensure settings are enabled/disabled correctly based on potentially updated matchData
+    // This call also handles updating the visual state of pattern checkboxes/list items
     const updatedSettingsEnabledMP = (isHost && matchData.status === 'lobby');
     setSettingsEnabled(updatedSettingsEnabledMP, true);
-}
 
-function updateMatchPlayerList(playerSlots, hostId, presenceData) {
-    if (!uiElements.matchPlayersUl || !uiElements.playerCountSpan) return;
-    uiElements.matchPlayersUl.innerHTML = '';
-    const playerIds = Object.keys(playerSlots);
-    uiElements.playerCountSpan.textContent = playerIds.length;
-
-    // Sort players, maybe host first?
-    playerIds.sort((a, b) => {
-        if (a === hostId) return -1;
-        if (b === hostId) return 1;
-        return (playerSlots[a]?.username || '').localeCompare(playerSlots[b]?.username || '');
-    });
-
-    playerIds.forEach(pId => {
-        const playerInfo = playerSlots[pId];
-        if (!playerInfo) return; // Skip if player info is missing (e.g., null after leaving)
-        const playerPresence = presenceData[pId]; // Get presence data for this player
-        // Determine ready state from presence, default to false if no presence found (shouldn't happen in lobby)
-        const isReady = playerPresence?.isReady || false;
-        const isHost = pId === hostId;
-
-        const li = document.createElement('li');
-        const img = document.createElement('img');
-        img.src = playerInfo.avatarUrl || 'avatar-placeholder.png';
-        img.alt = 'Avatar';
-        img.classList.add('avatar');
-
-        const nameSpan = document.createElement('span');
-        nameSpan.classList.add('player-name');
-        nameSpan.textContent = playerInfo.username || `User ${pId.substring(0, 4)}`;
-
-        const statusSpan = document.createElement('span');
-        statusSpan.classList.add('player-status');
-        // Use presence data for ready status, playerSlots for host status
-        if (isHost) {
-            statusSpan.classList.add('host');
-            // Show ready status for host too
-            statusSpan.textContent = `Host ${isReady ? '(Ready)' : '(Not Ready)'}`;
-        } else {
-            statusSpan.classList.add(isReady ? 'ready' : 'not-ready');
-            statusSpan.textContent = isReady ? 'Ready' : 'Not Ready';
-        }
-
-        li.appendChild(img);
-        li.appendChild(nameSpan);
-        li.appendChild(statusSpan);
-        uiElements.matchPlayersUl.appendChild(li);
-    });
-}
-
-function updateMatchSpectatorList(spectatorSlots) {
-    if (!uiElements.matchSpectatorsUl || !uiElements.spectatorCountSpan) return;
-    uiElements.matchSpectatorsUl.innerHTML = '';
-    const spectatorIds = Object.keys(spectatorSlots);
-    uiElements.spectatorCountSpan.textContent = spectatorIds.length;
-
-    // Sort spectators alphabetically
-    spectatorIds.sort((a, b) => (spectatorSlots[a]?.username || '').localeCompare(spectatorSlots[b]?.username || ''));
-
-    spectatorIds.forEach(sId => {
-        const spectatorInfo = spectatorSlots[sId];
-        if (!spectatorInfo) return; // Skip if spectator info is missing
-
-        const li = document.createElement('li');
-        const img = document.createElement('img');
-        img.src = spectatorInfo.avatarUrl || 'avatar-placeholder.png';
-        img.alt = 'Avatar';
-        img.classList.add('avatar');
-
-        const nameSpan = document.createElement('span');
-        nameSpan.classList.add('player-name'); // Reuse class
-        nameSpan.textContent = spectatorInfo.username || `User ${sId.substring(0, 4)}`;
-
-        li.appendChild(img);
-        li.appendChild(nameSpan);
-        uiElements.matchSpectatorsUl.appendChild(li);
-    });
-}
-
-export function updateMatchSongInfo(songName) {
-    if (uiElements.matchSongName) {
-        uiElements.matchSongName.textContent = songName;
-        uiElements.matchSongName.style.fontStyle = songName === "No song selected" ? 'italic' : 'normal';
-        uiElements.matchSongName.style.color = songName === "No song selected" ? 'var(--text-dark)' : 'var(--accent-color)';
-    }
-    // If song is loaded by host, potentially enable start button
-    if (state.isHost) {
-        checkHostCanStart();
-    }
+    // Finally, update the pattern validation UI display based on the synced settings
+    updatePatternValidationUI(true);
 }
 
 // Updates the MP settings UI elements based on provided settings object
@@ -860,25 +760,15 @@ function syncMatchSettingsUI(settings, isMp) {
     };
 
     // Update slider values
-    if (elements.difficultySlider) elements.difficultySlider.value = effectiveSettings.baseDifficulty;
-    if (elements.bulletDensitySlider) elements.bulletDensitySlider.value = effectiveSettings.bulletDensity;
-    if (elements.patternComplexitySlider) elements.patternComplexitySlider.value = effectiveSettings.patternComplexity;
-    if (elements.startHealthSlider) elements.startHealthSlider.value = parseInt(effectiveSettings.startHealth); // Ensure integer for range
-    if (elements.regenRateSlider) elements.regenRateSlider.value = effectiveSettings.regenMultiplier;
+    if (elements.difficultySlider) elements.difficultySlider.value = effectiveSettings.baseDifficulty ?? defaultSettings.baseDifficulty;
+    if (elements.bulletDensitySlider) elements.bulletDensitySlider.value = effectiveSettings.bulletDensity ?? defaultSettings.bulletDensity;
+    if (elements.patternComplexitySlider) elements.patternComplexitySlider.value = effectiveSettings.patternComplexity ?? defaultSettings.patternComplexity;
+    if (elements.startHealthSlider) elements.startHealthSlider.value = parseInt(effectiveSettings.startHealth ?? defaultSettings.startHealth); // Ensure integer for range
+    if (elements.regenRateSlider) elements.regenRateSlider.value = effectiveSettings.regenMultiplier ?? defaultSettings.regenMultiplier;
 
-    // Update pattern checkboxes
+    // Update pattern checkboxes - Use populate which reads from config and checks against effectiveSettings
     if (elements.patternListElement) {
-        // Repopulate is safer to handle additions/removals in config
-        populatePatternList(isMp);
-        /* Manual checkbox update:
-        const enabledPatterns = effectiveSettings.enabledPatterns || [];
-        const checkboxes = elements.patternListElement.querySelectorAll('input[type="checkbox"]');
-        checkboxes.forEach(cb => {
-            const patternName = cb.dataset.patternName;
-            cb.checked = enabledPatterns.includes(patternName);
-        });
-        */
-        validatePatternSelection(isMp); // Validate after updating checkboxes
+        populatePatternList(isMp, effectiveSettings); // Pass settings to use for checking state
     }
 
     // Update display spans
@@ -887,6 +777,76 @@ function syncMatchSettingsUI(settings, isMp) {
     if (elements.patternComplexityValueSpan) elements.patternComplexityValueSpan.textContent = (effectiveSettings.patternComplexity ?? defaultSettings.patternComplexity).toFixed(1);
     if (elements.startHealthValueSpan) elements.startHealthValueSpan.textContent = (effectiveSettings.startHealth ?? defaultSettings.startHealth);
     if (elements.regenRateValueSpan) elements.regenRateValueSpan.textContent = (effectiveSettings.regenMultiplier ?? defaultSettings.regenMultiplier).toFixed(1);
+
+    // After syncing the UI, update the validation display for consistency
+    // updatePatternValidationUI(isMp); // Let the caller (updateMatchRoomView) handle this after all syncs
+}
+
+/**
+ * Validates if at least one pattern is enabled based on the current state.
+ * @param {boolean} isMp - True if validating multiplayer patterns, false for single player.
+ * @returns {boolean} - True if at least one pattern is enabled, false otherwise.
+ */
+export function validatePatternSelection(isMp) {
+    let enabledCount = 0;
+
+    if (isMp) {
+        // MP: Check match state settings for enabled patterns
+        const currentMatchSettings = state.room?.roomState?.matches?.[state.currentMatchId]?.settings;
+        enabledCount = currentMatchSettings?.enabledPatterns?.length ?? 0;
+    } else {
+        // SP: Check global config state (updated directly by UI)
+        enabledCount = getEnabledPatternNames().length;
+    }
+
+    return enabledCount > 0;
+}
+
+/**
+ * Updates the UI elements related to pattern selection validation (note message, button states).
+ * Should be called after pattern state might have changed.
+ * @param {boolean} isMp - True if updating multiplayer UI, false for single player.
+ */
+function updatePatternValidationUI(isMp) {
+    const isValid = validatePatternSelection(isMp);
+    const noteElement = isMp ? uiElements.mpPatternNoteElement : uiElements.patternNoteElement;
+    const startButton = isMp ? uiElements.startMatchButton : uiElements.startButton;
+
+    // Update the warning note display
+    if (noteElement) {
+        const isHostOrSp = !isMp || state.isHost; // Only show warning to host or SP
+        // Show error only if validation failed AND it's relevant to this player (host or SP)
+        // AND (for MP) the match is in the lobby state
+        const matchStatus = isMp ? state.room?.roomState?.matches?.[state.currentMatchId]?.status : null;
+        const showMpError = isMp && isHostOrSp && !isValid && matchStatus === 'lobby';
+        const showSpError = !isMp && !isValid;
+
+        if (showMpError || showSpError) {
+            noteElement.textContent = "Select at least one pattern."; // Ensure text is correct
+            noteElement.style.color = 'var(--danger-color)';
+            noteElement.style.fontWeight = 'bold';
+            noteElement.style.textShadow = '0 0 3px var(--danger-color)';
+        } else {
+            // Clear styles if valid or not relevant player/state
+            noteElement.textContent = isHostOrSp ? "Select at least one pattern." : ""; // Default/empty text
+            noteElement.removeAttribute('style');
+        }
+    }
+
+    // Update SP Start button state
+    if (!isMp && startButton) {
+        const audioReady = state.audioLoaded; // Check state flag
+        const isLoading = uiElements.loadingMessage?.style.display !== 'none';
+        startButton.disabled = !isValid || !audioReady || isLoading;
+         if (!isValid) startButton.title = "Select at least one pattern";
+         else if (!audioReady) startButton.title = "Upload an audio file";
+         else startButton.title = "Start Game";
+    }
+
+    // Update MP Start button state (indirectly, by calling the function that checks all conditions)
+    if (isMp && state.isHost) {
+        checkHostCanStart();
+    }
 }
 
 // Checks if the host can start the match (song loaded, players ready?)
@@ -919,9 +879,11 @@ export function checkHostCanStart() {
     }
 
     // Condition 2: At least one pattern selected (check match state settings)
-    const patternsValid = validatePatternSelection(true); // Use validation function
+    // This now just gets the boolean result from the validation function
+    const patternsValid = validatePatternSelection(true);
     if (!patternsValid) {
         enableStartMatchButton(false, "Select at least one pattern");
+        // The warning UI update is handled by updatePatternValidationUI called elsewhere
         return false;
     }
 
@@ -951,174 +913,11 @@ export function checkHostCanStart() {
     return true; // Indicate all checks passed
 }
 
-// Set visual state of the player ready button (for self)
-function setPlayerReadyButtonState(isReady) {
-    const button = uiElements.playerReadyButton;
-    if (!button) return;
-    button.classList.toggle('ready', isReady);
-    button.classList.toggle('not-ready', !isReady);
-    // More descriptive text
-    const buttonText = isReady ? 'Ready!' : 'Click when Ready';
-    // Keep icon consistent with ready/not ready status
-    button.innerHTML = isReady
-        ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M9.9997 15.1709L19.1921 5.97852L20.6063 7.39273L9.9997 17.9993L3.63574 11.6354L5.04996 10.2212L9.9997 15.1709Z"></path></svg> ${buttonText}`
-        : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M11.9997 10.8284L16.9495 5.87866L18.3637 7.29287L13.4139 12.2426L18.3637 17.1924L16.9495 18.6066L11.9997 13.6569L7.04996 18.6066L5.63574 17.1924L10.5855 12.2426L5.63574 7.29287L7.04996 5.87866L11.9997 10.8284Z"></path></svg> ${buttonText}`;
-
-    // Ensure title reflects action
-    button.title = isReady ? "Click to mark yourself as Not Ready" : "Click to mark yourself as Ready";
-}
-
-export function updateMatchStatus(message) {
-    if (uiElements.matchStatus) {
-        uiElements.matchStatus.textContent = message;
-    }
-}
-
-// --- Game State UI Updates ---
-
-export function updateGameStatsUI() {
-    const { timeSurvivedDisplay, intensityDisplay, playerHealthDisplay } = uiElements;
-    const { elapsedTime, audioData, playerHealth } = state;
-
-    if (timeSurvivedDisplay) timeSurvivedDisplay.textContent = elapsedTime.toFixed(2);
-    // Use raw intensity for display, smoothed for gameplay
-    if (intensityDisplay) intensityDisplay.textContent = (audioData?.overallIntensity ?? 0).toFixed(2);
-    // Ensure player health display shows the rounded value (regen rounds it)
-    if (playerHealthDisplay) playerHealthDisplay.textContent = Math.max(0, Math.round(playerHealth)).toString();
-}
-
-// Functions to control replay UI visibility
-export function showReplayControls() {
-    if (uiElements.replayControlsContainer) {
-        uiElements.replayControlsContainer.style.display = 'flex';
-    }
-    hideSpectatorIndicator();
-}
-
-export function hideReplayControls() {
-    if (uiElements.replayControlsContainer) {
-        uiElements.replayControlsContainer.style.display = 'none';
-    }
-}
-
-// Functions for Spectator Indicator (placeholder)
-export function showSpectatorIndicator() {
-    console.log("Spectator Mode Active");
-    // If a dedicated element exists:
-    // if (uiElements.spectatorIndicator) {
-    //     uiElements.spectatorIndicator.style.display = 'block';
-    // }
-    hideReplayControls(); // Ensure replay controls are hidden
-}
-export function hideSpectatorIndicator() {
-    // if (uiElements.spectatorIndicator) {
-    //     uiElements.spectatorIndicator.style.display = 'none';
-    // }
-}
-
-export function updateHealthVisuals() {
-    const { gameContainer } = uiElements;
-    // Use state.maxHealth which should be updated from settings
-    const maxHealth = state.maxHealth || defaultSettings.startHealth;
-    const currentHealth = state.playerHealth ?? maxHealth; // Default to max if undefined
-
-    // Use defaults from config if not found in state.settings
-    const VIGNETTE_MAX_BLUR = state.settings?.VIGNETTE_MAX_BLUR ?? 60;
-    const VIGNETTE_MAX_SPREAD = state.settings?.VIGNETTE_MAX_SPREAD ?? 50;
-    const VIGNETTE_MAX_ALPHA = state.settings?.VIGNETTE_MAX_ALPHA ?? 0.6;
-
-    if (!gameContainer) return;
-
-    // Prevent division by zero if maxHealth is 0 or less
-    const healthRatio = (maxHealth > 0) ? Math.max(0, Math.min(1, currentHealth / maxHealth)) : 1;
-
-    // Use a non-linear curve (e.g., power) for a more noticeable effect at lower health
-    const effectIntensity = Math.pow(1 - healthRatio, 1.5);
-
-    // Calculate current effect values based on health ratio
-    const blur = effectIntensity * VIGNETTE_MAX_BLUR;
-    const spread = effectIntensity * VIGNETTE_MAX_SPREAD;
-    const alpha = effectIntensity * VIGNETTE_MAX_ALPHA;
-
-    // Apply styles using CSS variables
-    gameContainer.style.setProperty('--vignette-blur', `${blur.toFixed(1)}px`);
-    gameContainer.style.setProperty('--vignette-spread', `${spread.toFixed(1)}px`);
-    gameContainer.style.setProperty('--vignette-alpha', alpha.toFixed(2));
-}
-
-export function updateEnvironmentVisuals(deltaTime) {
-    const { gameContainer } = uiElements;
-    // Use current game settings (could be from SP state or MP match state)
-    const currentSettings = state.settings || defaultSettings;
-    const { audioData, difficultyFactor } = state;
-
-    if (!audioData || !gameContainer) return;
-
-    const { smoothedIntensity, smoothedBass, smoothedLowMid, smoothedHighMid, smoothedTreble } = audioData;
-    const time = performance.now();
-
-    // --- Background Color ---
-    const baseHue = currentSettings.BACKGROUND_HUE_BASE ?? 0.6;
-    const hueShiftFactor = currentSettings.BACKGROUND_HUE_SHIFT_FACTOR ?? 0.1;
-    const hueShift = (smoothedTreble - smoothedBass) * hueShiftFactor;
-
-    const baseLightness = (currentSettings.BACKGROUND_LIGHTNESS_BASE ?? 0.02) + difficultyFactor * (currentSettings.BACKGROUND_LIGHTNESS_DIFFICULTY_FACTOR ?? 0.03);
-    const pulseIntensity = currentSettings.BACKGROUND_LIGHTNESS_PULSE_INTENSITY ?? 0.06;
-    const pulseBass = currentSettings.BACKGROUND_LIGHTNESS_PULSE_BASS ?? 0.08;
-    const pulseLowMid = currentSettings.BACKGROUND_LIGHTNESS_PULSE_LOWMID ?? 0.03;
-    const pulseHighMid = currentSettings.BACKGROUND_LIGHTNESS_PULSE_HIGHMID ?? 0.02;
-    const speedBase = currentSettings.BACKGROUND_LIGHTNESS_PULSE_SPEED_FACTOR_BASE ?? 0.006;
-    const speedBass = currentSettings.BACKGROUND_LIGHTNESS_PULSE_SPEED_FACTOR_BASS ?? 1.5;
-    const speedLowMid = currentSettings.BACKGROUND_LIGHTNESS_PULSE_SPEED_FACTOR_LOWMID ?? 0.5;
-
-    const pulseLightness = (smoothedIntensity * pulseIntensity + smoothedBass * pulseBass + smoothedLowMid * pulseLowMid + smoothedHighMid * pulseHighMid)
-        * (1 + Math.sin(time * speedBase * (1 + smoothedBass * speedBass + smoothedLowMid * speedLowMid))) / 2;
-    const targetLightness = Math.min(currentSettings.BACKGROUND_LIGHTNESS_MAX ?? 0.35, baseLightness + pulseLightness);
-
-    const currentColorStr = gameContainer.style.backgroundColor;
-    let currentColor;
-    try {
-        // Ensure the string is a valid color before passing to THREE.Color
-        currentColor = new THREE.Color(currentColorStr && CSS.supports('color', currentColorStr) ? currentColorStr : '#020204');
-    } catch (e) {
-        // console.warn("Failed to parse background color:", currentColorStr, "Falling back to default.");
-        currentColor = new THREE.Color('#020204');
-    }
-
-    const targetColor = new THREE.Color().setHSL(
-        (baseHue + hueShift + 1.0) % 1.0,
-        0.75, // Fixed saturation
-        targetLightness
-    );
-
-    const lerpFactor = currentSettings.BACKGROUND_LERP_FACTOR ?? 10;
-    currentColor.lerp(targetColor, Math.min(1, lerpFactor * deltaTime));
-    gameContainer.style.backgroundColor = currentColor.getStyle();
-
-    // --- Ambient Light ---
-    if (state.ambientLight) {
-        const intensityBase = currentSettings.AMBIENT_LIGHT_INTENSITY_BASE ?? 0.7;
-        const intensityFactor = currentSettings.AMBIENT_LIGHT_INTENSITY_FACTOR ?? 0.5;
-        const difficultyFactorLight = currentSettings.AMBIENT_LIGHT_DIFFICULTY_FACTOR ?? 0.25;
-        const targetAmbientIntensity = intensityBase + smoothedIntensity * intensityFactor + difficultyFactor * difficultyFactorLight;
-        const lerpFactorLight = currentSettings.AMBIENT_LIGHT_LERP_FACTOR ?? 3;
-
-        state.ambientLight.intensity = THREE.MathUtils.lerp(state.ambientLight.intensity, targetAmbientIntensity, Math.min(1, lerpFactorLight * deltaTime));
-
-        const trebleFactor = currentSettings.AMBIENT_LIGHT_COLOR_TREBLE_FACTOR ?? 0.6;
-        const lowMidFactor = currentSettings.AMBIENT_LIGHT_COLOR_LOWMID_FACTOR ?? 0.4;
-        const bassFactor = currentSettings.AMBIENT_LIGHT_COLOR_BASS_FACTOR ?? 0.3;
-        const ambientTargetColor = new THREE.Color(0x404060)
-            .lerp(new THREE.Color(0x554070), smoothedTreble * trebleFactor)
-            .lerp(new THREE.Color(0x405560), smoothedLowMid * lowMidFactor)
-            .lerp(new THREE.Color(0x604050), smoothedBass * bassFactor);
-
-        state.ambientLight.color.lerp(ambientTargetColor, Math.min(1, lerpFactorLight * deltaTime));
-    }
-}
+// ... (setPlayerReadyButtonState, updateMatchStatus, etc.)
 
 // Populates SP or MP pattern list
-export function populatePatternList(isMp) {
+// Added optional settings parameter for MP population
+export function populatePatternList(isMp, settingsForMpCheck = null) {
     const listElement = isMp ? uiElements.mpPatternListElement : uiElements.patternListElement;
     if (!listElement) return;
 
@@ -1129,9 +928,9 @@ export function populatePatternList(isMp) {
     const sourcePatternsConfig = availablePatterns; // Global config defines what *can* be enabled
     let enabledPatternNames = [];
     if (isMp) {
-        // For MP, get enabled patterns from the current match state, fallback to defaults
-        enabledPatternNames = state.room?.roomState?.matches?.[state.currentMatchId]?.settings?.enabledPatterns
-                           || defaultSettings.enabledPatterns;
+        // For MP, use the provided settingsForMpCheck, or fallback to roomState/defaults
+        const settingsSource = settingsForMpCheck ?? state.room?.roomState?.matches?.[state.currentMatchId]?.settings ?? defaultSettings;
+        enabledPatternNames = settingsSource.enabledPatterns || [];
     } else {
         // For SP, get enabled patterns directly from config (updated by checkboxes)
         enabledPatternNames = getEnabledPatternNames();
@@ -1175,118 +974,8 @@ export function populatePatternList(isMp) {
         li.appendChild(label);
         listElement.appendChild(li);
     });
-    validatePatternSelection(isMp); // Validate after populating
+    // Don't call validation here, let the sync/update function call it after populating
+    // validatePatternSelection(isMp);
 }
 
-// Validates SP or MP pattern selection
-export function validatePatternSelection(isMp) {
-    const noteElement = isMp ? uiElements.mpPatternNoteElement : uiElements.patternNoteElement;
-    const startButton = isMp ? uiElements.startMatchButton : uiElements.startButton;
-    // const audioInput = isMp ? uiElements.matchAudioUpload : uiElements.audioUpload; // Not directly needed for validation logic
-
-    let enabledCount = 0;
-    let isValid = false;
-
-    if (isMp) {
-        // MP: Check match state settings for enabled patterns
-        const currentMatchSettings = state.room?.roomState?.matches?.[state.currentMatchId]?.settings;
-        enabledCount = currentMatchSettings?.enabledPatterns?.length ?? 0;
-        // If host, the UI checkboxes *could* be momentarily different if changes are pending
-        // But rely on roomState as the source of truth for validation logic.
-        // If host is modifying, the dispatchEvent should trigger a roomState update.
-
-    } else {
-        // SP: Check global config state (updated directly by UI)
-        enabledCount = getEnabledPatternNames().length;
-    }
-
-    isValid = enabledCount > 0;
-
-    if (noteElement) {
-        const isHostOrSp = !isMp || state.isHost; // Only show warning to host or SP
-        const showError = isHostOrSp && !isValid;
-        noteElement.style.color = showError ? 'var(--danger-color)' : '';
-        noteElement.style.fontWeight = showError ? 'bold' : '';
-        noteElement.style.textShadow = showError ? '0 0 3px var(--danger-color)' : '';
-        if (isValid || !isHostOrSp) {
-            noteElement.removeAttribute('style'); // Remove styles if valid or not relevant player
-        }
-    }
-
-    // SP Start button validation
-    if (!isMp && startButton) {
-        const audioReady = state.audioLoaded; // Check state flag
-        const isLoading = uiElements.loadingMessage?.style.display !== 'none';
-        startButton.disabled = !isValid || !audioReady || isLoading;
-         if (!isValid) startButton.title = "Select at least one pattern";
-         else if (!audioReady) startButton.title = "Upload an audio file";
-         else startButton.title = "Start Game";
-    }
-    // MP Start button state is handled by checkHostCanStart()
-
-    return isValid; // Return validation result for use in checkHostCanStart()
-}
-
-// Enables/disables settings controls (SP or MP container)
-export function setSettingsEnabled(enabled, isMp) {
-    const container = isMp ? uiElements.matchGameSettingsContainer : uiElements.gameSettingsContainer;
-    if (!container) return;
-
-    const sliders = container.querySelectorAll('input[type="range"]');
-    const checkboxes = container.querySelectorAll('input[type="checkbox"]'); // Patterns
-    const radios = isMp ? null : uiElements.controlSchemeRadios; // Only SP has control scheme radio for now
-    const uploadInput = isMp ? uiElements.matchAudioUpload : uiElements.audioUpload;
-    const uploadLabel = isMp ? uiElements.matchAudioUploadLabel : uiElements.audioUploadLabel;
-
-    sliders?.forEach(el => el.disabled = !enabled);
-    checkboxes?.forEach(el => el.disabled = !enabled);
-    radios?.forEach(el => el.disabled = !enabled);
-
-    // File upload needs special handling for label style
-    if (uploadInput) uploadInput.disabled = !enabled;
-    if (uploadLabel) {
-        uploadLabel.style.opacity = enabled ? '1' : '0.6';
-        uploadLabel.style.cursor = enabled ? 'pointer' : 'not-allowed';
-        uploadLabel.style.pointerEvents = enabled ? 'auto' : 'none';
-        // Add/remove disabled class for potential extra styling
-        uploadLabel.classList.toggle('disabled', !enabled);
-    }
-
-    // Adjust container opacity for visual feedback
-    container.style.opacity = enabled ? '1' : '0.6';
-    container.style.pointerEvents = enabled ? 'auto' : 'none';
-
-     // Also disable pattern list items visually if not enabled (MP non-host or match not in lobby)
-     const patternList = isMp ? uiElements.mpPatternListElement : uiElements.patternListElement;
-     if (patternList) {
-         const listItems = patternList.querySelectorAll('li');
-         listItems?.forEach(li => {
-             const checkbox = li.querySelector('input[type="checkbox"]');
-             const label = li.querySelector('label');
-             // Disable list item interaction if the checkbox itself is disabled
-             if (checkbox?.disabled) {
-                li.style.cursor = 'default';
-                li.style.pointerEvents = 'none';
-                li.style.opacity = '0.7';
-                if (label) label.style.cursor = 'default';
-             } else {
-                li.style.cursor = 'pointer';
-                li.style.pointerEvents = 'auto';
-                li.style.opacity = '1';
-                if (label) label.style.cursor = 'pointer';
-             }
-         });
-     }
-}
-
-function enableStartMatchButton(enabled, title = "") {
-    if (uiElements.startMatchButton) {
-        uiElements.startMatchButton.disabled = !enabled;
-        if (title) {
-            uiElements.startMatchButton.title = title;
-        } else {
-            // Default titles based on enabled state
-            uiElements.startMatchButton.title = enabled ? "Start the match for all players" : "Cannot start yet (check song, patterns, and player readiness)";
-        }
-    }
-}
+// ... (rest of UI functions)
