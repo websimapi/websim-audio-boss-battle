@@ -1,7 +1,8 @@
 // --- UI Interactions and Element Management ---
 import * as THREE from 'three';
 import { availablePatterns, setPatternEnabled, getEnabledPatternNames, defaultSettings } from './config.js';
-import { setupAudioContext as initializeAudio, closeAudioContext } from './audio.js';
+// setupAudioContext is imported but never used
+import { closeAudioContext } from './audio.js';
 import { state, startSinglePlayerGame, stopGame, resetGameState, startReplay, loadAudio } from './game.js';
 
 // --- DOM Element References ---
@@ -352,11 +353,8 @@ function handlePatternSelectionChange(event, isMp) {
             setPatternEnabled(patternName, isEnabled);
         }
 
-        validatePatternSelection(isMp); // Re-validate after change
-
-        // If MP and host, notify lobby.js about the change in enabled patterns
+        // If MP and host, construct the *new* complete list of enabled pattern names from the UI checkboxes
         if (isMp && state.isHost && state.currentMatchId) {
-            // Construct the *new* complete list of enabled pattern names from the UI checkboxes
             const enabledNames = [];
             const checkboxes = uiElements.mpPatternListElement.querySelectorAll('input[type="checkbox"]');
             checkboxes.forEach(cb => {
@@ -365,10 +363,20 @@ function handlePatternSelectionChange(event, isMp) {
                 }
             });
 
-            console.log("Host changed enabled patterns to:", enabledNames);
+            // Update local state *immediately* for the host
+            state.settings.enabledPatterns = enabledNames;
+            console.log("Host changed MP patterns locally to:", enabledNames);
+
+            // Validate using the updated local state for the host
+            validatePatternSelection(isMp);
+
+            // Notify lobby.js about the change to update roomState
             window.dispatchEvent(new CustomEvent('ui-setting-changed', {
                 detail: { setting: 'enabledPatterns', value: enabledNames }
             }));
+        } else if (!isMp) {
+             // Validate SP selection immediately after change
+             validatePatternSelection(isMp);
         }
     }
 }
