@@ -15,104 +15,58 @@ export function createPlayer(scene) {
     });
     const player = new THREE.Mesh(playerGeometry, playerMaterial);
     player.userData.lastBossDamageTime = 0; // Initialize collision cooldown timer
-    player.position.z = 0; // Ensure player is at z=0
     scene.add(player);
     return player;
 }
 
-// --- Multiplayer: Create visual representation for other players ---
-// Simple visual for now
-export function createOtherPlayerMesh(scene) {
-     const otherPlayerGeometry = new THREE.CircleGeometry(PLAYER_RADIUS * 0.8, 12); // Slightly smaller circle
-     const otherPlayerMaterial = new THREE.MeshBasicMaterial({
-         color: 0x00aaff, // Different color
-         transparent: true,
-         opacity: 0.7,
-         side: THREE.DoubleSide
-     });
-     const otherPlayerMesh = new THREE.Mesh(otherPlayerGeometry, otherPlayerMaterial);
-     otherPlayerMesh.position.z = -0.1; // Slightly behind local player
-     otherPlayerMesh.visible = false; // Start hidden
-     scene.add(otherPlayerMesh);
-     return otherPlayerMesh;
-}
-
-// Update visual appearance of other players based on their presence data
-export function updateOtherPlayerVisuals(mesh, playerData) {
-     if (!mesh || !playerData) return;
-
-     // Update color/opacity based on health/status
-     if (playerData.isDead) {
-         mesh.material.color.setHex(0x888888); // Grey out if dead
-         mesh.material.opacity = 0.4;
-     } else {
-         // Maybe lerp color based on health? For now, fixed color.
-         mesh.material.color.setHex(0x00aaff); // Back to default color
-          // Lerp opacity based on health?
-         const maxHealth = state.settings?.startHealth || 100;
-         const healthRatio = (playerData.health !== undefined && maxHealth > 0)
-            ? Math.max(0, Math.min(1, playerData.health / maxHealth))
-            : 1;
-         mesh.material.opacity = 0.4 + healthRatio * 0.4; // Opacity from 0.4 to 0.8 based on health
-     }
-     mesh.visible = true; // Make sure it's visible if we are updating it
-}
-
-
 // Updates player position from replay data
 function updatePlayerPositionFromReplayData(deltaTime, player) {
-    // ... existing replay position logic ...
     const { replayData, elapsedTime, replayIndex } = state;
     if (!replayData || replayData.length === 0 || !player) return;
 
+    // replayIndex is updated and validated in the main gameLoop now
     if (replayIndex < 0 || replayIndex >= replayData.length - 1) {
-        const pos = replayData[replayIndex] ?? replayData[0] ?? { x: 0, y: -5 };
+        // Handle edge cases or invalid index - set to first/last known good position
+        const pos = replayData[replayIndex] ?? replayData[0] ?? { x: 0, y: -5 }; // Fallbacks
         player.position.x = pos.x;
         player.position.y = pos.y;
         return;
     }
 
+    // Interpolate between the current and next data points for smooth movement
     const dataPoint1 = replayData[replayIndex];
     const dataPoint2 = replayData[replayIndex + 1];
 
     if (!dataPoint1 || !dataPoint2 || dataPoint1.t === dataPoint2.t) {
+        // Avoid division by zero or invalid data
         player.position.x = dataPoint1?.x ?? player.position.x;
         player.position.y = dataPoint1?.y ?? player.position.y;
         return;
     }
 
+    // Calculate interpolation alpha (clamp between 0 and 1)
     const alpha = Math.max(0, Math.min(1, (elapsedTime - dataPoint1.t) / (dataPoint2.t - dataPoint1.t)));
 
     player.position.x = THREE.MathUtils.lerp(dataPoint1.x, dataPoint2.x, alpha);
     player.position.y = THREE.MathUtils.lerp(dataPoint1.y, dataPoint2.y, alpha);
 }
 
-
 export function updatePlayer(deltaTime, player, camera, renderer, mouseTargetWorldPosition) {
     if (!player || !player.visible) return;
 
-    // --- Check Replay/Spectator Mode ---
-    if (state.replayMode) { // replayMode is used for SP replay AND MP spectating
-        // If actually replaying SP data, use it
-        if (state.replayData && state.replayData.length > 0 && !state.isMultiplayer) {
-             updatePlayerPositionFromReplayData(deltaTime, player);
-        } else {
-             // If spectating MP or no replay data, hide the local player mesh
-             player.visible = false;
-        }
-
-        // Visual style for replay/spectate (handled in game.js now?)
-        // Make player semi-transparent during replay (if visible)
-        if (player.visible && player.material instanceof THREE.MeshBasicMaterial && !player.material.transparent) {
+    // --- Check Replay Mode ---
+    if (state.replayMode) {
+        updatePlayerPositionFromReplayData(deltaTime, player); // Update position only
+        // Make player semi-transparent during replay
+        if (player.material instanceof THREE.MeshBasicMaterial && !player.material.transparent) {
             player.material.transparent = true;
             player.material.opacity = 0.6;
             player.material.needsUpdate = true;
         }
         // Health is handled in gameLoop for replay mode
-        return; // Skip regular input handling in replay/spectate mode
+        return; // Skip regular input handling in replay mode
     } else {
         // Ensure player is opaque when not in replay mode
-        player.visible = true; // Make sure visible if active game
         if (player.material instanceof THREE.MeshBasicMaterial && player.material.transparent) {
             player.material.transparent = false;
             player.material.opacity = 1.0;
@@ -120,8 +74,8 @@ export function updatePlayer(deltaTime, player, camera, renderer, mouseTargetWor
         }
     }
 
-    // --- Regular Input Handling (SP or Active MP Player) ---
-    const playerRadius = PLAYER_RADIUS; // Use constant from config
+    // --- Regular Input Handling ---
+    const playerRadius = PLAYER_RADIUS;
 
     const aspect = renderer.domElement.width / renderer.domElement.height;
     // Ensure camera properties are valid before calculating bounds
@@ -138,7 +92,6 @@ export function updatePlayer(deltaTime, player, camera, renderer, mouseTargetWor
     if (state.settings.controlScheme === 'wasd') {
         let dx = 0;
         let dy = 0;
-        // Use state.keys which is updated in game.js event handlers
         if (state.keys['arrowleft'] || state.keys['a']) dx -= 1;
         if (state.keys['arrowright'] || state.keys['d']) dx += 1;
         if (state.keys['arrowup'] || state.keys['w']) dy += 1;
@@ -166,41 +119,26 @@ export function updatePlayer(deltaTime, player, camera, renderer, mouseTargetWor
     } else {
          console.warn("Invalid bounds for player clamping.");
     }
-    player.position.z = 0; // Ensure player stays at z=0
 }
 
-
 export function handlePlayerHit() {
-    // Visual hit flash, skip during replay/spectate
+    // Visual hit flash, skip during replay
     if (state.replayMode || !state.player || state.playerHealth <= 0) return;
 
     // Ensure material exists and is basic material before changing color
     if (state.player.material instanceof THREE.MeshBasicMaterial) {
         state.player.material.color.set(PLAYER_COLOR_HIT);
-        // Use requestAnimationFrame or simple check in game loop for reverting color? Timeout is less reliable.
-        state.player.userData.hitEndTime = performance.now() + PLAYER_HIT_DURATION;
-
-        // Color revert logic:
-        // Check in updatePlayer or gameLoop if hitEndTime is reached
-         // if (state.player.userData.hitEndTime && performance.now() > state.player.userData.hitEndTime) {
-         //     if (state.gameRunning && state.player.material instanceof THREE.MeshBasicMaterial && !state.replayMode) {
-         //         state.player.material.color.set(PLAYER_COLOR_NORMAL);
-         //         state.player.userData.hitEndTime = 0; // Reset timer
-         //     }
-         // }
-         // --- OR use timeout ---
-         setTimeout(() => {
-             // Check conditions *inside* the timeout
-             if (state.gameRunning && state.player && state.player.material instanceof THREE.MeshBasicMaterial && state.playerHealth > 0 && !state.replayMode) {
-                 state.player.material.color.set(PLAYER_COLOR_NORMAL);
-             }
-         }, PLAYER_HIT_DURATION);
+        setTimeout(() => {
+            // Check conditions *inside* the timeout
+            if (state.gameRunning && state.player && state.player.material instanceof THREE.MeshBasicMaterial && state.playerHealth > 0 && !state.replayMode) {
+                state.player.material.color.set(PLAYER_COLOR_NORMAL);
+            }
+        }, PLAYER_HIT_DURATION);
     }
 }
 
-// Handle regeneration for the local player
 export function handleRegeneration(currentTime) {
-    // Only regenerate in normal game mode (SP or active MP)
+    // Only regenerate in normal game mode
     if (state.replayMode) return false;
 
     const actualRegenRate = PLAYER_REGEN_RATE * state.settings.regenMultiplier;
@@ -213,21 +151,20 @@ export function handleRegeneration(currentTime) {
     const regenInterval = PLAYER_REGEN_INTERVAL;
 
     if (currentTime - state.lastRegenTime >= regenInterval) {
-         const previousHealth = state.playerHealth;
         state.playerHealth = Math.min(state.maxHealth, state.playerHealth + actualRegenRate);
         // Round health after regeneration
         state.playerHealth = Math.round(state.playerHealth);
         state.lastRegenTime = currentTime;
-        // UI update handled centrally
-        console.log(`Regen: ${previousHealth} -> ${state.playerHealth}`);
+        // UI update is handled centrally in gameLoop now
+        // updateGameStatsUI();
+        // updateHealthVisuals();
         return true; // Indicate that regeneration happened
     }
     return false;
 }
 
-
 export function checkBossCollision(player, boss) {
-    // Skip collision check in replay/spectate mode
+    // Skip collision check in replay mode
     if (state.replayMode || !player || !player.visible || !boss || !boss.visible || !boss.geometry || !boss.geometry.boundingSphere) {
         return;
     }
@@ -252,7 +189,7 @@ export function checkBossCollision(player, boss) {
             // Use smoothed bass for damage calculation if available
             const bass = state.audioData?.smoothedBass ?? 0;
             const bossDamage = 10 + Math.floor(bass * 15);
-            // Apply damage via central function (will update presence if MP)
+            // Apply damage via central function
             applyDamage(bossDamage, 'boss');
             // Record the time of damage for cooldown
             player.userData.lastBossDamageTime = now;

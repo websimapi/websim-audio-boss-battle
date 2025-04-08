@@ -11,7 +11,8 @@
     --text-dark: #808090;
     --danger-color: #ff4444;
     --success-color: #44ff88;
-    --warning-color: #ffaa44;
+    --warning-color: #ffcc00; /* Yellow for connecting/loading */
+    --host-color: #ffd700; /* Gold for host indicator */
 
     --font-primary: 'Orbitron', sans-serif; /* Sci-fi/tech font */
     --font-secondary: 'Roboto', sans-serif; /* Readable sans-serif */
@@ -31,15 +32,11 @@ body {
 }
 
 /* --- Overlay Styles --- */
-/* Common Overlay Base */
-#mode-select-overlay,
-#single-player-overlay,
-#multiplayer-lobby-overlay,
-#match-room-overlay {
-    display: flex; /* Changed to flex for consistency */
+#overlay {
+    display: flex;
     justify-content: center;
     align-items: center;
-    position: fixed;
+    position: fixed; /* Use fixed to cover the whole screen */
     top: 0;
     left: 0;
     width: 100%;
@@ -50,18 +47,6 @@ body {
     z-index: 100; /* Ensure it's on top */
     padding: 1em;
     overflow-y: auto; /* Allow scrolling if content overflows */
-    opacity: 0; /* Start hidden for fade-in */
-    visibility: hidden; /* Start hidden */
-    transition: opacity 0.4s ease-out, visibility 0.4s step-end;
-}
-/* Style for visible overlays */
-#mode-select-overlay[style*="display: flex"],
-#single-player-overlay[style*="display: flex"],
-#multiplayer-lobby-overlay[style*="display: flex"],
-#match-room-overlay[style*="display: flex"] {
-    opacity: 1;
-    visibility: visible;
-    transition: opacity 0.4s ease-out, visibility 0s step-start;
 }
 
 .overlay-content {
@@ -69,7 +54,7 @@ body {
     border: 1px solid var(--background-light);
     border-radius: 15px;
     padding: 2em 2.5em;
-    max-width: 650px; /* Max width for the content box */
+    max-width: 750px; /* Increased max width for lobby */
     width: 90%; /* Responsive width */
     box-shadow: 0 10px 30px rgba(0, 234, 255, 0.15), 0 0 15px rgba(255, 0, 255, 0.1); /* Neon glow effect */
     display: flex;
@@ -77,11 +62,6 @@ body {
     align-items: center;
     text-align: center;
     animation: fadeInOverlay 0.5s ease-out forwards;
-    position: relative; /* For back button positioning */
-}
-/* Wider overlay for match room */
-.overlay-content.large {
-    max-width: 950px; /* Wider for match room */
 }
 
 @keyframes fadeInOverlay {
@@ -98,50 +78,138 @@ body {
     text-shadow: 0 0 5px var(--primary-color), 0 0 10px var(--primary-color);
     letter-spacing: 1px;
 }
-.overlay-subtitle {
-    font-family: var(--font-primary);
-    font-weight: 500;
-    font-size: 1.8rem;
-    margin-bottom: 0.8em;
-    color: var(--text-light);
-    text-shadow: 0 0 3px var(--primary-color);
-}
 
 .status-message {
     font-size: 1.1rem;
     color: var(--text-medium);
-    margin-bottom: 2em;
-    min-height: 1.2em; /* Prevent layout shifts */
+    margin-bottom: 0.8em; /* Reduced margin */
+    min-height: 1.5em; /* Reserve space */
 }
 
-#main-controls, #mode-buttons {
+/* Connection Status */
+.connection-status {
+    font-size: 0.9rem;
+    color: var(--warning-color);
+    margin-bottom: 1.5em;
+    font-style: italic;
+    min-height: 1.2em; /* Reserve space */
+}
+.connection-status.connected {
+    color: var(--success-color);
+    font-style: normal;
+}
+.connection-status.error {
+    color: var(--danger-color);
+    font-weight: bold;
+}
+
+/* Player List Section */
+#player-list-section {
+    width: 100%;
+    margin-bottom: 2em;
+    padding: 1em;
+    border: 1px solid var(--background-light);
+    border-radius: 8px;
+    background-color: rgba(10, 10, 15, 0.5);
+    max-height: 200px; /* Limit height */
+    overflow-y: auto; /* Add scroll if needed */
+}
+
+.players-title {
+    font-family: var(--font-primary);
+    font-size: 1.2rem;
+    margin: 0 0 1em 0;
+    text-align: center;
+    color: var(--text-light);
+    font-weight: 500;
+    border-bottom: 1px solid var(--background-light);
+    padding-bottom: 0.5em;
+}
+
+#player-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6em;
+}
+
+#player-list li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between; /* Align items horizontally */
+    background-color: var(--background-medium);
+    padding: 0.6em 1em;
+    border-radius: 5px;
+    font-size: 0.95rem;
+    color: var(--text-medium);
+}
+
+#player-list .player-info {
+    display: flex;
+    align-items: center;
+    gap: 0.8em;
+}
+
+#player-list .player-avatar {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    border: 1px solid var(--background-light);
+}
+
+#player-list .player-username {
+    font-weight: bold;
+    color: var(--text-light);
+}
+
+#player-list .player-status {
+    font-size: 0.8rem;
+    padding: 0.2em 0.5em;
+    border-radius: 4px;
+    font-weight: bold;
+    margin-left: 5px;
+}
+
+#player-list .player-status.host {
+    color: var(--background-dark);
+    background-color: var(--host-color);
+}
+
+#player-list .player-status.spectator {
+    color: var(--text-medium);
+    background-color: var(--background-light);
+}
+
+#player-list .player-status.player {
+    color: var(--background-dark);
+    background-color: var(--primary-color);
+}
+
+/* Scrollbar for player list */
+#player-list-section::-webkit-scrollbar {
+    width: 8px;
+}
+#player-list-section::-webkit-scrollbar-track {
+    background: rgba(10, 10, 15, 0.4);
+    border-radius: 4px;
+}
+#player-list-section::-webkit-scrollbar-thumb {
+    background-color: var(--background-light);
+    border-radius: 4px;
+}
+#player-list-section::-webkit-scrollbar-thumb:hover {
+    background-color: var(--primary-color);
+}
+
+#main-controls {
     display: flex;
     gap: 1.2em;
     align-items: center;
     justify-content: center;
     margin-bottom: 2em;
     flex-wrap: wrap; /* Allow wrapping on smaller screens */
-}
-
-/* Back Button */
-.back-button {
-    position: absolute;
-    top: 15px;
-    left: 15px;
-    background: none;
-    border: none;
-    color: var(--text-medium);
-    cursor: pointer;
-    padding: 5px;
-    border-radius: 50%;
-    transition: color 0.2s ease, background-color 0.2s ease;
-}
-.back-button:hover {
-    color: var(--primary-color);
-    background-color: rgba(0, 234, 255, 0.1);
-}
-.back-button svg {
-    display: block; /* Remove extra space below SVG */
 }
 
 /* --- Button Styles --- */
@@ -166,7 +234,17 @@ body {
     border: none;
     box-shadow: 0 4px 15px rgba(0, 234, 255, 0.3), 0 0 5px rgba(255, 0, 255, 0.2);
 }
-
+.button.primary-action[data-action="start"] {
+    /* Style specifically for the Start Game button */
+    background: linear-gradient(135deg, var(--success-color), #00e0c0); /* Greenish gradient */
+    color: var(--background-dark);
+    box-shadow: 0 4px 15px rgba(68, 255, 136, 0.3), 0 0 5px rgba(0, 234, 255, 0.2);
+}
+.button.primary-action[data-action="start"]:hover:not(:disabled) {
+    background: linear-gradient(135deg, #00e0c0, var(--success-color));
+    transform: translateY(-2px);
+    box-shadow: 0 6px 20px rgba(68, 255, 136, 0.4), 0 0 10px rgba(0, 234, 255, 0.3);
+}
 .button.primary-action:hover:not(:disabled) {
     background: linear-gradient(135deg, var(--secondary-color), var(--primary-color));
     transform: translateY(-2px);
@@ -184,65 +262,44 @@ body {
     transform: translateY(-1px);
     box-shadow: 0 2px 8px rgba(68, 255, 136, 0.2);
 }
-.button.secondary-action.ready {
-    background-color: rgba(68, 255, 136, 0.15);
-    color: var(--success-color);
-    border-color: var(--success-color);
-    box-shadow: 0 0 8px rgba(68, 255, 136, 0.4);
-}
-.button.secondary-action.not-ready {
-     background-color: transparent;
-     color: var(--warning-color);
-     border-color: var(--warning-color);
-}
-.button.secondary-action.not-ready:hover:not(:disabled) {
-    background-color: rgba(255, 170, 68, 0.1);
-    box-shadow: 0 2px 8px rgba(255, 170, 68, 0.2);
-}
 
 /* Disabled button style */
 button:disabled, .button:disabled {
-    background: var(--background-light) !important; /* Use important to override gradients */
-    color: var(--text-dark) !important;
-    border-color: var(--text-dark) !important;
+    background: var(--background-light);
+    color: var(--text-dark);
+    border-color: var(--text-dark);
     cursor: not-allowed;
-    box-shadow: none !important;
-    transform: none !important;
+    box-shadow: none;
+    transform: none;
+}
+button#start-button:disabled {
+    background: var(--background-light);
+    color: var(--text-dark);
+    border: none; /* Remove border for disabled start button */
+    box-shadow: none;
 }
 button:disabled svg, .button:disabled svg {
     fill: var(--text-dark);
 }
-
-label[for="audio-upload"].button,
-label[for="match-audio-upload"].button {
-    background-color: transparent;
-    color: var(--primary-color);
-    border: 1px solid var(--primary-color);
-}
-label[for="audio-upload"].button:hover,
-label[for="match-audio-upload"].button:hover {
-    background-color: rgba(0, 234, 255, 0.1);
-    transform: translateY(-1px);
-    box-shadow: 0 2px 8px rgba(0, 234, 255, 0.2);
+button#start-button:disabled svg {
+    fill: var(--text-dark);
 }
 
 /* Make disabled label look like disabled button */
-label[for="audio-upload"].button[style*="opacity: 0.6"],
-label[for="match-audio-upload"].button[style*="opacity: 0.6"] {
-     background: var(--background-light);
-     color: var(--text-dark);
-     border-color: var(--text-dark);
-     cursor: not-allowed;
-     box-shadow: none;
-     transform: none;
+label[for="audio-upload"].button[style*="opacity: 0.6"] {
+    background: var(--background-light);
+    color: var(--text-dark);
+    border-color: var(--text-dark);
+    cursor: not-allowed;
+    box-shadow: none;
+    transform: none;
 }
-label[for="audio-upload"].button[style*="opacity: 0.6"] svg,
-label[for="match-audio-upload"].button[style*="opacity: 0.6"] svg {
+label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
     fill: var(--text-dark);
 }
 
 /* --- Loading Indicator --- */
-#loading-message, #match-loading-message {
+#loading-message {
     margin-top: 0; /* Reset margin */
     display: inline-flex; /* Use inline-flex */
     align-items: center;
@@ -275,6 +332,10 @@ label[for="match-audio-upload"].button[style*="opacity: 0.6"] svg {
     display: flex;
     flex-direction: column;
     gap: 1.5em;
+}
+#game-settings[disabled] {
+    opacity: 0.6;
+    pointer-events: none;
 }
 
 .settings-title {
@@ -387,8 +448,8 @@ label[for="match-audio-upload"].button[style*="opacity: 0.6"] svg {
 }
 .setting-row input[type="range"]::-webkit-slider-thumb:hover {
     background: var(--accent-color);
-     transform: scale(1.1);
-     box-shadow: 0 0 8px rgba(255, 255, 0, 0.7);
+    transform: scale(1.1);
+    box-shadow: 0 0 8px rgba(255, 255, 0, 0.7);
 }
 .setting-row input[type="range"]::-moz-range-thumb {
     width: 18px;
@@ -401,22 +462,17 @@ label[for="match-audio-upload"].button[style*="opacity: 0.6"] svg {
     box-shadow: 0 0 5px rgba(0, 234, 255, 0.5);
 }
 .setting-row input[type="range"]::-moz-range-thumb:hover {
-     background: var(--accent-color);
-     transform: scale(1.1);
-     box-shadow: 0 0 8px rgba(255, 255, 0, 0.7);
+    background: var(--accent-color);
+    transform: scale(1.1);
+    box-shadow: 0 0 8px rgba(255, 255, 0, 0.7);
 }
 
 /* --- Pattern Selection --- */
-#pattern-selection, #mp-pattern-selection {
+#pattern-selection {
     margin-top: 1.5em;
     padding-top: 1.5em;
     border-top: 1px solid var(--background-light); /* Separator */
     width: 100%;
-}
-#mp-pattern-selection {
-    padding-top: 1em;
-    border-top: 1px solid var(--background-light);
-    margin-top: 0.5em;
 }
 
 .settings-subtitle {
@@ -427,7 +483,7 @@ label[for="match-audio-upload"].button[style*="opacity: 0.6"] svg {
     font-weight: 500;
 }
 
-#pattern-list, #mp-pattern-list {
+#pattern-list {
     list-style: none;
     padding: 0.8em; /* More padding inside list */
     margin: 0;
@@ -440,13 +496,8 @@ label[for="match-audio-upload"].button[style*="opacity: 0.6"] svg {
     border-radius: 6px;
     border: 1px solid var(--background-light);
 }
-#mp-pattern-list {
-    margin-bottom: 1em;
-    background-color: rgba(10, 10, 15, 0.7); /* Darker background for contrast */
-    border: 1px solid var(--primary-color); /* Highlight border */
-}
 
-#pattern-list li, #mp-pattern-list li {
+#pattern-list li {
     display: flex;
     align-items: center;
     padding: 0.6em 0.8em; /* More padding in list items */
@@ -456,20 +507,19 @@ label[for="match-audio-upload"].button[style*="opacity: 0.6"] svg {
     border: 1px solid transparent; /* Add border for hover effect */
     transition: background-color 0.2s ease, border-color 0.2s ease;
 }
-#pattern-list li:hover, #mp-pattern-list li:hover {
+#pattern-list li:hover {
     background-color: var(--background-light);
     border-color: var(--primary-color);
 }
 
-#pattern-list input[type="checkbox"],
-#mp-pattern-list input[type="checkbox"] {
+#pattern-list input[type="checkbox"] {
     margin-right: 0.8em; /* More space */
     cursor: pointer;
     accent-color: var(--primary-color);
     transform: scale(1.2); /* Larger checkbox */
 }
 
-#pattern-list label, #mp-pattern-list label {
+#pattern-list label {
     font-size: 0.9rem;
     color: var(--text-medium);
     cursor: pointer;
@@ -477,7 +527,7 @@ label[for="match-audio-upload"].button[style*="opacity: 0.6"] svg {
     user-select: none;
     transition: color 0.2s ease;
 }
-#pattern-list li:hover label, #mp-pattern-list li:hover label {
+#pattern-list li:hover label {
     color: var(--text-light); /* Lighten label text on hover */
 }
 
@@ -488,10 +538,6 @@ label[for="match-audio-upload"].button[style*="opacity: 0.6"] svg {
     margin-top: 1em;
     transition: color 0.3s ease, font-weight 0.3s ease;
 }
-#mp-pattern-note {
-    font-size: 1em;
-    color: var(--text-medium);
-}
 
 /* Style for invalid pattern selection note */
 .pattern-note[style*="color: rgb(255, 102, 102)"] { /* Target the specific inline style */
@@ -501,281 +547,24 @@ label[for="match-audio-upload"].button[style*="opacity: 0.6"] svg {
 }
 
 /* Scrollbar Styling */
-#pattern-list::-webkit-scrollbar,
-#mp-pattern-list::-webkit-scrollbar,
-#players-ul::-webkit-scrollbar,
-#matches-ul::-webkit-scrollbar,
-#match-players-ul::-webkit-scrollbar,
-#match-spectators-ul::-webkit-scrollbar {
+#pattern-list::-webkit-scrollbar {
     width: 10px;
 }
 
-#pattern-list::-webkit-scrollbar-track,
-#mp-pattern-list::-webkit-scrollbar-track,
-#players-ul::-webkit-scrollbar-track,
-#matches-ul::-webkit-scrollbar-track,
-#match-players-ul::-webkit-scrollbar-track,
-#match-spectators-ul::-webkit-scrollbar-track {
+#pattern-list::-webkit-scrollbar-track {
     background: rgba(10, 10, 15, 0.4);
     border-radius: 5px;
 }
 
-#pattern-list::-webkit-scrollbar-thumb,
-#mp-pattern-list::-webkit-scrollbar-thumb,
-#players-ul::-webkit-scrollbar-thumb,
-#matches-ul::-webkit-scrollbar-thumb,
-#match-players-ul::-webkit-scrollbar-thumb,
-#match-spectators-ul::-webkit-scrollbar-thumb {
+#pattern-list::-webkit-scrollbar-thumb {
     background-color: var(--background-light);
     border-radius: 5px;
     border: 2px solid transparent;
     background-clip: content-box;
 }
 
-#pattern-list::-webkit-scrollbar-thumb:hover,
-#mp-pattern-list::-webkit-scrollbar-thumb:hover,
-#players-ul::-webkit-scrollbar-thumb:hover,
-#matches-ul::-webkit-scrollbar-thumb:hover,
-#match-players-ul::-webkit-scrollbar-thumb:hover,
-#match-spectators-ul::-webkit-scrollbar-thumb:hover {
+#pattern-list::-webkit-scrollbar-thumb:hover {
     background-color: var(--primary-color);
-}
-
-/* --- Multiplayer Lobby Styles --- */
-#connection-status {
-    font-style: italic;
-    margin-bottom: 1.5em;
-}
-#connection-status.connected {
-    color: var(--success-color);
-}
-#connection-status.error {
-    color: var(--danger-color);
-}
-
-#lobby-main-area {
-    display: flex;
-    width: 100%;
-    gap: 2em;
-    margin-bottom: 1.5em;
-    max-height: 40vh; /* Limit height */
-    min-height: 200px;
-}
-
-#lobby-players-list, #lobby-matches-list {
-    flex: 1;
-    border: 1px solid var(--background-light);
-    border-radius: 8px;
-    padding: 1em;
-    background-color: rgba(10, 10, 15, 0.5);
-    display: flex;
-    flex-direction: column;
-}
-
-#lobby-players-list h3, #lobby-matches-list h3 {
-    margin: 0 0 1em 0;
-    font-family: var(--font-primary);
-    font-size: 1.2rem;
-    text-align: center;
-    color: var(--text-light);
-    border-bottom: 1px solid var(--background-light);
-    padding-bottom: 0.5em;
-}
-
-#players-ul, #matches-ul {
-    list-style: none;
-    padding: 0;
-    margin: 0 0 1em 0;
-    overflow-y: auto;
-    flex-grow: 1;
-}
-
-#players-ul li, #matches-ul li {
-    padding: 0.6em 0.8em;
-    border-bottom: 1px solid var(--background-light);
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    color: var(--text-medium);
-    transition: background-color 0.2s ease;
-}
-#players-ul li:last-child, #matches-ul li:last-child {
-    border-bottom: none;
-}
-#players-ul li img.avatar {
-    width: 24px;
-    height: 24px;
-    border-radius: 50%;
-    border: 1px solid var(--primary-color);
-}
-#players-ul li span.username {
-    font-weight: bold;
-}
-#players-ul li span.client-id {
-    font-size: 0.8em;
-    color: var(--text-dark);
-}
-#players-ul li.is-self {
-    color: var(--accent-color);
-    background-color: rgba(255, 255, 0, 0.05);
-}
-
-#matches-ul li {
-    justify-content: space-between;
-    cursor: default; /* Base cursor */
-}
-#matches-ul li.match-item:hover {
-    background-color: var(--background-light);
-}
-#matches-ul li .match-info {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    flex-grow: 1;
-}
-#matches-ul li .match-host {
-    font-weight: bold;
-    color: var(--text-light);
-}
-#matches-ul li .match-player-count,
-#matches-ul li .match-status {
-    font-size: 0.85em;
-    color: var(--text-dark);
-}
-#matches-ul li .match-status.playing { color: var(--success-color); }
-#matches-ul li .match-status.lobby { color: var(--warning-color); }
-#matches-ul li .match-actions button {
-    padding: 5px 10px;
-    font-size: 0.8rem;
-    margin-left: 5px;
-}
-#matches-ul li.no-matches {
-    justify-content: center;
-    font-style: italic;
-    color: var(--text-dark);
-}
-
-#create-match-button {
-    align-self: center; /* Center button below list */
-}
-
-/* --- Match Room Styles --- */
-#match-details-area {
-    display: flex;
-    width: 100%;
-    gap: 2em;
-    margin-top: 1em;
-    align-items: flex-start; /* Align tops */
-}
-
-.match-column {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    gap: 1.5em;
-}
-/* Give more space to settings column */
-#match-settings-controls {
-    flex: 1.5;
-}
-
-#match-players-list, #match-spectators-list, #match-song-info, #match-game-settings, #match-controls {
-    border: 1px solid var(--background-light);
-    border-radius: 8px;
-    padding: 1em 1.5em;
-    background-color: rgba(10, 10, 15, 0.5);
-}
-#match-players-list h4, #match-spectators-list h4, #match-song-info h4, #match-game-settings h4 {
-     margin: 0 0 1em 0;
-    font-family: var(--font-primary);
-    font-size: 1.1rem;
-    text-align: left;
-    color: var(--text-light);
-    border-bottom: 1px solid var(--background-light);
-    padding-bottom: 0.5em;
-}
-
-#match-players-ul, #match-spectators-ul {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-    max-height: 200px; /* Limit height */
-    overflow-y: auto;
-}
-#match-players-ul li, #match-spectators-ul li {
-    padding: 0.5em 0;
-    border-bottom: 1px solid var(--background-light);
-    display: flex;
-    align-items: center;
-    gap: 10px;
-}
-#match-players-ul li:last-child, #match-spectators-ul li:last-child {
-     border-bottom: none;
-}
-
-#match-players-ul li img.avatar, #match-spectators-ul li img.avatar {
-    width: 28px;
-    height: 28px;
-    border-radius: 50%;
-    border: 1px solid var(--primary-color);
-}
-#match-players-ul li .player-name, #match-spectators-ul li .player-name {
-    flex-grow: 1;
-    font-weight: bold;
-}
-#match-players-ul li .player-status {
-    font-size: 0.85em;
-    padding: 3px 8px;
-    border-radius: 4px;
-    font-weight: bold;
-}
-#match-players-ul li .player-status.ready {
-    background-color: rgba(68, 255, 136, 0.2);
-    color: var(--success-color);
-    border: 1px solid rgba(68, 255, 136, 0.4);
-}
-#match-players-ul li .player-status.not-ready {
-     background-color: rgba(255, 170, 68, 0.2);
-    color: var(--warning-color);
-    border: 1px solid rgba(255, 170, 68, 0.4);
-}
-#match-players-ul li .player-status.host::after {
-    content: ' (Host)';
-    font-style: italic;
-    color: var(--primary-color);
-}
-#match-spectators-ul li .player-name {
-    color: var(--text-medium);
-}
-
-#match-song-info p {
-    margin: 0.5em 0 1em 0;
-    font-style: italic;
-    color: var(--text-medium);
-    min-height: 1.2em;
-}
-#match-game-settings .settings-grid {
-    margin-bottom: 1.5em; /* Add space between grid and pattern section */
-}
-#match-game-settings .settings-grid {
-    /* Reuse single player grid styles */
-}
-#match-controls {
-    display: flex;
-    justify-content: center;
-    gap: 1em;
-    margin-top: 1em;
-    padding-top: 1em;
-    border-top: 1px solid var(--background-light);
-}
-#player-ready-button.ready {
-    background-color: rgba(68, 255, 136, 0.2);
-    box-shadow: 0 0 10px rgba(68, 255, 136, 0.4);
-}
-#start-match-button:not(:disabled) {
-    background: linear-gradient(135deg, var(--success-color), var(--primary-color));
-    transform: scale(1.05);
-    box-shadow: 0 0 15px rgba(68, 255, 136, 0.5);
 }
 
 /* --- Game Container & Stats --- */
@@ -831,6 +620,9 @@ label[for="match-audio-upload"].button[style*="opacity: 0.6"] svg {
 
 #stats p {
     margin: 4px 0; /* More spacing between stats */
+    display: flex; /* Align label and value */
+    justify-content: space-between;
+    min-width: 150px; /* Ensure consistent width */
 }
 #stats span {
     font-weight: bold;
@@ -840,35 +632,6 @@ label[for="match-audio-upload"].button[style*="opacity: 0.6"] svg {
     display: inline-block;
     text-align: right;
     margin-left: 5px;
-}
-
-/* Multiplayer Player Avatars/Indicators in Game */
-#multiplayer-avatars {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    pointer-events: none; /* Allow clicks to pass through */
-    z-index: 5; /* Below UI, above background */
-}
-
-.player-avatar-mp {
-    position: absolute;
-    width: 16px; /* Small indicator */
-    height: 16px;
-    border-radius: 50%;
-    background-color: var(--primary-color);
-    border: 1px solid white;
-    box-shadow: 0 0 5px var(--primary-color);
-    opacity: 0.7;
-    transform: translate(-50%, -50%); /* Center on position */
-    transition: opacity 0.3s ease, background-color 0.3s ease;
-}
-.player-avatar-mp.dead {
-    background-color: var(--danger-color);
-    opacity: 0.4;
-    box-shadow: 0 0 5px var(--danger-color);
 }
 
 /* --- Replay Controls --- */
@@ -930,21 +693,6 @@ label[for="match-audio-upload"].button[style*="opacity: 0.6"] svg {
 }
 
 /* --- Responsive Adjustments --- */
-@media (max-width: 900px) { /* Adjust breakpoint for match room */
-     .overlay-content.large {
-        max-width: 90%;
-     }
-     #match-details-area {
-         flex-direction: column;
-         align-items: stretch; /* Stretch columns */
-         gap: 1.5em;
-     }
-     .match-column {
-         flex: none; /* Reset flex basis */
-         width: 100%;
-     }
-}
-
 @media (max-width: 768px) {
     .overlay-content {
         padding: 1.5em;
@@ -956,7 +704,15 @@ label[for="match-audio-upload"].button[style*="opacity: 0.6"] svg {
     .status-message {
         font-size: 1rem;
     }
-    #main-controls, #mode-buttons {
+    #player-list li {
+        font-size: 0.9rem;
+        padding: 0.5em 0.8em;
+    }
+    #player-list .player-avatar {
+        width: 24px;
+        height: 24px;
+    }
+    #main-controls {
         flex-direction: column;
         gap: 1em;
     }
@@ -972,14 +728,14 @@ label[for="match-audio-upload"].button[style*="opacity: 0.6"] svg {
         justify-self: stretch; /* Stretch items */
         text-align: center; /* Center text */
     }
-     .settings-grid > .setting-row > label {
-         text-align: left; /* Keep labels left-aligned */
-         margin-bottom: 0.3em;
-     }
+    .settings-grid > .setting-row > label {
+        text-align: left; /* Keep labels left-aligned */
+        margin-bottom: 0.3em;
+    }
     #control-scheme-select {
         justify-content: center; /* Center radio buttons */
     }
-    #pattern-list, #mp-pattern-list {
+    #pattern-list {
         grid-template-columns: 1fr; /* Stack patterns vertically */
     }
     #stats {
@@ -993,14 +749,4 @@ label[for="match-audio-upload"].button[style*="opacity: 0.6"] svg {
         font-size: 0.9rem;
         gap: 10px;
     }
-
-    #lobby-main-area {
-        flex-direction: column;
-        max-height: none; /* Remove height limit */
-    }
-
-     #match-details-area {
-         flex-direction: column; /* Already set, but confirm */
-         gap: 1em;
-     }
 }

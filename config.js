@@ -112,8 +112,17 @@ export const VIGNETTE_MAX_BLUR = 60; // px
 export const VIGNETTE_MAX_SPREAD = 50; // px
 export const VIGNETTE_MAX_ALPHA = 0.6;
 
+// --- Initial Game Settings ---
+export const defaultSettings = {
+    baseDifficulty: 1.0,
+    bulletDensity: 1.0,
+    patternComplexity: 1.0,
+    startHealth: 100,
+    regenMultiplier: 1.0,
+    controlScheme: 'wasd',
+};
+
 // --- Bullet Pattern Definitions ---
-// This is the MASTER list of ALL available patterns and their properties
 export let availablePatterns = [
     { name: 'randomSpread', label: 'Random Spread', enabled: true, minDifficulty: 0, minIntensity: 0 },
     { name: 'targetedStream', label: 'Targeted Stream', enabled: true, minDifficulty: 0.15, minIntensity: 0.3 },
@@ -126,29 +135,15 @@ export let availablePatterns = [
     { name: 'shotgun', label: 'Shotgun Blast', enabled: true, minDifficulty: 0.4, minIntensity: 0.55 },
 ];
 
-// --- Initial Game Settings (used for SP and as base for MP) ---
-export const defaultSettings = {
-    baseDifficulty: 1.0,
-    bulletDensity: 1.0,
-    patternComplexity: 1.0,
-    startHealth: 100,
-    regenMultiplier: 1.0,
-    controlScheme: 'wasd',
-    enabledPatterns: availablePatterns.filter(p => p.enabled).map(p => p.name) // Store initially enabled patterns
-};
-
-// Function to update a pattern's enabled status IN THE GLOBAL CONFIGURATION
-// This is mainly for Single Player UI interactions. Multiplayer uses room state.
+// Function to update a pattern's enabled status
 export function setPatternEnabled(name, enabled) {
     const pattern = availablePatterns.find(p => p.name === name);
     if (pattern) {
         pattern.enabled = enabled;
-        console.log(`SP Pattern ${name} status changed to: ${enabled}`);
     }
 }
 
-// Function to get currently enabled pattern names FROM THE GLOBAL CONFIGURATION
-// Used by SP game logic and potentially to initialize MP settings.
+// Function to get currently enabled pattern names
 export function getEnabledPatternNames() {
     return availablePatterns.filter(p => p.enabled).map(p => p.name);
 }
