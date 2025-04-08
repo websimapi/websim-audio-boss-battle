@@ -116,6 +116,12 @@ export function spawnBullet(spawnConfig) {
         bass * 0.4 + lowMid * 0.4 + intensity * 0.2 // Weighted size based on audio
     );
 
+    // Ensure bulletSize is not negative or zero
+    if (bulletSize <= 0) {
+        console.warn("Calculated bullet size is invalid:", bulletSize, "Using default:", BULLET_SIZE_MIN_BASE);
+        bulletSize = BULLET_SIZE_MIN_BASE;
+    }
+
     // --- Calculate Bullet Color ---
     const hueVariance = 0.18;
     const hue = 0.0 + (treble - bass) * hueVariance; // Shift hue based on treble/bass balance
@@ -198,14 +204,47 @@ export function spawnBullet(spawnConfig) {
         radius: bulletSize // Store radius for collision
     };
 
-    state.bullets.push(bullet); // Add to the global bullets array in state
-    scene.add(bullet);
+    // --- Multiplayer Specific ---
+    // Host generates ID, adds to roomState.bullets
+    if (state.isHost) {
+        const bulletId = `bullet_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`;
+        bullet.userData.bulletId = bulletId; // Store ID on the mesh locally for the host
+
+        // Prepare data for room state update (don't send full THREE objects)
+        const bulletStateData = {
+            x: bullet.position.x,
+            y: bullet.position.y,
+            vx: bullet.userData.velocity.x,
+            vy: bullet.userData.velocity.y,
+            radius: bullet.userData.radius,
+            damage: bullet.userData.damage,
+            spawnTime: bullet.userData.spawnTime, // Clients can use this for age/shader effects
+            color: bulletColor.getHex(), // Send color as hex
+            // pattern-specific data if needed?
+        };
+
+        // Add to local bullets array immediately for host rendering
+        state.bullets.push(bullet);
+        scene.add(bullet);
+
+        // Queue the update for room state (handled in game.js update loop)
+         state.pendingRoomStateUpdates.bullets = state.pendingRoomStateUpdates.bullets || {};
+         state.pendingRoomStateUpdates.bullets[bulletId] = bulletStateData;
+
+    } else {
+         // Clients don't spawn bullets directly, they react to roomState changes
+         // Dispose of temporary objects if created on client? Should not happen.
+         if (bullet.geometry) bullet.geometry.dispose();
+         if (bullet.material) bullet.material.dispose();
+    }
 }
 
 
 // --- Bullet Updating and Pattern Logic ---
 export function updateBullets(deltaTime, elapsedTime) {
-    const { renderer, camera, scene, bullets, settings, audioData, difficultyFactor } = state;
+    // On Host: Update bullets, check off-screen, update roomState for removal
+    // On Client: Update bullets based on received state, check off-screen locally
+    const { renderer, camera, scene, bullets, settings, audioData, difficultyFactor, isHost } = state;
     if (!audioData) return;
 
     const intensity = audioData.overallIntensity;
@@ -215,94 +254,96 @@ export function updateBullets(deltaTime, elapsedTime) {
     const treble = audioData.treble;
     const currentTime = performance.now() / 1000; // Current time in seconds for shader
 
-    // --- Pattern Switching Logic ---
-    const complexityIntervalMultiplier = 1.0 / Math.max(0.5, settings.patternComplexity);
-    const patternChangeInterval = Math.max(PATTERN_CHANGE_INTERVAL_BASE, PATTERN_CHANGE_INTERVAL_MIN - difficultyFactor * PATTERN_CHANGE_DIFFICULTY_FACTOR) * complexityIntervalMultiplier;
-    const enabledPatternNames = getEnabledPatternNames(); // Get currently enabled patterns
+    // --- Pattern Switching Logic (HOST ONLY) ---
+    if (isHost) {
+        const complexityIntervalMultiplier = 1.0 / Math.max(0.5, settings.patternComplexity);
+        const patternChangeInterval = Math.max(PATTERN_CHANGE_INTERVAL_BASE, PATTERN_CHANGE_INTERVAL_MIN - difficultyFactor * PATTERN_CHANGE_DIFFICULTY_FACTOR) * complexityIntervalMultiplier;
+        const enabledPatternNames = getEnabledPatternNames(); // Get currently enabled patterns
 
-    if (elapsedTime - state.lastPatternChangeTime > patternChangeInterval && enabledPatternNames.length > 1) {
-        const effectiveDifficultyForPatterns = difficultyFactor * settings.patternComplexity;
-        let possibleNextPatterns = availablePatterns.filter(p =>
-            enabledPatternNames.includes(p.name) &&
-            p.name !== state.currentBulletPattern &&
-            effectiveDifficultyForPatterns >= (p.minDifficulty ?? 0) && // Check difficulty requirement
-            intensity >= (p.minIntensity ?? 0) // Check intensity requirement
-        );
+        if (elapsedTime - state.lastPatternChangeTime > patternChangeInterval && enabledPatternNames.length > 1) {
+            // ... (rest of pattern switching logic remains the same)
+             const effectiveDifficultyForPatterns = difficultyFactor * settings.patternComplexity;
+            let possibleNextPatterns = availablePatterns.filter(p =>
+                enabledPatternNames.includes(p.name) &&
+                p.name !== state.currentBulletPattern &&
+                effectiveDifficultyForPatterns >= (p.minDifficulty ?? 0) && // Check difficulty requirement
+                intensity >= (p.minIntensity ?? 0) // Check intensity requirement
+            );
 
-        // Filter based on specific audio requirements (bass, mid)
-        possibleNextPatterns = possibleNextPatterns.filter(p => {
-            if (p.requires === 'bass') return bass > 0.65;
-            if (p.requires === 'mid') return lowMid > 0.6 || highMid > 0.5;
-            return true; // No specific audio requirement
-        });
+            // Filter based on specific audio requirements (bass, mid)
+            possibleNextPatterns = possibleNextPatterns.filter(p => {
+                if (p.requires === 'bass') return bass > 0.65;
+                if (p.requires === 'mid') return lowMid > 0.6 || highMid > 0.5;
+                return true; // No specific audio requirement
+            });
 
-        if (possibleNextPatterns.length > 0) {
-            const nextPatternMeta = possibleNextPatterns[Math.floor(seededRandom() * possibleNextPatterns.length)]; // USE SEEDED RANDOM
-            state.currentBulletPattern = nextPatternMeta.name;
-            console.log(`Time: ${elapsedTime.toFixed(1)}s, Diff: ${difficultyFactor.toFixed(2)}, EffPatternDiff: ${effectiveDifficultyForPatterns.toFixed(2)}, Int: ${intensity.toFixed(2)}, Pattern: ${state.currentBulletPattern}`);
-            state.lastPatternChangeTime = elapsedTime;
-            // Reset pattern-specific state if necessary
-            if (state.currentBulletPattern === 'spiralOut') state.spiralAngle = 0;
-            if (state.currentBulletPattern === 'wallSweep') state.wallDirection = seededRandom() > 0.5 ? 1 : -1; // USE SEEDED RANDOM
-            // if (state.currentBulletPattern === 'wave') { /* reset wave state if needed */ }
-        } else {
-            // Fallback if no suitable pattern found
-            const fallbackPattern = enabledPatternNames.includes('randomSpread') ? 'randomSpread' : enabledPatternNames[0];
-            if (fallbackPattern && state.currentBulletPattern !== fallbackPattern) {
-                 state.currentBulletPattern = fallbackPattern;
-                 console.log(`Time: ${elapsedTime.toFixed(1)}s, Falling back to pattern: ${state.currentBulletPattern}`);
-                 state.lastPatternChangeTime = elapsedTime;
+            if (possibleNextPatterns.length > 0) {
+                const nextPatternMeta = possibleNextPatterns[Math.floor(seededRandom() * possibleNextPatterns.length)]; // USE SEEDED RANDOM
+                state.currentBulletPattern = nextPatternMeta.name;
+                 // TODO: Update room state with new pattern? Or just let host behavior change?
+                console.log(`Host Time: ${elapsedTime.toFixed(1)}s, Diff: ${difficultyFactor.toFixed(2)}, EffPatternDiff: ${effectiveDifficultyForPatterns.toFixed(2)}, Int: ${intensity.toFixed(2)}, Pattern: ${state.currentBulletPattern}`);
+                state.lastPatternChangeTime = elapsedTime;
+                // Reset pattern-specific state if necessary
+                if (state.currentBulletPattern === 'spiralOut') state.spiralAngle = 0;
+                if (state.currentBulletPattern === 'wallSweep') state.wallDirection = seededRandom() > 0.5 ? 1 : -1; // USE SEEDED RANDOM
+            } else {
+                // Fallback if no suitable pattern found
+                const fallbackPattern = enabledPatternNames.includes('randomSpread') ? 'randomSpread' : enabledPatternNames[0];
+                if (fallbackPattern && state.currentBulletPattern !== fallbackPattern) {
+                     state.currentBulletPattern = fallbackPattern;
+                     console.log(`Host Time: ${elapsedTime.toFixed(1)}s, Falling back to pattern: ${state.currentBulletPattern}`);
+                     state.lastPatternChangeTime = elapsedTime;
+                }
+            }
+        }
+
+         // --- Bullet Spawning Logic (HOST ONLY) ---
+        const timeSinceLastSpawn = elapsedTime - state.lastBulletSpawnTime;
+        const difficultySpawnMultiplier = 1.0 - difficultyFactor * BULLET_SPAWN_DIFFICULTY_FACTOR;
+        const densityIntervalMultiplier = 1.0 / Math.max(0.5, settings.bulletDensity); // Faster spawn with higher density
+        // Calculate dynamic spawn interval based on intensity and difficulty
+        const maxSpawnInterval = BULLET_SPAWN_INTERVAL_MAX_BASE * difficultySpawnMultiplier * densityIntervalMultiplier;
+        const minSpawnInterval = BULLET_SPAWN_INTERVAL_MIN_BASE * Math.max(0.45, difficultySpawnMultiplier) * densityIntervalMultiplier;
+        const dynamicSpawnInterval = Math.max(minSpawnInterval, maxSpawnInterval - (maxSpawnInterval - minSpawnInterval) * Math.pow(intensity, BULLET_SPAWN_INTENSITY_POWER));
+
+        let shouldSpawn = false;
+        if (timeSinceLastSpawn >= dynamicSpawnInterval) {
+            shouldSpawn = true;
+        }
+
+        // Allow specific patterns to trigger spawns based on audio peaks
+        const activePatternMeta = availablePatterns.find(p => p.name === state.currentBulletPattern);
+        if (activePatternMeta) {
+            const audioTriggerThreshold = 0.08; // Minimum time between audio-triggered spawns
+            const randomTriggerFactor = (0.5 - difficultyFactor * 0.3); // Probability factor
+            if (activePatternMeta.requires === 'bass' && bass > 0.7 && timeSinceLastSpawn > audioTriggerThreshold && seededRandom() > randomTriggerFactor) { // USE SEEDED RANDOM
+                 shouldSpawn = true;
+            } else if (activePatternMeta.requires === 'mid' && (lowMid > 0.6 || highMid > 0.5) && timeSinceLastSpawn > audioTriggerThreshold && seededRandom() > (randomTriggerFactor + 0.1)) { // Slightly less likely than bass // USE SEEDED RANDOM
+                 shouldSpawn = true;
+            } else if (state.currentBulletPattern === 'shotgun' && intensity > 0.6 && timeSinceLastSpawn > 0.25 && seededRandom() > 0.3) { // Shotgun needs a small cooldown // USE SEEDED RANDOM
+                 shouldSpawn = true;
+            }
+        }
+
+        // Calculate max bullets based on difficulty and density
+        const MAX_BULLETS = Math.floor((MAX_BULLETS_BASE + difficultyFactor * MAX_BULLETS_DIFFICULTY_FACTOR) * settings.bulletDensity);
+
+        // Execute spawn if conditions met
+        if (shouldSpawn && bullets.length < MAX_BULLETS && enabledPatternNames.length > 0) {
+             // Ensure the current pattern is actually enabled before executing
+            if (enabledPatternNames.includes(state.currentBulletPattern)) {
+                 executeBulletPattern(state.currentBulletPattern, elapsedTime); // Pass elapsedTime for pattern logic
+                 state.lastBulletSpawnTime = elapsedTime;
+            } else if (enabledPatternNames.length > 0) {
+                 // Switch to a random enabled pattern if the current one got disabled
+                 state.currentBulletPattern = enabledPatternNames[Math.floor(seededRandom() * enabledPatternNames.length)]; // USE SEEDED RANDOM
+                 console.warn("Current pattern was disabled, switching randomly to:", state.currentBulletPattern);
+                 state.lastPatternChangeTime = elapsedTime; // Treat as a pattern change
+                 executeBulletPattern(state.currentBulletPattern, elapsedTime);
+                 state.lastBulletSpawnTime = elapsedTime;
             }
         }
     }
-
-    // --- Bullet Spawning Logic ---
-    const timeSinceLastSpawn = elapsedTime - state.lastBulletSpawnTime;
-    const difficultySpawnMultiplier = 1.0 - difficultyFactor * BULLET_SPAWN_DIFFICULTY_FACTOR;
-    const densityIntervalMultiplier = 1.0 / Math.max(0.5, settings.bulletDensity); // Faster spawn with higher density
-    // Calculate dynamic spawn interval based on intensity and difficulty
-    const maxSpawnInterval = BULLET_SPAWN_INTERVAL_MAX_BASE * difficultySpawnMultiplier * densityIntervalMultiplier;
-    const minSpawnInterval = BULLET_SPAWN_INTERVAL_MIN_BASE * Math.max(0.45, difficultySpawnMultiplier) * densityIntervalMultiplier;
-    const dynamicSpawnInterval = Math.max(minSpawnInterval, maxSpawnInterval - (maxSpawnInterval - minSpawnInterval) * Math.pow(intensity, BULLET_SPAWN_INTENSITY_POWER));
-
-    let shouldSpawn = false;
-    if (timeSinceLastSpawn >= dynamicSpawnInterval) {
-        shouldSpawn = true;
-    }
-
-    // Allow specific patterns to trigger spawns based on audio peaks, even if interval isn't met yet
-    const activePatternMeta = availablePatterns.find(p => p.name === state.currentBulletPattern);
-    if (activePatternMeta) {
-        const audioTriggerThreshold = 0.08; // Minimum time between audio-triggered spawns
-        const randomTriggerFactor = (0.5 - difficultyFactor * 0.3); // Probability factor
-        if (activePatternMeta.requires === 'bass' && bass > 0.7 && timeSinceLastSpawn > audioTriggerThreshold && seededRandom() > randomTriggerFactor) { // USE SEEDED RANDOM
-             shouldSpawn = true;
-        } else if (activePatternMeta.requires === 'mid' && (lowMid > 0.6 || highMid > 0.5) && timeSinceLastSpawn > audioTriggerThreshold && seededRandom() > (randomTriggerFactor + 0.1)) { // Slightly less likely than bass // USE SEEDED RANDOM
-             shouldSpawn = true;
-        } else if (state.currentBulletPattern === 'shotgun' && intensity > 0.6 && timeSinceLastSpawn > 0.25 && seededRandom() > 0.3) { // Shotgun needs a small cooldown // USE SEEDED RANDOM
-             shouldSpawn = true;
-        }
-    }
-
-    // Calculate max bullets based on difficulty and density
-    const MAX_BULLETS = Math.floor((MAX_BULLETS_BASE + difficultyFactor * MAX_BULLETS_DIFFICULTY_FACTOR) * settings.bulletDensity);
-
-    // Execute spawn if conditions met
-    if (shouldSpawn && bullets.length < MAX_BULLETS && enabledPatternNames.length > 0) {
-         // Ensure the current pattern is actually enabled before executing
-        if (enabledPatternNames.includes(state.currentBulletPattern)) {
-             executeBulletPattern(state.currentBulletPattern, elapsedTime); // Pass elapsedTime for pattern logic
-             state.lastBulletSpawnTime = elapsedTime;
-        } else if (enabledPatternNames.length > 0) {
-             // Switch to a random enabled pattern if the current one got disabled
-             state.currentBulletPattern = enabledPatternNames[Math.floor(seededRandom() * enabledPatternNames.length)]; // USE SEEDED RANDOM
-             console.warn("Current pattern was disabled, switching randomly to:", state.currentBulletPattern);
-             state.lastPatternChangeTime = elapsedTime; // Treat as a pattern change
-             executeBulletPattern(state.currentBulletPattern, elapsedTime);
-             state.lastBulletSpawnTime = elapsedTime;
-        }
-    }
-
 
     // --- Update Existing Bullets ---
     const removalMargin = 2; // Extra margin outside the screen to remove bullets

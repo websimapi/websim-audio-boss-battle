@@ -1,13 +1,13 @@
 // --- Game Configuration ---
 
+// NOTE: Some config values might be overridden by host settings in multiplayer
+
 export const PLAYER_RADIUS = 0.15;
-export const PLAYER_COLOR_NORMAL = 0x00ff00; // Default local player color
+export const PLAYER_COLOR_NORMAL = 0x00ff00;
+export const PLAYER_COLOR_OTHER = 0x00aaff; // Color for other players
 export const PLAYER_COLOR_HIT = 0xffffff;
 export const PLAYER_HIT_DURATION = 150; // ms
-export const PLAYER_COLORS = [ // Array of colors for other players
-    0x00aaff, 0xff00ff, 0xffff00, 0xffa500,
-    0x00ffff, 0xff00aa, 0xaaff00, 0xffaa00
-];
+export const OTHER_PLAYER_LERP_FACTOR = 10; // Smoothing for other players
 
 export const BOSS_COLOR_BASE = 0xff0000;
 export const BOSS_PULSATE_SPEED = 2; // Base speed factor for boss pulsation
@@ -23,7 +23,6 @@ export const DIFFICULTY_POWER_SCALE = 1.2; // How quickly difficulty ramps up wi
 
 export const PLAYER_BASE_SPEED = 7.5; // Units per second for WASD controls
 export const MOUSE_FOLLOW_LERP_FACTOR = 15; // Stiffness of mouse follow
-export const PLAYER_INTERPOLATION_FACTOR = 20; // Lerp factor for remote player positions
 
 export const BOSS_SWAY_BASE_SPEED = 0.35;
 export const BOSS_SWAY_INTENSITY_FACTOR = 1.2;
@@ -31,7 +30,6 @@ export const BOSS_SWAY_DIFFICULTY_FACTOR = 0.4;
 export const BOSS_SWAY_MAX_FRACTION = 0.30; // Base fraction of screen width
 export const BOSS_SWAY_AVG_FACTOR = 0.3;
 export const BOSS_SWAY_LOWMID_FACTOR = 0.25;
-export const BOSS_POSITION_LERP_FACTOR = 8; // Lerp factor for boss position
 
 export const BOSS_SCALE_BASE = 0.85;
 export const BOSS_SCALE_PULSE_FACTOR = 0.65;
@@ -84,7 +82,7 @@ export const BULLET_SPAWN_INTERVAL_MIN_BASE = 0.06; // seconds
 export const BULLET_SPAWN_DIFFICULTY_FACTOR = 0.7; // How much difficulty reduces interval
 export const BULLET_SPAWN_INTENSITY_POWER = 1.6; // How strongly intensity reduces interval
 
-export const MAX_BULLETS_BASE = 380; // Per client rendering limit
+export const MAX_BULLETS_BASE = 380;
 export const MAX_BULLETS_DIFFICULTY_FACTOR = 200;
 
 export const CAMERA_SHAKE_BULLET_INTENSITY = 0.1;
@@ -118,6 +116,12 @@ export const VIGNETTE_MAX_BLUR = 60; // px
 export const VIGNETTE_MAX_SPREAD = 50; // px
 export const VIGNETTE_MAX_ALPHA = 0.6;
 
+// --- Multiplayer Settings ---
+export const ROOM_STATE_UPDATE_INTERVAL = 100; // ms (10 times per second) - Balance between responsiveness and load
+export const PRESENCE_UPDATE_INTERVAL = 50;   // ms (20 times per second) - Player position updates
+export const AUDIO_LOAD_TIMEOUT = 15000; // ms - Max time clients wait for audio download
+export const START_DELAY = 3000; // ms - Delay between host pressing start and game actually beginning
+
 // --- Initial Game Settings ---
 export const defaultSettings = {
     baseDifficulty: 1.0,
@@ -126,7 +130,6 @@ export const defaultSettings = {
     startHealth: 100,
     regenMultiplier: 1.0,
     controlScheme: 'wasd',
-    // Add multiplayer specific defaults if needed
 };
 
 // --- Bullet Pattern Definitions ---
