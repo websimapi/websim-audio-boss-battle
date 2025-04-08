@@ -10,53 +10,44 @@
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
-    <!-- Overlay shown initially, on game over -->
+    <!-- Overlay shown initially, on game over, lobby -->
     <div id="overlay">
         <div class="overlay-content">
             <h1 class="game-title">AUDIO BOSS BATTLE</h1>
-            <p class="status-message">Connecting...</p>
+            <p class="status-message">Waiting for players...</p>
 
-            <!-- Multiplayer Lobby Area -->
-            <div id="lobby-area" style="display: none;">
-                 <h2 class="lobby-title">LOBBY</h2>
-                 <div id="player-list-container">
-                     <h3>Players:</h3>
-                     <ul id="player-list">
-                         <!-- Player entries like:
-                         <li>
-                            <img src="avatar.png" alt="Avatar" class="player-avatar">
-                            <span class="player-username">Username</span>
-                            <span class="player-status ready">(Ready)</span>
-                            <span class="player-host-badge">[Host]</span>
-                         </li>
-                         -->
-                     </ul>
-                 </div>
+            <!-- Player List for Lobby -->
+            <div id="lobby-info">
+                 <h3 class="settings-subtitle">Players in Lobby</h3>
+                 <ul id="player-list">
+                     <!-- Player list items will be added here by JS -->
+                     <!-- Example: <li>PlayerName (Host) <img src="avatar.png" class="avatar"></li> -->
+                 </ul>
+                 <p id="host-actions-message" style="display: none; margin-top: 1em; color: var(--text-medium); font-size: 0.9em;">As the host, you can configure the game and start the match when ready.</p>
+                 <p id="client-actions-message" style="display: none; margin-top: 1em; color: var(--text-medium); font-size: 0.9em;">Waiting for the host (<span id="host-username"></span>) to start the game.</p>
+            </div>
 
-                 <div id="lobby-controls">
-                     <button id="ready-button" class="button secondary-action">
-                         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M19.3934 5.60659L8.99981 16L4.60645 11.6066L5.31356 10.8995L8.99981 14.5858L18.6863 4.89949L19.3934 5.60659ZM17.9998 11C17.9998 14.866 14.8658 18 10.9998 18C7.13381 18 3.99981 14.866 3.99981 11C3.99981 7.13401 7.13381 4 10.9998 4C12.0578 4 13.0738 4.243 14.0008 4.685L15.4138 3.272C14.1738 2.49 12.6588 2 10.9998 2C6.02981 2 1.99981 6.03 1.99981 11C1.99981 15.97 6.02981 20 10.9998 20C15.9698 20 19.9998 15.97 19.9998 11H17.9998Z"></path></svg>
-                         Ready Up
-                     </button>
-                 </div>
-             </div>
 
-            <div id="main-controls" class="host-only"> 
-                <label for="audio-upload" class="button primary-action">
+            <div id="main-controls">
+                <!-- Upload button only visible to host -->
+                <label for="audio-upload" id="audio-upload-label" class="button primary-action" style="display: none;">
                     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M14 13.5V8C14 7.44772 13.5523 7 13 7H11C10.4477 7 10 7.44772 10 8V13.5H7.70711C7.14335 13.5 6.86148 14.1716 7.25 14.5607L11.25 18.5607C11.6642 18.9749 12.3358 18.9749 12.75 18.5607L16.75 14.5607C17.1385 14.1716 16.8567 13.5 16.2929 13.5H14ZM9 4C9 3.44772 9.44772 3 10 3H14C14.5523 3 15 3.44772 15 4V5H17C19.2091 5 21 6.79086 21 9V15C21 17.2091 19.2091 19 17 19H7C4.79086 19 3 17.2091 3 15V9C3 6.79086 4.79086 5 7 5H9V4Z"></path></svg>
                     Upload Audio
                 </label>
                 <input type="file" id="audio-upload" accept="audio/*" style="display: none;">
                 <div id="loading-message" style="display: none;">
-                    <div class="spinner"></div> Loading/Uploading audio...
+                    <div class="spinner"></div> <span>Loading audio...</span>
                 </div>
+                 <!-- Start button only enabled for host when ready -->
                 <button id="start-button" class="button primary-action" disabled>
                     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M6.54001 3.30902C7.21721 2.84762 8.15808 2.98516 8.6988 3.6158L18.1088 15.8364C18.7496 16.6187 18.475 17.75 17.6582 18.1081L10.398 21.124C9.58732 21.4795 8.65599 21.1989 8.11022 20.5201L4.38854 16.004C3.83831 15.3191 3.96597 14.3335 4.6009 13.7904L6.54001 3.30902Z"></path></svg>
                     Start Game
                 </button>
+                <!-- Replay button removed for multiplayer -->
             </div>
 
-            <div id="game-settings" class="host-only"> 
+            <!-- Game settings only editable by host -->
+            <div id="game-settings">
                 <h3 class="settings-title">Game Settings</h3>
                 <div class="settings-grid">
                     <div class="setting-row">
@@ -106,24 +97,27 @@
                     <p class="pattern-note">Select at least one pattern.</p>
                 </div>
             </div>
-        </div> 
+        </div> <!-- End overlay-content -->
     </div>
 
     <!-- Game container shown during gameplay -->
     <div id="game-container" style="display: none;">
         <canvas id="game-canvas"></canvas>
         <div id="stats">
+            <!-- Player Health will show local player's health -->
             <p>Health: <span id="player-health">100</span></p>
-            <p>Time: <span id="time-survived">0.00</span>s</p> 
+            <p>Time: <span id="time-survived">0.00</span>s</p>
             <p>Intensity: <span id="intensity">0.00</span></p>
-            <p>Players: <span id="player-count">1</span></p> 
+            <!-- Multiplayer specific stats -->
+            <p>Players Alive: <span id="players-alive">1</span></p>
         </div>
-        <div id="multiplayer-indicators">
-             <!-- Other players' info could go here -->
-        </div>
+         <!-- Removed Replay Controls -->
     </div>
 
-    <audio id="audio-player" controls style="display: none;" crossOrigin="anonymous"></audio> 
+    <audio id="audio-player" controls style="display: none;"></audio>
+
+    <!-- Multiplayer library -->
+    <script src="https://unpkg.com/websim/dist/websim.umd.js"></script>
 
     <script type="importmap">
         {
@@ -132,7 +126,6 @@
             }
         }
     </script>
-    <script type="module" src="multiplayer.js"></script> 
     <script type="module" src="game.js"></script>
 <script defer src="https://static.cloudflareinsights.com/beacon.min.js/v8c78df7c7c0f484497ecbca7046644da1771523124516" integrity="sha512-8DS7rgIrAmghBFwoOTujcf6D9rXvH8xm8JQ1Ja01h9QX8EzXldiszufYa4IFfKdLUKTTrnSFXLDkUEOTrZQ8Qg==" data-cf-beacon='{"version":"2024.11.0","token":"4c6229722a6346bc8eb5cb0e5eae5d41","server_timing":{"name":{"cfCacheStatus":true,"cfEdge":true,"cfExtPri":true,"cfL4":true,"cfOrigin":true,"cfSpeedBrain":true},"location_startswith":null}}' crossorigin="anonymous"></script>
 </body>
