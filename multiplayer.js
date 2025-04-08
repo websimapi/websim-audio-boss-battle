@@ -159,7 +159,7 @@ function handleMPPatternChange(event) {
 }
 
 // Show the multiplayer overlay
-function showMultiplayerOverlay() {
+export function showMultiplayerOverlay() {
     UI.uiElements.overlay.style.display = 'none';
     UI.uiElements.multiplayerOverlay.style.display = 'flex';
     hideJoinForm();
