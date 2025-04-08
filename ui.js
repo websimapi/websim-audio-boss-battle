@@ -103,11 +103,71 @@ export function cacheUIElements() {
     }
 }
 
+// --- Helper Function: Check Host Start Conditions ---
+// This function determines if the host can start the match and updates the button state.
+// It's called whenever a relevant condition might change (e.g., song upload, pattern selection, player ready status changes).
+function checkHostCanStart() {
+    // Check essential elements exist
+    if (!uiElements.startMatchButton) return;
+
+    // Default to disabled, then check conditions to enable
+    let canStart = false;
+    let reason = "Cannot start match yet."; // Default tooltip reason
+
+    // 1. Must be host and in a match
+    if (state.isHost && state.currentMatchId && state.room) {
+        const matchData = state.room.roomState?.matches?.[state.currentMatchId];
+
+        // 2. Match must exist and be in lobby state
+        if (matchData && matchData.status === 'lobby') {
+            // 3. Must have a song URL
+            const songSelected = !!matchData.songUrl;
+            // 4. Must have at least one pattern selected
+            const patternsSelected = matchData.settings?.enabledPatterns?.length > 0;
+            // 5. Check if all other players are ready (optional for now, let's require it)
+            const presence = state.room.presence || {};
+            const playerSlots = matchData.playerSlots || {};
+            let allOthersReady = true;
+            for (const pId in playerSlots) {
+                if (pId !== state.room.clientId) { // Don't check host's ready status
+                    if (!presence[pId]?.isReady) {
+                        allOthersReady = false;
+                        break;
+                    }
+                }
+            }
+
+            // Combine checks
+            if (songSelected && patternsSelected && allOthersReady) {
+                canStart = true;
+                reason = "Start the match!";
+            } else if (!songSelected) {
+                reason = "Upload a song first.";
+            } else if (!patternsSelected) {
+                reason = "Select at least one bullet pattern.";
+            } else if (!allOthersReady) {
+                reason = "Waiting for all players to be ready.";
+            }
+        } else if (!matchData) {
+            reason = "Match data not found.";
+        } else if (matchData.status !== 'lobby') {
+            reason = "Match is not in the lobby state.";
+        }
+    } else {
+        reason = "Only the host can start the match.";
+    }
+
+    enableStartMatchButton(canStart, reason);
+}
+
 // --- Pattern List Population ---
 function populatePatternList(isMp) {
     const listElement = isMp ? uiElements.mpPatternListElement : uiElements.patternListElement;
     const currentSettings = isMp ? (state.settings || defaultSettings) : (state.settings || defaultSettings); // Use state settings if available
-    const enabledPatternNames = currentSettings?.enabledPatterns || defaultSettings.enabledPatterns; // Fallback to default enabled
+    // Ensure enabledPatterns is always an array
+    const enabledPatternNames = Array.isArray(currentSettings?.enabledPatterns)
+        ? currentSettings.enabledPatterns
+        : (defaultSettings.enabledPatterns || []);
 
     if (!listElement) return;
     listElement.innerHTML = ''; // Clear existing items
@@ -119,10 +179,17 @@ function populatePatternList(isMp) {
         checkbox.id = `${isMp ? 'mp-' : ''}pattern-${pattern.name}`;
         checkbox.dataset.patternName = pattern.name; // Store name for event handler
         checkbox.checked = enabledPatternNames.includes(pattern.name);
+        // Disable checkbox if MP and not host?
+        checkbox.disabled = isMp && !state.isHost && state.room?.roomState?.matches?.[state.currentMatchId]?.status === 'lobby';
 
         const label = document.createElement('label');
         label.htmlFor = checkbox.id;
         label.textContent = pattern.label || pattern.name; // Use label if available
+        // Indicate disabled state visually
+        if (checkbox.disabled) {
+            label.style.opacity = '0.6';
+            label.style.cursor = 'default';
+        }
 
         li.appendChild(checkbox);
         li.appendChild(label);
@@ -296,14 +363,14 @@ function handleMatchAudioUpload(event) {
             // Update local UI immediately
             updateMatchSongInfo(file.name);
             // Re-enable start button check
-            checkHostCanStart();
+            checkHostCanStart(); // Check if start is possible now
 
         }).catch(error => {
             console.error('Error uploading file:', error);
             alert(`Error uploading song: ${error.message || error}`);
             setMatchLoadingMessage(false);
             // Re-enable start button check (might still be possible if previous song exists?)
-            checkHostCanStart();
+            checkHostCanStart(); // Check if start is possible now
         });
     }
 }
@@ -427,6 +494,9 @@ function handlePatternSelectionChange(event, isMp) {
         if (!isMp) {
             // SP: Update the actual config array directly
             setPatternEnabled(patternName, isEnabled);
+            // Update local state settings for SP
+            state.settings.enabledPatterns = getEnabledPatternNames();
+            console.log("SP patterns updated:", state.settings.enabledPatterns);
         }
 
         // Re-validate UI after change
@@ -447,7 +517,9 @@ function handlePatternSelectionChange(event, isMp) {
             window.dispatchEvent(new CustomEvent('ui-setting-changed', {
                 detail: { setting: 'enabledPatterns', value: enabledNames }
             }));
-            // Note: checkHostCanStart will be called again when roomState updates triggers handleMatchUpdate->syncMatchSettingsUI->updatePatternValidationUI
+             // checkHostCanStart will be called again when roomState updates triggers handleMatchUpdate->syncMatchSettingsUI->updatePatternValidationUI
+            // We can also call it here for slightly faster UI feedback if needed.
+            checkHostCanStart();
         }
     }
 }
@@ -471,7 +543,6 @@ function handlePlayerReadyToggle() {
 }
 
 // --- UI Update Functions ---
-
 // Show a specific overlay and hide others
 export function showOverlay(overlayId, message = null, showReplay = false) {
     const overlays = [
@@ -724,4 +795,168 @@ export function updateLobbyPlayerList(peers, selfId) {
         li.appendChild(nameSpan);
         uiElements.lobbyPlayersUl.appendChild(li);
     });
+}
+
+// Update the Match Room view based on the current match data and presence
+export function updateMatchRoomView(matchData, presenceData, selfId) {
+    if (!matchData || !uiElements.matchRoomOverlay || uiElements.matchRoomOverlay.style.display === 'none') return; // Only update if visible
+
+    const isHost = matchData.hostId === selfId;
+    const isPlayer = !!matchData.playerSlots?.[selfId];
+    const isSpectator = !!matchData.spectatorSlots?.[selfId];
+    const isInLobby = matchData.status === 'lobby';
+    const isPlaying = matchData.status === 'playing';
+    const isFinished = matchData.status === 'finished';
+
+    state.isHost = isHost; // Update local host status
+
+    // Update Title and Status
+    if (uiElements.matchRoomTitle) uiElements.matchRoomTitle.textContent = `Match: ${matchData.hostUsername}'s Game`;
+    if (uiElements.matchStatus) {
+        let statusText = `Status: ${matchData.status.toUpperCase()}`;
+        if (isPlaying && matchData.seed) statusText += ` (Seed: ${matchData.seed})`;
+        if (isFinished) statusText += " - Match Over";
+        uiElements.matchStatus.textContent = statusText;
+    }
+
+    // Update Player/Spectator Lists
+    updateMatchPlayerList(matchData.playerSlots || {}, matchData.hostId, presenceData);
+    updateMatchSpectatorList(matchData.spectatorSlots || {});
+
+    // Update Song Info
+    updateMatchSongInfo(matchData.songName);
+
+    // Show/Hide Host-Only sections (Settings, Upload Button, Start Button)
+    const hostOnlyElements = document.querySelectorAll('#match-room-overlay .host-only');
+    hostOnlyElements.forEach(el => el.style.display = isHost ? '' : 'none'); // Use '' to reset to default display
+
+    // Show/Hide Non-Host sections (Ready Button)
+    const nonHostOnlyElements = document.querySelectorAll('#match-room-overlay .non-host-only');
+    nonHostOnlyElements.forEach(el => el.style.display = !isHost && isPlayer ? '' : 'none'); // Only show Ready for non-host *players*
+
+    // Show/Hide Match controls container depending on whether user is playing/spectating or match state
+    uiElements.matchControlsContainer.style.display = (isPlayer && isInLobby) ? 'flex' : 'none';
+
+    // Configure Ready Button state (for non-hosts)
+    if (!isHost && isPlayer && uiElements.playerReadyButton) {
+        const myPresence = presenceData[selfId];
+        setPlayerReadyButtonState(myPresence?.isReady || false);
+        uiElements.playerReadyButton.disabled = !isInLobby; // Disable if not in lobby
+    }
+
+    // Configure Start Button state (for hosts)
+    if (isHost && uiElements.startMatchButton) {
+         // Enable Start button based on multiple conditions (song, patterns, player readiness, lobby state)
+         uiElements.startMatchButton.style.display = isInLobby ? 'inline-flex' : 'none'; // Only show in lobby
+         checkHostCanStart(); // Evaluate if host can start now
+    }
+
+    // Sync Settings Display with match data (important for non-hosts to see current settings)
+    syncMatchSettingsUI(matchData.settings, true); // Sync MP settings area
+
+    // Enable/Disable settings controls based on host status and match state
+    setSettingsEnabled(isHost && isInLobby, true); // Enable MP settings only for host in lobby
+
+    // Show/Hide MP Audio Upload based on host status and lobby state
+    setMatchLoadingMessage(false); // Ensure loading message is hidden by default
+    if (uiElements.matchAudioUploadLabel && uiElements.matchAudioUpload) {
+        const canUpload = isHost && isInLobby;
+        uiElements.matchAudioUploadLabel.style.display = canUpload ? 'inline-flex' : 'none';
+        uiElements.matchAudioUpload.disabled = !canUpload;
+    }
+
+}
+
+// --- Specific UI Update Helpers ---
+
+function updateMatchPlayerList(playerSlots, hostId, presenceData) {
+    if (!uiElements.matchPlayersUl) return;
+    uiElements.matchPlayersUl.innerHTML = '';
+    let playerCount = 0;
+    const sortedPlayers = Object.entries(playerSlots || {}).sort(([, a], [, b]) => a.username.localeCompare(b.username));
+
+    sortedPlayers.forEach(([clientId, playerInfo]) => {
+        playerCount++;
+        const li = document.createElement('li');
+
+        const img = document.createElement('img');
+        img.src = playerInfo.avatarUrl || 'avatar-placeholder.png';
+        img.alt = 'Avatar';
+        img.classList.add('avatar');
+
+        const nameSpan = document.createElement('span');
+        nameSpan.classList.add('player-name');
+        nameSpan.textContent = playerInfo.username || `User ${clientId.substring(0,4)}`;
+
+        const statusSpan = document.createElement('span');
+        statusSpan.classList.add('player-status');
+
+        if (clientId === hostId) {
+            statusSpan.classList.add('host');
+            statusSpan.textContent = "Ready"; // Host is implicitly ready
+            statusSpan.classList.add('ready');
+        } else {
+            const isReady = presenceData[clientId]?.isReady || false;
+            statusSpan.textContent = isReady ? "Ready" : "Not Ready";
+            statusSpan.classList.add(isReady ? 'ready' : 'not-ready');
+        }
+
+        li.appendChild(img);
+        li.appendChild(nameSpan);
+        li.appendChild(statusSpan);
+        uiElements.matchPlayersUl.appendChild(li);
+    });
+
+    if (uiElements.playerCountSpan) uiElements.playerCountSpan.textContent = playerCount;
+}
+
+// Sync the Match Settings UI (sliders, checkboxes) with provided settings data
+// Can be used for both SP and MP settings areas
+export function syncMatchSettingsUI(settings, isMp) {
+    const prefix = isMp ? 'mp-' : '';
+    const currentSettings = settings || defaultSettings; // Use provided or default
+
+    // Sliders and Values
+    const sliderMappings = {
+        baseDifficulty: 'difficulty',
+        bulletDensity: 'bullet-density',
+        patternComplexity: 'pattern-complexity',
+        startHealth: 'start-health',
+        regenMultiplier: 'regen-rate',
+    };
+
+    for (const key in sliderMappings) {
+        const baseId = sliderMappings[key];
+        const slider = document.getElementById(`${prefix}${baseId}-slider`);
+        const valueSpan = document.getElementById(`${prefix}${baseId}-value`);
+        if (slider) slider.value = currentSettings[key];
+        if (valueSpan) valueSpan.textContent = (key === 'startHealth') ? currentSettings[key] : currentSettings[key]?.toFixed(1);
+    }
+
+    // Control Scheme (SP only for now, MP might have it later)
+    if (!isMp && uiElements.controlSchemeRadios) {
+        uiElements.controlSchemeRadios.forEach(radio => {
+            radio.checked = (radio.value === currentSettings.controlScheme);
+        });
+    }
+
+    // Enabled Patterns
+    const patternListElement = document.getElementById(`${prefix}pattern-list`);
+    if (patternListElement) {
+        const enabledNames = Array.isArray(currentSettings.enabledPatterns) ? currentSettings.enabledPatterns : [];
+        const checkboxes = patternListElement.querySelectorAll('input[type="checkbox"]');
+        checkboxes.forEach(cb => {
+            cb.checked = enabledNames.includes(cb.dataset.patternName);
+            // Update disabled state based on host status if MP
+            cb.disabled = isMp && !state.isHost && state.room?.roomState?.matches?.[state.currentMatchId]?.status === 'lobby';
+            const label = patternListElement.querySelector(`label[for="${cb.id}"]`);
+            if (label) {
+                label.style.opacity = cb.disabled ? '0.6' : '1';
+                label.style.cursor = cb.disabled ? 'default' : 'pointer';
+            }
+        });
+    }
+
+    // Re-validate pattern UI and check host start conditions after syncing
+    updatePatternValidationUI(isMp); // This also calls checkHostCanStart if isMp is true
 }
