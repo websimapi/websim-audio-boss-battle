@@ -41,6 +41,7 @@ export function cacheMPElements() {
     UI.uiElements.connectedPlayers = document.getElementById('connected-players');
     UI.uiElements.backButton = document.getElementById('back-button');
     UI.uiElements.lobbyStatus = document.getElementById('lobby-status');
+    UI.uiElements.createJoinSection = document.getElementById('create-join-section'); 
 }
 
 // Setup event listeners for multiplayer UI
@@ -187,6 +188,7 @@ function showJoinForm() {
 
 // Hide the join form and show create/join buttons
 function hideJoinForm() {
+    UI.uiElements.createJoinSection = document.getElementById('create-join-section'); // Add this line to fix the reference
     UI.uiElements.createJoinSection.style.display = 'flex';
     UI.uiElements.joinForm.style.display = 'none';
 }
