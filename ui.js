@@ -51,7 +51,7 @@ export function cacheUIElements() {
 }
 
 export function setupUIEventListeners() {
-    if (!Object.keys(uiElements).length || !uiElements.canvas) { // Check for canvas as a proxy for initialization
+    if (!Object.keys(uiElements).length || !uiElements.canvas) {
         console.error("UI Elements not cached or essential elements missing. Call cacheUIElements() first.");
         return;
     }
@@ -129,8 +129,9 @@ export function setupUIEventListeners() {
     const copyRoomCodeButton = document.getElementById('copy-room-code');
     const sendChatButton = document.getElementById('send-chat-button');
     const chatInput = document.getElementById('chat-input');
-    const publicLobbyToggle = document.getElementById('public-lobby-toggle'); // New element
-    const findPublicLobbyButton = document.getElementById('find-public-lobby-button'); // New element
+    const publicLobbyToggle = document.getElementById('public-lobby-toggle');
+    const findPublicLobbyButton = document.getElementById('find-public-lobby-button');
+    const multiplayerAudioUpload = document.getElementById('multiplayer-audio-upload');
 
     // Initialize multiplayer on page load
     initializeMultiplayer().then(success => {
@@ -138,6 +139,9 @@ export function setupUIEventListeners() {
             console.warn("Multiplayer initialization failed. Some features may be unavailable.");
             if (createLobbyButton) createLobbyButton.disabled = true;
             if (joinLobbyButton) joinLobbyButton.disabled = true;
+        } else {
+            // Subscribe to presence updates for damage/death
+            subscribeToPresenceRequests();
         }
     });
 
@@ -222,6 +226,36 @@ export function setupUIEventListeners() {
         if (e.key === 'Enter' && chatInput.value.trim()) {
             sendChatMessage(chatInput.value.trim());
             chatInput.value = '';
+        }
+    });
+
+    // Multiplayer Audio Upload
+    multiplayerAudioUpload?.addEventListener('change', async (event) => {
+        const file = event.target.files[0];
+        if (!file) return;
+        
+        const hostAudioStatus = document.getElementById('host-audio-status');
+        if (hostAudioStatus) {
+            hostAudioStatus.textContent = "Uploading audio...";
+            hostAudioStatus.style.color = "var(--primary-color)";
+        }
+        
+        try {
+            await uploadMultiplayerAudio(file);
+            
+            if (hostAudioStatus) {
+                hostAudioStatus.textContent = `Audio ready: ${file.name}`;
+                hostAudioStatus.style.color = "var(--success-color)";
+            }
+            
+            // Also load the audio for the host
+            handleAudioUpload(event);
+        } catch (error) {
+            console.error("Failed to upload multiplayer audio:", error);
+            if (hostAudioStatus) {
+                hostAudioStatus.textContent = "Audio upload failed";
+                hostAudioStatus.style.color = "var(--danger-color)";
+            }
         }
     });
 
@@ -625,6 +659,78 @@ export function updateEnvironmentVisuals(deltaTime) {
             .lerp(new THREE.Color(0x604050), smoothedBass * bassFactor); 
 
         state.ambientLight.color.lerp(ambientTargetColor, Math.min(1, lerpFactorLight * deltaTime));
+    }
+}
+
+export function updateLobbyUI() {
+    const playerListElement = document.getElementById('lobby-player-list');
+    if (!playerListElement) return;
+    
+    // Clear current list
+    playerListElement.innerHTML = '';
+    
+    // Add each player to the list
+    multiplayerState.lobbyPlayers.forEach(player => {
+        const playerElement = document.createElement('div');
+        playerElement.className = 'lobby-player';
+        
+        const avatarElement = document.createElement('img');
+        avatarElement.src = player.avatar || 'https://via.placeholder.com/32';
+        avatarElement.alt = 'Avatar';
+        avatarElement.className = 'player-avatar';
+        
+        const nameElement = document.createElement('span');
+        nameElement.textContent = player.username;
+        if (player.isHost) nameElement.textContent += ' (Host)';
+        
+        const statusElement = document.createElement('div');
+        statusElement.className = `player-status ${player.ready ? 'ready' : 'not-ready'}`;
+        statusElement.textContent = player.ready ? 'Ready' : 'Not Ready';
+        
+        playerElement.appendChild(avatarElement);
+        playerElement.appendChild(nameElement);
+        playerElement.appendChild(statusElement);
+        
+        playerListElement.appendChild(playerElement);
+    });
+    
+    // Update room code display
+    const roomCodeElement = document.getElementById('room-code');
+    if (roomCodeElement) {
+        roomCodeElement.textContent = multiplayerState.roomCode;
+    }
+    
+    // Update lobby visibility indicator
+    const lobbyVisibilityIndicator = document.getElementById('lobby-visibility-indicator');
+    if (lobbyVisibilityIndicator) {
+        const isPublic = multiplayerState.room?.roomState?.isPublic;
+        lobbyVisibilityIndicator.textContent = isPublic ? 'Public' : 'Private';
+        lobbyVisibilityIndicator.className = `lobby-visibility ${isPublic ? 'public' : 'private'}`;
+    }
+    
+    // Update start button visibility (host only)
+    const startGameButton = document.getElementById('start-multiplayer-game');
+    if (startGameButton) {
+        startGameButton.style.display = multiplayerState.isHost ? 'block' : 'none';
+    }
+    
+    // Show/hide host settings
+    const hostSettingsSection = document.getElementById('host-settings');
+    if (hostSettingsSection) {
+        hostSettingsSection.style.display = multiplayerState.isHost ? 'block' : 'none';
+    }
+    
+    // Show audio status for non-hosts
+    const guestAudioStatus = document.getElementById('guest-audio-status');
+    if (guestAudioStatus && !multiplayerState.isHost) {
+        const audioReady = multiplayerState.room?.roomState?.audioReady;
+        guestAudioStatus.textContent = audioReady 
+            ? `Host audio: ${multiplayerState.room.roomState.audioFileName || 'Ready'}`
+            : 'Waiting for host to upload audio...';
+        guestAudioStatus.style.color = audioReady ? 'var(--success-color)' : 'var(--text-medium)';
+        guestAudioStatus.style.display = 'block';
+    } else if (guestAudioStatus) {
+        guestAudioStatus.style.display = 'none';
     }
 }
 

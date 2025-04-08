@@ -75,6 +75,7 @@ export const state = {
 
     // Multiplayer
     isMultiplayer: false,
+    bulletsCreated: 0,
 
     // Store original camera position for shake reset
 };
@@ -177,6 +178,11 @@ function gameLoop(timestamp) {
     PLAYER.updatePlayer(deltaTime, state.player, state.camera, state.renderer, state.mouseTargetWorldPosition);
     BOSS.updateBoss(deltaTime, state.elapsedTime, state.boss, state.camera, state.renderer, state.bossLight);
     BULLET.updateBullets(deltaTime, state.elapsedTime);
+
+    // --- Multiplayer Updates ---
+    if (state.isMultiplayer) {
+        updateMultiplayerPositions();
+    }
 
     // --- Replay Data Handling ---
     if (state.replayMode) {
@@ -706,3 +712,21 @@ function resetObjectPositions() {
 
 // --- Start the application ---
 init();
+
+function handleAudioUpload(event) {
+    const file = event.target.files[0];
+    const { audioPlayer, loadingMessage, startButton, overlayMessage } = UI.uiElements;
+
+    if (file) {
+        if (state.isMultiplayer && multiplayerState.isHost) {
+            uploadMultiplayerAudio(file).catch(error => {
+                console.error("Failed to upload audio for multiplayer:", error);
+                // Continue with local audio loading anyway
+            });
+        }
+    }
+}
+
+function updateMultiplayerPositions() {
+    // TO DO: implement multiplayer position updates
+}

@@ -148,6 +148,44 @@
                     <div id="lobby-player-list">
                         <!-- Players will be added here dynamically -->
                     </div>
+                    
+                    <!-- Host settings section -->
+                    <div id="host-settings" style="display: none;">
+                        <h4>Host Settings</h4>
+                        <div class="host-audio-upload">
+                            <label for="multiplayer-audio-upload" class="button secondary-action">
+                                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M14 13.5V8C14 7.44772 13.5523 7 13 7H11C10.4477 7 10 7.44772 10 8V13.5H7.70711C7.14335 13.5 6.86148 14.1716 7.25 14.5607L11.25 18.5607C11.6642 18.9749 12.3358 18.9749 12.75 18.5607L16.75 14.5607C17.1385 14.1716 16.8567 13.5 16.2929 13.5H14ZM9 4C9 3.44772 9.44772 3 10 3H14C14.5523 3 15 3.44772 15 4V5H17C19.2091 5 21 6.79086 21 9V15C21 17.2091 19.2091 19 17 19H7C4.79086 19 3 17.2091 3 15V9C3 6.79086 4.79086 5 7 5H9V4Z"></path></svg>
+                                Upload Song
+                            </label>
+                            <input type="file" id="multiplayer-audio-upload" accept="audio/*" style="display: none;">
+                            <div id="host-audio-status" class="audio-status">No audio uploaded</div>
+                        </div>
+                        
+                        <div class="host-game-settings">
+                            <!-- Include compact game settings form -->
+                            <div class="setting-row">
+                                <label for="mp-difficulty-slider">Difficulty:</label>
+                                <input type="range" id="mp-difficulty-slider" name="difficulty" min="0.5" max="1.5" step="0.1" value="1.0">
+                                <span id="mp-difficulty-value">1.0</span>
+                            </div>
+                            <div class="setting-row">
+                                <label for="mp-bullet-density-slider">Bullets:</label>
+                                <input type="range" id="mp-bullet-density-slider" name="bullet-density" min="0.5" max="1.5" step="0.1" value="1.0">
+                                <span id="mp-bullet-density-value">1.0</span>
+                            </div>
+                            <div class="setting-row">
+                                <label for="mp-start-health-slider">Health:</label>
+                                <input type="range" id="mp-start-health-slider" name="start-health" min="50" max="150" step="10" value="100">
+                                <span id="mp-start-health-value">100</span>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- Audio status for non-hosts -->
+                    <div id="guest-audio-status" class="audio-status" style="display: none;">
+                        Waiting for host to upload audio...
+                    </div>
+                    
                     <button id="toggle-ready-button" class="button primary-action">Ready</button>
                     <button id="start-multiplayer-game" class="button primary-action">Start Game</button>
                 </div>

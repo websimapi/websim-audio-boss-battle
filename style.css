@@ -998,3 +998,51 @@ input:checked + .toggle-slider:before {
     color: var(--text-medium);
     padding: 2em 0;
 }
+
+.host-audio-upload {
+    margin: 1em 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5em;
+}
+
+.audio-status {
+    font-size: 0.9rem;
+    margin-top: 0.5em;
+    font-style: italic;
+    color: var(--text-medium);
+}
+
+.host-game-settings {
+    margin: 1em 0;
+    padding: 1em;
+    background-color: var(--background-dark);
+    border-radius: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 0.8em;
+}
+
+.host-game-settings .setting-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+}
+
+.host-game-settings label {
+    min-width: 80px;
+    font-size: 0.9rem;
+    color: var(--text-medium);
+}
+
+.host-game-settings input[type="range"] {
+    flex-grow: 1;
+}
+
+.host-game-settings span {
+    min-width: 30px;
+    text-align: right;
+    font-weight: bold;
+    color: var(--accent-color);
+    font-family: var(--font-primary);
+}
