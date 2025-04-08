@@ -105,13 +105,16 @@ export function createLobby(isPublic = false) {
         ready: false
     });
     
-    // Initialize room state
+    // Initialize room state with public status more clearly
     multiplayerState.room.updateRoomState({
         gameStarted: false,
         settings: state.settings,
         hostId: multiplayerState.room.clientId,
-        isPublic: isPublic // Store public status in room state
+        isPublic: isPublic // Make sure this flag is properly set
     });
+    
+    // Set the room code
+    multiplayerState.roomCode = multiplayerState.room.clientId.substring(0, 6);
     
     showLobbyUI();
     return true;
@@ -141,10 +144,23 @@ export async function joinPublicLobby() {
     if (!multiplayerState.isConnected) return false;
     
     try {
-        // For simplicity, let's assume we can check the room state to find public lobbies
-        // In a real implementation, you might need a lobby discovery service
-        const publicLobbies = Object.values(multiplayerState.room.roomState)
-            .filter(lobby => lobby.isPublic && !lobby.gameStarted);
+        // Check for lobbies where isPublic is true in the room state
+        const publicLobbies = [];
+        
+        // Loop through the peers to find public lobbies
+        Object.keys(multiplayerState.room.peers).forEach(peerId => {
+            // Skip our own client
+            if (peerId === multiplayerState.room.clientId) return;
+            
+            // Check if this peer has set up a public lobby in the room state
+            const roomState = multiplayerState.room.roomState;
+            if (roomState && roomState.isPublic && roomState.hostId && !roomState.gameStarted) {
+                publicLobbies.push({
+                    hostId: roomState.hostId,
+                    // Other lobby info if needed
+                });
+            }
+        });
         
         if (publicLobbies.length > 0) {
             // Join the first available public lobby
