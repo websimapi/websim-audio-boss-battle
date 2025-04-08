@@ -7,7 +7,7 @@ import * as BULLET from './bullet.js';
 import * as AUDIO from './audio.js';
 import * as UI from './ui.js';
 import * as UTILS from './utils.js';
-import { multiplayerState } from './multiplayer.js';
+import { mpState, updatePlayerPosition } from './multiplayer.js';
 
 // --- Game State Object ---
 // Centralized state management
@@ -72,14 +72,14 @@ export const state = {
     replayData: [],         // Array to store {t, x, y, health} player state
     replayIndex: 0,         // Current index being read in replayData
     gameSeed: 0,            // Seed used for the last/current game run
-
-    // Multiplayer
-    isMultiplayer: false,
-    bulletsCreated: 0,
-
-    // Store original camera position for shake reset
+    
+    // Multiplayer State
+    multiplayerMode: false,     // Is this a multiplayer game?
+    multiplayerSpectator: false, // Is the player a spectator?
+    otherPlayers: {},            // Store other players' data
 };
 
+// Store original camera position for shake reset
 export const originalCameraPos = new THREE.Vector3();
 
 // --- Initialization ---
@@ -180,8 +180,20 @@ function gameLoop(timestamp) {
     BULLET.updateBullets(deltaTime, state.elapsedTime);
 
     // --- Multiplayer Updates ---
-    if (state.isMultiplayer) {
-        updateMultiplayerPositions();
+    if (state.multiplayerMode && !state.replayMode) {
+        updatePlayerPosition();
+        
+        // Don't handle collisions if spectator
+        if (state.multiplayerSpectator) {
+            // Ensure player is semi-transparent if spectator
+            if (state.player && state.player.material) {
+                state.player.material.transparent = true;
+                state.player.material.opacity = 0.4;
+            }
+        }
+        
+        // Update multiplayer display
+        UI.updateMultiplayerDisplay(mpState.room.presence);
     }
 
     // --- Replay Data Handling ---
@@ -218,7 +230,7 @@ function gameLoop(timestamp) {
         }
     } else {
         // Record Player State (if not in replay mode and player exists)
-        if (state.player) {
+        if (state.player && !state.multiplayerSpectator) {
             state.replayData.push({
                 t: state.elapsedTime,
                 x: state.player.position.x,
@@ -226,11 +238,15 @@ function gameLoop(timestamp) {
                 health: state.playerHealth // Record health along with position
             });
         }
-        // Handle regeneration only in normal mode
-        PLAYER.handleRegeneration(currentTime);
+        // Handle regeneration only in normal mode and not as spectator
+        if (!state.multiplayerSpectator) {
+            PLAYER.handleRegeneration(currentTime);
+        }
 
-        // Collision Detection only in normal mode
-        checkCollisions();
+        // Collision Detection only in normal mode and not as spectator
+        if (!state.multiplayerSpectator) {
+            checkCollisions();
+        }
     }
 
     // --- Visual Updates (Run in both modes) ---
@@ -257,13 +273,34 @@ function gameLoop(timestamp) {
         }
     } else {
         // Check normal game over conditions
-        if (state.playerHealth <= 0 && state.gameRunning) {
-            stopGame("Player defeated"); // Stop game if health is zero
-            return; // Exit loop immediately
+        if (state.playerHealth <= 0 && state.gameRunning && !state.multiplayerSpectator) {
+            if (state.multiplayerMode) {
+                // In multiplayer, convert to spectator instead of ending game
+                state.multiplayerSpectator = true;
+                // Make player semi-transparent
+                if (state.player && state.player.material) {
+                    state.player.material.transparent = true;
+                    state.player.material.opacity = 0.4;
+                }
+                UI.showNotification("You died! Now spectating.", "warning");
+            } else {
+                // In singleplayer, end the game
+                stopGame("Player defeated"); // Stop game if health is zero
+                return; // Exit loop immediately
+            }
         }
         if (UI.uiElements.audioPlayer?.ended && state.gameRunning) {
-            stopGame("Song Finished"); // Stop game if audio finished
-            return; // Exit loop immediately
+            if (state.multiplayerMode) {
+                // In multiplayer, let the host handle game end
+                if (mpState.isHost) {
+                    mpState.room.updateRoomState({
+                        gameRunning: false
+                    });
+                }
+            } else {
+                stopGame("Song Finished"); // Stop game if audio finished
+                return; // Exit loop immediately
+            }
         }
     }
 }
@@ -272,6 +309,10 @@ function gameLoop(timestamp) {
 
 // Function to start a new game
 export function startGame() {
+    // Set multiplayer flag
+    state.multiplayerMode = mpState.isConnected;
+    state.multiplayerSpectator = mpState.spectatorMode;
+
     // Set replayMode false explicitly for a new game
     state.replayMode = false;
 
@@ -310,25 +351,6 @@ export function startGame() {
     } else {
         proceedWithStart();
     }
-}
-
-// Function to start a replay
-export function startReplay() {
-    console.log("Attempting to start replay...");
-    if (!state.replayData || state.replayData.length === 0) {
-        console.error("Cannot start replay: No replay data found.");
-        UI.showOverlay("No replay data available for the last run.");
-        return;
-    }
-    if (!state.gameSeed) {
-         console.error("Cannot start replay: No game seed found for the last run.");
-         UI.showOverlay("Game seed missing, cannot guarantee accurate replay.");
-         return;
-    }
-
-    state.replayMode = true; // Set replay mode flag
-    console.log("Replay Mode Activated. Using seed:", state.gameSeed);
-    proceedWithStart(); // Use the same start logic
 }
 
 function proceedWithStart() {
@@ -571,18 +593,34 @@ function checkCollisions() {
 
 // Centralized damage application to modify state
 export function applyDamage(amount, source) {
-    // Ignore damage during replay or if already dead
-    if (state.replayMode || !state.player || state.playerHealth <= 0) return;
+    // Ignore damage during replay, if already dead, or in spectator mode
+    if (state.replayMode || !state.player || state.playerHealth <= 0 || state.multiplayerSpectator) return;
 
     state.playerHealth -= amount;
     state.playerHealth = Math.max(0, state.playerHealth); // Clamp health at 0
 
+    // In multiplayer, update presence
+    if (state.multiplayerMode && mpState.isConnected) {
+        mpState.room.updatePresence({
+            health: state.playerHealth,
+            dead: state.playerHealth <= 0
+        });
+        
+        // If another player caused damage, notify them
+        if (source === 'otherPlayer' && typeof amount === 'object' && amount.fromClientId) {
+            mpState.room.send({
+                type: "gameEvent",
+                event: "damageConfirmed",
+                targetId: mpState.room.clientId,
+                amount: amount.value,
+                fromClientId: amount.fromClientId
+            });
+        }
+    }
+
     // Trigger visual/audio feedback
     PLAYER.handlePlayerHit(); // Flash player color
-    // UI Updates are now handled centrally in the game loop every frame
-    // UI.updateHealthVisuals();
-    // UI.updateGameStatsUI();
-
+    
     // Apply camera shake
     const shakeIntensity = (source === 'boss') ? CONFIG.CAMERA_SHAKE_BOSS_INTENSITY : CONFIG.CAMERA_SHAKE_BULLET_INTENSITY;
     const shakeDuration = (source === 'boss') ? CONFIG.CAMERA_SHAKE_BOSS_DURATION : CONFIG.CAMERA_SHAKE_BULLET_DURATION;
@@ -712,21 +750,3 @@ function resetObjectPositions() {
 
 // --- Start the application ---
 init();
-
-function handleAudioUpload(event) {
-    const file = event.target.files[0];
-    const { audioPlayer, loadingMessage, startButton, overlayMessage } = UI.uiElements;
-
-    if (file) {
-        if (state.isMultiplayer && multiplayerState.isHost) {
-            uploadMultiplayerAudio(file).catch(error => {
-                console.error("Failed to upload audio for multiplayer:", error);
-                // Continue with local audio loading anyway
-            });
-        }
-    }
-}
-
-function updateMultiplayerPositions() {
-    // TO DO: implement multiplayer position updates
-}

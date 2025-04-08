@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { availablePatterns, setPatternEnabled, getEnabledPatternNames } from './config.js';
 import { setupAudioContext as initializeAudio, closeAudioContext } from './audio.js';
 import { state, startGame, stopGame, resetGameState, startReplay } from './game.js';
-import { initializeMultiplayer, createLobby, joinLobby, joinPublicLobby, toggleReady, startMultiplayerGame, sendChatMessage, showLobbyUI, hideLobbyUI, getPublicLobbies } from './multiplayer.js';
+import { mpState, createLobby, joinLobby, leaveLobby, toggleReady, startMultiplayerGame, uploadMultiplayerAudio, sendChatMessage, addChatMessage } from './multiplayer.js';
 
 // --- DOM Element References ---
 // Make uiElements exportable so other modules could potentially access it if needed (though prefer passing elements)
@@ -51,7 +51,7 @@ export function cacheUIElements() {
 }
 
 export function setupUIEventListeners() {
-    if (!Object.keys(uiElements).length || !uiElements.canvas) {
+    if (!Object.keys(uiElements).length || !uiElements.canvas) { // Check for canvas as a proxy for initialization
         console.error("UI Elements not cached or essential elements missing. Call cacheUIElements() first.");
         return;
     }
@@ -120,150 +120,14 @@ export function setupUIEventListeners() {
     // Pattern Selection Checkboxes
     uiElements.patternListElement?.addEventListener('change', handlePatternSelectionChange);
 
-    // Multiplayer Buttons
-    const createLobbyButton = document.getElementById('create-lobby-button');
-    const joinLobbyButton = document.getElementById('join-lobby-button');
-    const leaveLobbyButton = document.getElementById('leave-lobby-button');
-    const toggleReadyButton = document.getElementById('toggle-ready-button');
-    const startMultiplayerGameButton = document.getElementById('start-multiplayer-game');
-    const copyRoomCodeButton = document.getElementById('copy-room-code');
-    const sendChatButton = document.getElementById('send-chat-button');
-    const chatInput = document.getElementById('chat-input');
-    const publicLobbyToggle = document.getElementById('public-lobby-toggle');
-    const findPublicLobbyButton = document.getElementById('find-public-lobby-button');
-    const multiplayerAudioUpload = document.getElementById('multiplayer-audio-upload');
-
-    // Initialize multiplayer on page load
-    initializeMultiplayer().then(success => {
-        if (!success) {
-            console.warn("Multiplayer initialization failed. Some features may be unavailable.");
-            if (createLobbyButton) createLobbyButton.disabled = true;
-            if (joinLobbyButton) joinLobbyButton.disabled = true;
-        } else {
-            // Subscribe to presence updates for damage/death
-            subscribeToPresenceRequests();
-        }
-    });
-
-    // Create Lobby Button
-    createLobbyButton?.addEventListener('click', async () => {
-        const isPublic = publicLobbyToggle?.checked || false;
-        const success = await createLobby(isPublic);
-        if (!success) {
-            alert("Failed to create lobby. Please try again.");
-        }
-    });
-
-    // Find Public Lobby Button
-    findPublicLobbyButton?.addEventListener('click', async () => {
-        const publicLobbies = await getPublicLobbies();
-        if (publicLobbies.length > 0) {
-            showPublicLobbySelector(publicLobbies);
-        } else {
-            alert("No public lobbies found. Try creating one!");
-        }
-    });
-    
-    // Join Lobby Button
-    joinLobbyButton?.addEventListener('click', async () => {
-        const roomCode = prompt("Enter room code to join:");
-        if (!roomCode) return;
-        
-        const success = await joinLobby(roomCode);
-        if (!success) {
-            alert("Failed to join lobby. Check the room code and try again.");
-        }
-    });
-
-    // Leave Lobby Button
-    leaveLobbyButton?.addEventListener('click', () => {
-        hideLobbyUI();
-        showOverlay("Left the multiplayer lobby");
-    });
-
-    // Toggle Ready Button
-    toggleReadyButton?.addEventListener('click', () => {
-        toggleReady();
-        const isReady = toggleReadyButton.textContent === "Ready";
-        toggleReadyButton.textContent = isReady ? "Not Ready" : "Ready";
-        toggleReadyButton.classList.toggle('primary-action');
-        toggleReadyButton.classList.toggle('secondary-action');
-    });
-
-    // Start Multiplayer Game Button
-    startMultiplayerGameButton?.addEventListener('click', () => {
-        startMultiplayerGame();
-    });
-
-    // Copy Room Code Button
-    copyRoomCodeButton?.addEventListener('click', () => {
-        const roomCode = document.getElementById('room-code')?.textContent;
-        if (roomCode) {
-            navigator.clipboard.writeText(roomCode)
-                .then(() => {
-                    copyRoomCodeButton.textContent = "Copied!";
-                    setTimeout(() => {
-                        copyRoomCodeButton.textContent = "Copy";
-                    }, 2000);
-                })
-                .catch(err => {
-                    console.error("Failed to copy room code:", err);
-                    alert("Failed to copy room code. Please copy it manually.");
-                });
-        }
-    });
-
-    // Send Chat Button
-    sendChatButton?.addEventListener('click', () => {
-        if (chatInput && chatInput.value.trim()) {
-            sendChatMessage(chatInput.value.trim());
-            chatInput.value = '';
-        }
-    });
-
-    // Chat Input Enter Key
-    chatInput?.addEventListener('keypress', (e) => {
-        if (e.key === 'Enter' && chatInput.value.trim()) {
-            sendChatMessage(chatInput.value.trim());
-            chatInput.value = '';
-        }
-    });
-
-    // Multiplayer Audio Upload
-    multiplayerAudioUpload?.addEventListener('change', async (event) => {
-        const file = event.target.files[0];
-        if (!file) return;
-        
-        const hostAudioStatus = document.getElementById('host-audio-status');
-        if (hostAudioStatus) {
-            hostAudioStatus.textContent = "Uploading audio...";
-            hostAudioStatus.style.color = "var(--primary-color)";
-        }
-        
-        try {
-            await uploadMultiplayerAudio(file);
-            
-            if (hostAudioStatus) {
-                hostAudioStatus.textContent = `Audio ready: ${file.name}`;
-                hostAudioStatus.style.color = "var(--success-color)";
-            }
-            
-            // Also load the audio for the host
-            handleAudioUpload(event);
-        } catch (error) {
-            console.error("Failed to upload multiplayer audio:", error);
-            if (hostAudioStatus) {
-                hostAudioStatus.textContent = "Audio upload failed";
-                hostAudioStatus.style.color = "var(--danger-color)";
-            }
-        }
-    });
-
     // Initial Population
     populatePatternList();
     updateSettingsDisplay();
     validatePatternSelection(); // Ensure button state is correct initially
     hideReplayControls(); // Ensure replay controls are hidden initially
+
+    // Set up multiplayer event listeners
+    setupMultiplayerEventListeners();
 }
 
 // --- Event Handlers ---
@@ -662,146 +526,362 @@ export function updateEnvironmentVisuals(deltaTime) {
     }
 }
 
-export function updateLobbyUI() {
-    const playerListElement = document.getElementById('lobby-player-list');
-    if (!playerListElement) return;
-    
-    // Clear current list
-    playerListElement.innerHTML = '';
-    
-    // Add each player to the list
-    multiplayerState.lobbyPlayers.forEach(player => {
-        const playerElement = document.createElement('div');
-        playerElement.className = 'lobby-player';
-        
-        const avatarElement = document.createElement('img');
-        avatarElement.src = player.avatar || 'https://via.placeholder.com/32';
-        avatarElement.alt = 'Avatar';
-        avatarElement.className = 'player-avatar';
-        
-        const nameElement = document.createElement('span');
-        nameElement.textContent = player.username;
-        if (player.isHost) nameElement.textContent += ' (Host)';
-        
-        const statusElement = document.createElement('div');
-        statusElement.className = `player-status ${player.ready ? 'ready' : 'not-ready'}`;
-        statusElement.textContent = player.ready ? 'Ready' : 'Not Ready';
-        
-        playerElement.appendChild(avatarElement);
-        playerElement.appendChild(nameElement);
-        playerElement.appendChild(statusElement);
-        
-        playerListElement.appendChild(playerElement);
-    });
-    
-    // Update room code display
-    const roomCodeElement = document.getElementById('room-code');
-    if (roomCodeElement) {
-        roomCodeElement.textContent = multiplayerState.roomCode;
-    }
-    
-    // Update lobby visibility indicator
-    const lobbyVisibilityIndicator = document.getElementById('lobby-visibility-indicator');
-    if (lobbyVisibilityIndicator) {
-        const isPublic = multiplayerState.room?.roomState?.isPublic;
-        lobbyVisibilityIndicator.textContent = isPublic ? 'Public' : 'Private';
-        lobbyVisibilityIndicator.className = `lobby-visibility ${isPublic ? 'public' : 'private'}`;
-    }
-    
-    // Update start button visibility (host only)
-    const startGameButton = document.getElementById('start-multiplayer-game');
-    if (startGameButton) {
-        startGameButton.style.display = multiplayerState.isHost ? 'block' : 'none';
-    }
-    
-    // Show/hide host settings
-    const hostSettingsSection = document.getElementById('host-settings');
-    if (hostSettingsSection) {
-        hostSettingsSection.style.display = multiplayerState.isHost ? 'block' : 'none';
-    }
-    
-    // Show audio status for non-hosts
-    const guestAudioStatus = document.getElementById('guest-audio-status');
-    if (guestAudioStatus && !multiplayerState.isHost) {
-        const audioReady = multiplayerState.room?.roomState?.audioReady;
-        guestAudioStatus.textContent = audioReady 
-            ? `Host audio: ${multiplayerState.room.roomState.audioFileName || 'Ready'}`
-            : 'Waiting for host to upload audio...';
-        guestAudioStatus.style.color = audioReady ? 'var(--success-color)' : 'var(--text-medium)';
-        guestAudioStatus.style.display = 'block';
-    } else if (guestAudioStatus) {
-        guestAudioStatus.style.display = 'none';
+// --- Multiplayer UI Functions ---
+
+// Switch between singleplayer and multiplayer modes
+export function switchGameMode(mode) {
+    if (mode === 'singleplayer') {
+        document.getElementById('singleplayer-controls').style.display = 'flex';
+        document.getElementById('multiplayer-controls').style.display = 'none';
+        document.getElementById('singleplayer-mode-btn').classList.add('active');
+        document.getElementById('multiplayer-mode-btn').classList.remove('active');
+    } else if (mode === 'multiplayer') {
+        document.getElementById('singleplayer-controls').style.display = 'none';
+        document.getElementById('multiplayer-controls').style.display = 'flex';
+        document.getElementById('singleplayer-mode-btn').classList.remove('active');
+        document.getElementById('multiplayer-mode-btn').classList.add('active');
     }
 }
 
-export function showPublicLobbySelector(lobbies) {
-    // Create a modal for lobby selection
-    const modal = document.createElement('div');
-    modal.className = 'lobby-selector-modal';
+// Show multiplayer options (create/join lobby)
+export function showMultiplayerOptions() {
+    document.getElementById('lobby-actions').style.display = 'flex';
+    document.getElementById('join-lobby-form').style.display = 'none';
+    document.getElementById('lobby-details').style.display = 'none';
+}
+
+// Show join lobby form
+export function showJoinLobbyForm() {
+    document.getElementById('lobby-actions').style.display = 'none';
+    document.getElementById('join-lobby-form').style.display = 'flex';
+    document.getElementById('lobby-id-input').focus();
+}
+
+// Hide join lobby form
+export function hideJoinLobbyForm() {
+    document.getElementById('lobby-actions').style.display = 'flex';
+    document.getElementById('join-lobby-form').style.display = 'none';
+}
+
+// Show lobby details
+export function showLobbyDetails(lobbyId, isHost) {
+    document.getElementById('lobby-actions').style.display = 'none';
+    document.getElementById('join-lobby-form').style.display = 'none';
+    document.getElementById('lobby-details').style.display = 'flex';
+    document.getElementById('current-lobby-id').textContent = lobbyId;
     
-    const modalContent = document.createElement('div');
-    modalContent.className = 'lobby-selector-content';
+    // Show/hide host controls
+    document.getElementById('host-controls').style.display = isHost ? 'flex' : 'none';
     
-    const title = document.createElement('h3');
-    title.textContent = 'Available Public Lobbies';
+    // Clear players list and chat
+    document.getElementById('players-list').innerHTML = '';
+    document.getElementById('chat-messages').innerHTML = '';
+}
+
+// Hide lobby details
+export function hideLobbyDetails() {
+    document.getElementById('lobby-details').style.display = 'none';
+    showMultiplayerOptions();
+}
+
+// Update ready button
+export function updateReadyButton(isReady) {
+    const readyBtn = document.getElementById('ready-button');
+    const readyStatus = document.getElementById('ready-status');
     
-    const closeBtn = document.createElement('button');
-    closeBtn.className = 'close-button';
-    closeBtn.innerHTML = '&times;';
-    closeBtn.onclick = () => document.body.removeChild(modal);
+    if (isReady) {
+        readyBtn.classList.add('ready');
+        readyStatus.textContent = 'Ready!';
+    } else {
+        readyBtn.classList.remove('ready');
+        readyStatus.textContent = 'Ready Up';
+    }
+}
+
+// Update host controls visibility
+export function updateHostControls(isHost) {
+    document.getElementById('host-controls').style.display = isHost ? 'flex' : 'none';
+}
+
+// Show loading indicator
+export function showLoadingIndicator(message = "Loading...") {
+    const loadingMsg = document.getElementById('loading-message') || uiElements.loadingMessage;
+    if (loadingMsg) {
+        loadingMsg.querySelector('div').textContent = message;
+        loadingMsg.style.display = 'flex';
+    }
+}
+
+// Hide loading indicator
+export function hideLoadingIndicator() {
+    const loadingMsg = document.getElementById('loading-message') || uiElements.loadingMessage;
+    if (loadingMsg) {
+        loadingMsg.style.display = 'none';
+    }
+}
+
+// Enable multiplayer start button
+export function enableMultiplayerStartButton() {
+    const startBtn = document.getElementById('mp-start-button');
+    if (startBtn) {
+        startBtn.disabled = false;
+    }
+}
+
+// Show notification toast
+export function showNotification(message, type = "info") {
+    // Create notification element if it doesn't exist
+    let notificationContainer = document.getElementById('notification-container');
     
-    const lobbyList = document.createElement('div');
-    lobbyList.className = 'public-lobby-list';
+    if (!notificationContainer) {
+        notificationContainer = document.createElement('div');
+        notificationContainer.id = 'notification-container';
+        notificationContainer.style.position = 'fixed';
+        notificationContainer.style.top = '20px';
+        notificationContainer.style.right = '20px';
+        notificationContainer.style.zIndex = '1000';
+        document.body.appendChild(notificationContainer);
+    }
     
-    lobbies.forEach(lobby => {
-        const lobbyItem = document.createElement('div');
-        lobbyItem.className = 'public-lobby-item';
-        
-        const hostInfo = document.createElement('div');
-        hostInfo.className = 'host-info';
-        
-        const hostAvatar = document.createElement('img');
-        hostAvatar.src = lobby.hostAvatar || 'https://via.placeholder.com/32';
-        hostAvatar.className = 'host-avatar';
-        
-        const hostName = document.createElement('span');
-        hostName.textContent = lobby.hostName || 'Unknown Host';
-        
-        const playerCount = document.createElement('span');
-        playerCount.className = 'player-count';
-        playerCount.textContent = `Players: ${lobby.playerCount || 1}`;
-        
-        const joinButton = document.createElement('button');
-        joinButton.className = 'button primary-action small';
-        joinButton.textContent = 'Join';
-        joinButton.onclick = async () => {
-            document.body.removeChild(modal);
-            const success = await joinLobby(lobby.hostId);
-            if (!success) {
-                alert("Failed to join lobby. It may no longer be available.");
+    const notification = document.createElement('div');
+    notification.className = `notification ${type}`;
+    notification.textContent = message;
+    
+    // Style the notification
+    notification.style.backgroundColor = type === 'error' ? 'rgba(255, 68, 68, 0.9)' : 
+                                        type === 'success' ? 'rgba(68, 255, 136, 0.9)' :
+                                        type === 'warning' ? 'rgba(255, 204, 0, 0.9)' : 
+                                        'rgba(0, 234, 255, 0.9)';
+    notification.style.color = '#fff';
+    notification.style.padding = '12px 20px';
+    notification.style.borderRadius = '5px';
+    notification.style.marginBottom = '10px';
+    notification.style.boxShadow = '0 3px 10px rgba(0, 0, 0, 0.2)';
+    notification.style.transition = 'all 0.3s ease';
+    notification.style.animation = 'fade-in 0.3s, fade-out 0.3s 2.7s';
+    
+    // Add to container
+    notificationContainer.appendChild(notification);
+    
+    // Remove after 3 seconds
+    setTimeout(() => {
+        notification.style.opacity = '0';
+        setTimeout(() => {
+            if (notification.parentNode) {
+                notification.parentNode.removeChild(notification);
             }
-        };
+        }, 300);
+    }, 3000);
+}
+
+// Show multiplayer display during gameplay
+export function showMultiplayerDisplay() {
+    const mpDisplay = document.getElementById('multiplayer-display');
+    if (mpDisplay) {
+        mpDisplay.style.display = 'block';
+    }
+}
+
+// Hide multiplayer display
+export function hideMultiplayerDisplay() {
+    const mpDisplay = document.getElementById('multiplayer-display');
+    if (mpDisplay) {
+        mpDisplay.style.display = 'none';
+    }
+}
+
+// Update multiplayer display with player data
+export function updateMultiplayerDisplay(presence) {
+    const mpDisplay = document.getElementById('multiplayer-display');
+    const playersList = document.getElementById('mp-players-list');
+    const playerCount = document.getElementById('player-count');
+    
+    if (!mpDisplay || !playersList || !playerCount) return;
+    
+    // Update player count
+    const activePlayers = Object.values(presence).filter(p => !p.isSpectator).length;
+    const spectators = Object.values(presence).filter(p => p.isSpectator).length;
+    playerCount.textContent = `Players: ${activePlayers}${spectators > 0 ? ` (${spectators} spectators)` : ''}`;
+    
+    // Clear and rebuild players list
+    playersList.innerHTML = '';
+    
+    Object.entries(mpState.room.peers).forEach(([clientId, peerInfo]) => {
+        const playerData = presence[clientId] || {};
+        if (playerData.isSpectator) return; // Skip spectators in the gameplay UI
         
-        hostInfo.appendChild(hostAvatar);
-        hostInfo.appendChild(hostName);
+        const playerItem = document.createElement('li');
+        playerItem.className = 'mp-player-item';
+        playerItem.dataset.clientId = clientId;
         
-        lobbyItem.appendChild(hostInfo);
-        lobbyItem.appendChild(playerCount);
-        lobbyItem.appendChild(joinButton);
+        // Create avatar
+        const avatarDiv = document.createElement('div');
+        avatarDiv.className = 'mp-player-avatar';
+        if (peerInfo.avatarUrl) {
+            const avatarImg = document.createElement('img');
+            avatarImg.src = peerInfo.avatarUrl;
+            avatarImg.alt = peerInfo.username || 'Player';
+            avatarDiv.appendChild(avatarImg);
+        }
         
-        lobbyList.appendChild(lobbyItem);
+        // Create player info
+        const infoDiv = document.createElement('div');
+        infoDiv.className = 'mp-player-info';
+        
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'mp-player-name';
+        const isHost = playerData.isHost || false;
+        const isSelf = clientId === mpState.room.clientId;
+        nameSpan.textContent = `${peerInfo.username || 'Player'}${isSelf ? ' (You)' : ''}${isHost ? ' [Host]' : ''}`;
+        
+        // Health bar
+        const healthDiv = document.createElement('div');
+        healthDiv.className = 'mp-player-health';
+        
+        const healthBar = document.createElement('div');
+        healthBar.className = 'mp-player-health-bar';
+        const healthPercent = Math.max(0, Math.min(100, ((playerData.health || 0) / state.maxHealth) * 100));
+        healthBar.style.width = `${healthPercent}%`;
+        
+        // If player is dead, show dead status
+        if (playerData.dead) {
+            healthBar.style.backgroundColor = 'var(--danger-color)';
+            
+            const deadSpan = document.createElement('span');
+            deadSpan.className = 'mp-spectator';
+            deadSpan.textContent = '(Dead)';
+            infoDiv.appendChild(deadSpan);
+        }
+        
+        healthDiv.appendChild(healthBar);
+        infoDiv.appendChild(nameSpan);
+        infoDiv.appendChild(healthDiv);
+        
+        // Build player item
+        playerItem.appendChild(avatarDiv);
+        playerItem.appendChild(infoDiv);
+        
+        playersList.appendChild(playerItem);
+    });
+}
+
+// Update a player's death status in the UI
+export function updatePlayerDeathStatus(clientId) {
+    const playerItem = document.querySelector(`.mp-player-item[data-clientId="${clientId}"]`);
+    if (!playerItem) return;
+    
+    const healthBar = playerItem.querySelector('.mp-player-health-bar');
+    if (healthBar) {
+        healthBar.style.width = '0%';
+        healthBar.style.backgroundColor = 'var(--danger-color)';
+    }
+    
+    const infoDiv = playerItem.querySelector('.mp-player-info');
+    if (infoDiv && !infoDiv.querySelector('.mp-spectator')) {
+        const deadSpan = document.createElement('span');
+        deadSpan.className = 'mp-spectator';
+        deadSpan.textContent = '(Dead)';
+        infoDiv.appendChild(deadSpan);
+    }
+}
+
+// Set up multiplayer event listeners
+export function setupMultiplayerEventListeners() {
+    // Mode switching
+    document.getElementById('singleplayer-mode-btn').addEventListener('click', () => {
+        switchGameMode('singleplayer');
     });
     
-    const noLobbiesMessage = document.createElement('p');
-    noLobbiesMessage.className = 'no-lobbies-message';
-    noLobbiesMessage.textContent = 'No public lobbies available.';
-    noLobbiesMessage.style.display = lobbies.length ? 'none' : 'block';
+    document.getElementById('multiplayer-mode-btn').addEventListener('click', () => {
+        switchGameMode('multiplayer');
+    });
     
-    modalContent.appendChild(closeBtn);
-    modalContent.appendChild(title);
-    modalContent.appendChild(lobbyList);
-    modalContent.appendChild(noLobbiesMessage);
-    modal.appendChild(modalContent);
+    // Create lobby
+    document.getElementById('create-lobby-btn').addEventListener('click', async () => {
+        const success = await createLobby();
+        if (!success) {
+            showNotification("Failed to create lobby", "error");
+        }
+    });
     
-    document.body.appendChild(modal);
+    // Join lobby button
+    document.getElementById('join-lobby-btn').addEventListener('click', () => {
+        showJoinLobbyForm();
+    });
+    
+    // Cancel join
+    document.getElementById('cancel-join-btn').addEventListener('click', () => {
+        hideJoinLobbyForm();
+    });
+    
+    // Connect to lobby
+    document.getElementById('connect-to-lobby-btn').addEventListener('click', async () => {
+        const lobbyId = document.getElementById('lobby-id-input').value.trim();
+        if (!lobbyId) {
+            showNotification("Please enter a valid Lobby ID", "warning");
+            return;
+        }
+        
+        const success = await joinLobby(lobbyId);
+        if (!success) {
+            showNotification("Failed to join lobby. Check the Lobby ID", "error");
+        }
+    });
+    
+    // Leave lobby
+    document.getElementById('leave-lobby-btn').addEventListener('click', () => {
+        leaveLobby();
+    });
+    
+    // Ready button
+    document.getElementById('ready-button').addEventListener('click', () => {
+        toggleReady();
+    });
+    
+    // Multiplayer audio upload
+    document.getElementById('mp-audio-upload').addEventListener('change', (event) => {
+        const file = event.target.files[0];
+        if (file) {
+            uploadMultiplayerAudio(file);
+        }
+    });
+    
+    // Start multiplayer game
+    document.getElementById('mp-start-button').addEventListener('click', async () => {
+        const success = await startMultiplayerGame();
+        if (!success) {
+            showNotification("Failed to start game", "error");
+        }
+    });
+    
+    // Settings button
+    document.getElementById('mp-settings-button').addEventListener('click', () => {
+        const settingsSection = document.getElementById('game-settings');
+        if (settingsSection.style.display === 'none') {
+            settingsSection.style.display = 'flex';
+            document.getElementById('mp-settings-button').textContent = 'Hide Settings';
+        } else {
+            settingsSection.style.display = 'none';
+            document.getElementById('mp-settings-button').textContent = 'Game Settings';
+        }
+    });
+    
+    // Chat input
+    document.getElementById('send-chat-btn').addEventListener('click', () => {
+        const chatInput = document.getElementById('chat-input');
+        if (chatInput.value.trim()) {
+            sendChatMessage(chatInput.value);
+            chatInput.value = '';
+        }
+    });
+    
+    document.getElementById('chat-input').addEventListener('keypress', (event) => {
+        if (event.key === 'Enter') {
+            const chatInput = document.getElementById('chat-input');
+            if (chatInput.value.trim()) {
+                sendChatMessage(chatInput.value);
+                chatInput.value = '';
+            }
+        }
+    });
 }

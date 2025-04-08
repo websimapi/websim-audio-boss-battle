@@ -97,54 +97,111 @@ const bulletFragmentShader = `
 
 // --- Bullet Spawning ---
 export function spawnBullet(spawnConfig) {
-    const { boss, player, scene, difficultyFactor, settings, isMultiplayer } = state;
-    const { overallIntensity: intensity, bass, lowMid, highMid, treble, average } = state.audioData;
+    const { boss, player, scene, difficultyFactor, settings } = state;
+    const { overallIntensity: intensity, bass, lowMid, highMid, treble, average } = state.audioData; // Use state audio data
 
     if (!boss || !boss.geometry.boundingSphere) {
          console.warn("Cannot spawn bullet: Boss or its geometry not ready.");
         return;
     }
 
-    // ... existing code ...
+    const densitySpawnMultiplier = settings.bulletDensity;
+    const difficultyMultiplier = 1.0 + difficultyFactor * 1.2; // General difficulty influence
+
+    // --- Calculate Bullet Size ---
+    const sizeDifficultyBonus = difficultyFactor * BULLET_SIZE_DIFFICULTY_BONUS;
+    const minBulletSize = (BULLET_SIZE_MIN_BASE + sizeDifficultyBonus) * densitySpawnMultiplier;
+    const maxBulletSize = (BULLET_SIZE_MAX_BASE + sizeDifficultyBonus * 1.5) * densitySpawnMultiplier;
+    const bulletSize = THREE.MathUtils.lerp(minBulletSize, maxBulletSize,
+        bass * 0.4 + lowMid * 0.4 + intensity * 0.2 // Weighted size based on audio
+    );
+
+    // --- Calculate Bullet Color ---
+    const hueVariance = 0.18;
+    const hue = 0.0 + (treble - bass) * hueVariance; // Shift hue based on treble/bass balance
+    const saturation = 0.75 + (lowMid + highMid) * 0.25;
+    const lightness = 0.5 + average * 0.15 + intensity * 0.1;
+    const bulletColor = new THREE.Color().setHSL(
+        (hue + 1.0) % 1.0, // Ensure hue wraps around
+        Math.min(1.0, saturation),
+        Math.min(1.0, lightness)
+    );
+
+    // --- Create Geometry and Material ---
+    const bulletGeometry = new THREE.CircleGeometry(bulletSize, 16); // Use calculated size
+    const bulletMaterial = new THREE.ShaderMaterial({
+        uniforms: {
+            u_color: { value: bulletColor },
+            u_time: { value: performance.now() / 1000 }, // Initial time
+            u_intensity: { value: intensity },
+            u_bass: { value: bass },
+            u_treble: { value: treble }
+        },
+        vertexShader: bulletVertexShader,
+        fragmentShader: bulletFragmentShader,
+        transparent: true,
+        side: THREE.DoubleSide // Render both sides if needed (e.g., for rotation)
+    });
+
+    const bullet = new THREE.Mesh(bulletGeometry, bulletMaterial);
+
+    // --- Calculate Position ---
+    bullet.position.copy(boss.position);
+    const scaledOffsetY = (spawnConfig.offsetY !== undefined ? spawnConfig.offsetY : (-boss.geometry.boundingSphere.radius * 0.9)) * boss.scale.y;
+    const scaledOffsetX = (spawnConfig.offsetX || 0) * boss.scale.x;
+    bullet.position.x += scaledOffsetX;
+    bullet.position.y += scaledOffsetY;
 
     // --- Calculate Direction ---
     let direction;
-    let targetPlayer = player;
-    
-    // In multiplayer, alternate between targeting players
-    if (isMultiplayer) {
-        const multiplayerTarget = getMultiplayerTarget();
-        if (multiplayerTarget && spawnConfig.targetPlayer) {
-            // Target another player
-            direction = new THREE.Vector3().subVectors(multiplayerTarget.position, new THREE.Vector3(0, 0, 0));
-            state.bulletsCreated = (state.bulletsCreated || 0) + 1; // Track for alternating
-        } else if (player) {
-            // Target this player
-            direction = new THREE.Vector3().subVectors(player.position, new THREE.Vector3(0, 0, 0));
-            state.bulletsCreated = (state.bulletsCreated || 0) + 1; // Track for alternating
+    if (spawnConfig.targetPlayer && player) {
+        direction = new THREE.Vector3().subVectors(player.position, bullet.position);
+        if (direction.lengthSq() > 0.001) { // Avoid normalizing zero vector
+            direction.normalize();
+            // Apply inaccuracy based on audio, difficulty, and randomness
+            const inaccuracyFactor = (intensity * 0.6 + treble * 0.4) * Math.pow(difficultyFactor, 1.3) * (Math.PI / 9);
+            const inaccuracyAngle = (seededRandom() - 0.5) * inaccuracyFactor; // USE SEEDED RANDOM
+            direction.applyAxisAngle(new THREE.Vector3(0, 0, 1), inaccuracyAngle);
         } else {
-            // Default direction if no valid target
-            direction = spawnConfig.direction ? spawnConfig.direction.clone().normalize() : new THREE.Vector3(0, -1, 0);
+            direction = new THREE.Vector3(0, -1, 0); // Default downwards if player is exactly at spawn
         }
-    } else if (spawnConfig.targetPlayer && player) {
-        direction = new THREE.Vector3().subVectors(player.position, new THREE.Vector3(0, 0, 0));
     } else {
         // Use provided direction or default downwards
         direction = spawnConfig.direction ? spawnConfig.direction.clone().normalize() : new THREE.Vector3(0, -1, 0);
     }
-    
-    if (direction.lengthSq() > 0.001) { // Avoid normalizing zero vector
-        direction.normalize();
-        // Apply inaccuracy based on audio, difficulty, and randomness
-        const inaccuracyFactor = (intensity * 0.6 + treble * 0.4) * Math.pow(difficultyFactor, 1.3) * (Math.PI / 9);
-        const inaccuracyAngle = (seededRandom() - 0.5) * inaccuracyFactor;
-        direction.applyAxisAngle(new THREE.Vector3(0, 0, 1), inaccuracyAngle);
-    } else {
-        direction = new THREE.Vector3(0, -1, 0); // Default downwards if direction is invalid
+
+    // Apply spread if specified
+    if (spawnConfig.spread) {
+        // Reduce spread slightly with difficulty
+        const spreadFactor = Math.max(0.3, 1.0 - difficultyFactor * 0.3);
+        // Modulate spread by audio and randomness
+        const spreadAngle = (seededRandom() - 0.5) * spawnConfig.spread * spreadFactor * (1 + intensity * 0.3 + highMid * 0.3); // USE SEEDED RANDOM
+        direction.applyAxisAngle(new THREE.Vector3(0, 0, 1), spreadAngle);
+    }
+    // Apply fixed angle offset if specified
+    if (spawnConfig.angleOffset) {
+        direction.applyAxisAngle(new THREE.Vector3(0, 0, 1), spawnConfig.angleOffset);
     }
 
-    // ... existing code ...
+    // --- Calculate Speed ---
+    const speedVariation = intensity * BULLET_SPEED_INTENSITY_FACTOR + highMid * BULLET_SPEED_HIGHMID_FACTOR;
+    const difficultySpeedBonus = difficultyFactor * BULLET_SPEED_DIFFICULTY_FACTOR;
+    // Adjust speed slightly based on density setting
+    const densitySpeedFactor = 1.0 + (settings.bulletDensity - 1.0) * BULLET_SPEED_DENSITY_FACTOR;
+    const finalSpeed = (BULLET_BASE_SPEED + speedVariation + difficultySpeedBonus + (spawnConfig.speedBonus || 0)) * densitySpeedFactor;
+
+    // --- Store Data and Add to Scene ---
+    bullet.userData = {
+        velocity: direction.multiplyScalar(finalSpeed),
+        spawnTime: performance.now(),
+        damage: 5 + Math.floor(intensity * 5 + bass * 5 + lowMid * 3) + Math.floor(difficultyFactor * 4),
+        radius: bulletSize // Store radius for collision
+    };
+
+    state.bullets.push(bullet); // Add to the global bullets array in state
+    scene.add(bullet);
 }
+
 
 // --- Bullet Updating and Pattern Logic ---
 export function updateBullets(deltaTime, elapsedTime) {
@@ -514,12 +571,11 @@ function executeBulletPattern(patternName, elapsedTime) {
 
 // --- Bullet Collision Check ---
 export function checkBulletCollisions() {
-    const { player, playerHealth, bullets, replayMode, isMultiplayer } = state;
-    
-    // Skip collision checks in replay mode or if player is dead/not visible
+    const { player, playerHealth, bullets, replayMode } = state;
+    // Skip collision checks entirely in replay mode
     if (replayMode || !player || !player.visible || playerHealth <= 0) return 0;
 
-    const playerRadius = state.settings.PLAYER_RADIUS ?? 0.15;
+    const playerRadius = state.settings.PLAYER_RADIUS ?? 0.15; // Use configured radius
     const playerCenter = player.position;
 
     for (let i = bullets.length - 1; i >= 0; i--) {
@@ -528,48 +584,29 @@ export function checkBulletCollisions() {
         const bulletRadius = (bullet.userData && typeof bullet.userData.radius === 'number') ? bullet.userData.radius : 0.1;
         const bulletCenter = bullet.position;
 
-        // In multiplayer mode, check collisions differently
-        if (isMultiplayer) {
-            const collision = checkMultiplayerBulletCollisions(bullet);
-            if (collision) {
-                // Clean up bullet
-                if (bullet.material.uniforms) {
-                    Object.values(bullet.material.uniforms).forEach(uniform => {
-                        if (uniform.value && typeof uniform.value.dispose === 'function') {
-                            uniform.value.dispose();
-                        }
-                    });
-                }
-                if (bullet.parent) state.scene.remove(bullet);
-                if (bullet.geometry) bullet.geometry.dispose();
-                if (bullet.material) bullet.material.dispose();
-                bullets.splice(i, 1);
-            }
-            continue;
-        }
-
-        // Single player collision logic
         const distanceSq = playerCenter.distanceToSquared(bulletCenter);
         const radiiSumSq = Math.pow(playerRadius + bulletRadius, 2);
 
         if (distanceSq <= radiiSumSq) {
             // Collision detected!
-            const damage = (bullet.userData && typeof bullet.userData.damage === 'number') ? bullet.userData.damage : 5;
+            const damage = (bullet.userData && typeof bullet.userData.damage === 'number') ? bullet.userData.damage : 5; // Get damage
+            // applyDamage is handled in game.js to modify state
+            // hitDetected = true; // Not needed as we return damage immediately
 
             // Clean up the collided bullet
-            if (bullet.material.uniforms) {
-                Object.values(bullet.material.uniforms).forEach(uniform => {
-                    if (uniform.value && typeof uniform.value.dispose === 'function') {
-                        uniform.value.dispose();
-                    }
-                });
-            }
+             if (bullet.material.uniforms) {
+                 Object.values(bullet.material.uniforms).forEach(uniform => {
+                     if (uniform.value && typeof uniform.value.dispose === 'function') {
+                         uniform.value.dispose();
+                     }
+                 });
+             }
             if (bullet.parent) state.scene.remove(bullet);
             if (bullet.geometry) bullet.geometry.dispose();
             if (bullet.material) bullet.material.dispose();
-            bullets.splice(i, 1);
+            bullets.splice(i, 1); // Remove from state array
 
-            return damage; // Return damage amount for the first hit detected
+             return damage; // Return damage amount for the first hit detected
         }
     }
     return 0; // No collision detected this frame
