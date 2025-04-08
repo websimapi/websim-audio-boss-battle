@@ -912,7 +912,12 @@ export function checkHostCanStart() {
 
     // Condition 2: At least one pattern selected (check match state settings)
     const enabledPatterns = matchData.settings?.enabledPatterns || [];
-    const patternsValid = enabledPatterns.length > 0;
+    let patternsValid = enabledPatterns.length > 0;
+    if (!patternsValid && state.isHost && uiElements.mpPatternListElement) {
+        const checkboxes = uiElements.mpPatternListElement.querySelectorAll('input[type="checkbox"]:checked');
+        patternsValid = checkboxes.length > 0;
+    }
+    
     if (!patternsValid) {
         enableStartMatchButton(false, "Select at least one pattern");
         return false;
@@ -1153,7 +1158,6 @@ export function populatePatternList(isMp) {
         } else {
              label.style.cursor = 'pointer';
              li.style.cursor = 'pointer'; // Allow clicking LI to toggle checkbox
-             li.style.opacity = '1';
              li.addEventListener('click', (e) => {
                 // Prevent double toggle if clicking label/checkbox directly
                 if (e.target !== checkbox && e.target !== label) {
@@ -1187,8 +1191,18 @@ export function validatePatternSelection(isMp) {
         
         // If no patterns in match settings but there are selected in UI (for host), count those
         if (enabledCount === 0 && state.isHost && uiElements.mpPatternListElement) {
-            const checkboxes = uiElements.mpPatternListElement.querySelectorAll('input[type="checkbox"]:checked') || [];
+            const checkboxes = uiElements.mpPatternListElement.querySelectorAll('input[type="checkbox"]:checked');
             enabledCount = checkboxes.length;
+            
+            // If host has selected patterns in UI but they're not in room state yet,
+            // trigger an update to sync the room state with UI selections
+            if (enabledCount > 0 && state.room && state.currentMatchId) {
+                const enabledNames = Array.from(checkboxes).map(cb => cb.dataset.patternName);
+                window.dispatchEvent(new CustomEvent('ui-setting-changed', {
+                    detail: { setting: 'enabledPatterns', value: enabledNames }
+                }));
+                console.log("Auto-syncing host pattern selections to room state:", enabledNames);
+            }
         }
     } else {
         // SP: Check global config state (updated directly by UI)
