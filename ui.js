@@ -911,7 +911,8 @@ export function checkHostCanStart() {
     }
 
     // Condition 2: At least one pattern selected (check match state settings)
-    const patternsValid = validatePatternSelection(true); // Use validation function
+    const enabledPatterns = matchData.settings?.enabledPatterns || [];
+    const patternsValid = enabledPatterns.length > 0;
     if (!patternsValid) {
         enableStartMatchButton(false, "Select at least one pattern");
         return false;
@@ -1185,8 +1186,8 @@ export function validatePatternSelection(isMp) {
         enabledCount = currentMatchSettings?.enabledPatterns?.length ?? 0;
         
         // If no patterns in match settings but there are selected in UI (for host), count those
-        if (enabledCount === 0 && state.isHost) {
-            const checkboxes = uiElements.mpPatternListElement?.querySelectorAll('input[type="checkbox"]:checked') || [];
+        if (enabledCount === 0 && state.isHost && uiElements.mpPatternListElement) {
+            const checkboxes = uiElements.mpPatternListElement.querySelectorAll('input[type="checkbox"]:checked') || [];
             enabledCount = checkboxes.length;
         }
     } else {
