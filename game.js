@@ -7,7 +7,6 @@ import * as BULLET from './bullet.js';
 import * as AUDIO from './audio.js';
 import * as UI from './ui.js';
 import * as UTILS from './utils.js';
-import { multiplayerState, updatePlayerPosition } from './multiplayer.js';
 
 // --- Game State Object ---
 // Centralized state management
@@ -72,10 +71,6 @@ export const state = {
     replayData: [],         // Array to store {t, x, y, health} player state
     replayIndex: 0,         // Current index being read in replayData
     gameSeed: 0,            // Seed used for the last/current game run
-
-    // Multiplayer State
-    multiplayerState: null, // Reference to multiplayerState
-    multiplayerSpectating: false, // Whether we're spectating a multiplayer game
 };
 
 // Store original camera position for shake reset
@@ -85,12 +80,6 @@ export const originalCameraPos = new THREE.Vector3();
 function init() {
     console.log("Initializing game...");
     UI.cacheUIElements(); // Get references to all UI elements
-
-    // Initialize multiplayer
-    import('./multiplayer.js').then(module => {
-        module.initMultiplayer();
-        state.multiplayerState = module.multiplayerState;
-    });
 
     // Basic Scene Setup
     state.scene = new THREE.Scene();
@@ -216,27 +205,6 @@ function gameLoop(timestamp) {
             // No replay data, set to max health? Or should this not happen?
             state.playerHealth = state.maxHealth;
         }
-    } else if (state.multiplayerSpectating) {
-        // For multiplayer spectating, get player position from presence data
-        if (multiplayerState.room) {
-            // Find the host's presence data (or first non-spectating player)
-            const hostId = multiplayerState.hostId;
-            const hostData = multiplayerState.room.presence[hostId];
-            
-            if (hostData && hostData.playerPosition) {
-                // Update player position from host data
-                if (state.player) {
-                    state.player.position.x = hostData.playerPosition.x;
-                    state.player.position.y = hostData.playerPosition.y;
-                }
-                
-                // Update player health from host data
-                if (typeof hostData.playerHealth === 'number') {
-                    state.playerHealth = hostData.playerHealth;
-                    state.playerHealth = Math.min(state.playerHealth, state.maxHealth);
-                }
-            }
-        }
     } else {
         // Record Player State (if not in replay mode and player exists)
         if (state.player) {
@@ -246,17 +214,7 @@ function gameLoop(timestamp) {
                 y: state.player.position.y,
                 health: state.playerHealth // Record health along with position
             });
-            
-            // If in multiplayer, update player position
-            if (multiplayerState.room) {
-                updatePlayerPosition(
-                    state.player.position.x,
-                    state.player.position.y,
-                    state.playerHealth
-                );
-            }
         }
-        
         // Handle regeneration only in normal mode
         PLAYER.handleRegeneration(currentTime);
 
@@ -312,8 +270,7 @@ export function startGame() {
         UI.showOverlay("Audio not loaded. Please upload a file.");
         return;
     }
-    
-    // Double-check audio context (might be needed if setup failed silently)
+     // Double-check audio context (might be needed if setup failed silently)
     if (!state.audioContext || !state.source || !state.analyser) {
          console.warn("Audio context not ready, attempting setup again...");
          const setupSuccess = AUDIO.setupAudioContext(audioPlayer, UI.uiElements.startButton, UI.uiElements.overlayMessage);
@@ -422,8 +379,7 @@ function proceedWithStart() {
 export function stopGame(reason = "Game Over") {
     console.log(`Stopping game: ${reason}`);
     const wasRunning = state.gameRunning;
-    const wasReplay = state.replayMode;
-    const wasMultiplayerSpectating = state.multiplayerSpectating;
+    const wasReplay = state.replayMode; // Remember if it was a replay
 
     if (!wasRunning && state.animationFrameId === null) {
         console.log("stopGame called but game already stopped.");
@@ -432,7 +388,6 @@ export function stopGame(reason = "Game Over") {
 
     state.gameRunning = false; // Set flag to stop the loop
     state.replayMode = false; // Always turn off replay mode when stopping
-    state.multiplayerSpectating = false; // Turn off spectating mode
 
     // Stop the animation loop
     if (state.animationFrameId) {
@@ -481,14 +436,6 @@ export function stopGame(reason = "Game Over") {
     UI.updateHealthVisuals(); // Reset vignette based on current (likely 0) health
     // Full game state reset happens in resetGameState() before next start
     console.log("Game stopped.");
-    
-    // Update multiplayer presence if in a multiplayer game
-    if (multiplayerState.room) {
-        multiplayerState.room.updatePresence({
-            dead: state.playerHealth <= 0,
-            playerHealth: state.playerHealth
-        });
-    }
 }
 
 export function resetGameState() {
@@ -614,7 +561,7 @@ function checkCollisions() {
 // Centralized damage application to modify state
 export function applyDamage(amount, source) {
     // Ignore damage during replay or if already dead
-    if (state.replayMode || state.multiplayerSpectating || !state.player || state.playerHealth <= 0) return;
+    if (state.replayMode || !state.player || state.playerHealth <= 0) return;
 
     state.playerHealth -= amount;
     state.playerHealth = Math.max(0, state.playerHealth); // Clamp health at 0
@@ -631,28 +578,12 @@ export function applyDamage(amount, source) {
     UTILS.shakeCamera(shakeIntensity, shakeDuration);
 
     // Game over check is now handled reliably in the main game loop
-    
-    // Update multiplayer presence if applicable
-    if (multiplayerState.room) {
-        multiplayerState.room.updatePresence({
-            playerHealth: state.playerHealth,
-            dead: state.playerHealth <= 0
-        });
-        
-        // Broadcast hit event for effects
-        multiplayerState.room.send({
-            type: "playerHit",
-            source: source,
-            damage: amount,
-            health: state.playerHealth
-        });
-    }
 }
 
 // --- Event Handlers ---
 function handleKeyDown(event) {
     // Ignore keyboard input during replay
-    if (state.replayMode || state.multiplayerSpectating) return;
+    if (state.replayMode) return;
     if (state.settings.controlScheme === 'wasd') {
         state.keys[event.key.toLowerCase()] = true;
     }
@@ -660,7 +591,7 @@ function handleKeyDown(event) {
 
 function handleKeyUp(event) {
      // Ignore keyboard input during replay
-     if (state.replayMode || state.multiplayerSpectating) return;
+     if (state.replayMode) return;
      if (state.settings.controlScheme === 'wasd') {
         state.keys[event.key.toLowerCase()] = false;
     }
@@ -668,7 +599,7 @@ function handleKeyUp(event) {
 
 function handleMouseMove(event) {
     // Ignore mouse input during replay
-    if (state.replayMode || state.multiplayerSpectating) return;
+    if (state.replayMode) return;
     if (state.settings.controlScheme === 'mouse' && state.gameRunning && state.camera && state.player) {
         const rect = UI.uiElements.gameContainer.getBoundingClientRect();
         // Avoid calculations if rect is invalid
@@ -705,7 +636,7 @@ function handleMouseMove(event) {
 
 function handleMouseLeave() {
     // Ignore mouse input during replay
-    if (state.replayMode || state.multiplayerSpectating) return;
+    if (state.replayMode) return;
     // Temporarily commented out to test if this interferes with lerp movement
     /*
      if (state.settings.controlScheme === 'mouse' && state.player) {

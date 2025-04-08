@@ -1,817 +1,311 @@
-// Multiplayer Game Management
-
-import { state, startGame, stopGame, resetGameState } from './game.js';
+import { state, startGame, stopGame, resetGameState, applyDamage } from './game.js';
 import * as UI from './ui.js';
-import { setupAudioContext } from './audio.js';
-import { setSeed } from './utils.js';
+import * as PLAYER from './player.js';
+import * as BOSS from './boss.js';
+import * as AUDIO from './audio.js';
+import { seededRandom, setSeed } from './utils.js';
 
-// Multiplayer state management
-export const multiplayerState = {
-    room: null,             // WebsimSocket instance
-    isHost: false,          // Whether the current client is the host
-    isReady: false,         // Whether the current client is ready
-    isSpectating: false,    // Whether the current client is spectating
-    roomId: null,           // Current room ID
-    gameInProgress: false,  // Whether a game is currently in progress
-    hostId: null,           // ID of the host client
-    audioLoaded: false,     // Whether the host's audio is loaded
-    audioUrl: null,         // URL for the audio file
-    hostSettings: null,     // Game settings from the host
-    hostPatterns: null,     // Enabled bullet patterns from the host
-    hostStartTime: 0,       // When the host started the game (server time)
-    localStartDelay: 0,     // Delay between receiving the start signal and starting locally
-};
+const HOST_STATE_UPDATE_INTERVAL = 100; // ms - How often host sends authoritative state
+const CLIENT_POSITION_UPDATE_INTERVAL = 50; // ms - How often clients send position
+const AUDIO_SYNC_INTERVAL = 1000; // ms - How often host sends audio time
 
-let uiElements = {};
+let lastPositionUpdateTime = 0;
+let lastHostStateUpdateTime = 0;
+let lastAudioSyncTime = 0;
 
-// Initialize multiplayer components and UI
-export function initMultiplayer() {
-    cacheMultiplayerUIElements();
-    setupMultiplayerEventListeners();
-}
+export async function initializeWebsim() {
+    state.room = new WebsimSocket();
+    console.log("Initializing Websim...");
 
-// Cache all the multiplayer UI elements
-function cacheMultiplayerUIElements() {
-    uiElements = {
-        multiplayerButton: document.getElementById('multiplayer-button'),
-        multiplayerOverlay: document.getElementById('multiplayer-overlay'),
-        createRoomButton: document.getElementById('create-room-button'),
-        joinRoomButton: document.getElementById('join-room-button'),
-        joinRoomId: document.getElementById('join-room-id'),
-        readyButton: document.getElementById('ready-button'),
-        leaveRoomButton: document.getElementById('leave-room-button'),
-        backToMainButton: document.getElementById('back-to-main-button'),
-        roomIdDisplay: document.getElementById('room-id').querySelector('span'),
-        playerCountDisplay: document.getElementById('player-count').querySelector('span'),
-        lobbyPlayersList: document.getElementById('lobby-players-list'),
-        lobbyStatus: document.getElementById('lobby-status'),
-        connectedPlayers: document.getElementById('connected-players'),
-        playersList: document.getElementById('players-list')
-    };
-}
+    state.room.onmessage = handleWebsimEvent;
 
-// Set up event listeners for multiplayer controls
-function setupMultiplayerEventListeners() {
-    uiElements.multiplayerButton?.addEventListener('click', () => showMultiplayerOverlay());
-    uiElements.createRoomButton?.addEventListener('click', createRoom);
-    uiElements.joinRoomButton?.addEventListener('click', () => {
-        const roomId = uiElements.joinRoomId?.value.trim();
-        if (roomId) joinRoom(roomId);
+    await state.room.initialize();
+    console.log("Websim initialized. Client ID:", state.room.clientId);
+    console.log("Initial Peers:", state.room.peers);
+    console.log("Initial Room State:", state.room.roomState);
+    console.log("Initial Presence:", state.room.presence);
+
+    // --- Set Initial Presence ---
+    // Determine initial state (spectator if game in progress)
+    const initialGameState = state.room.roomState?.gameState || 'lobby';
+    const isSpectator = initialGameState === 'playing' || initialGameState === 'gameover'; // Join as spectator if game is on or just ended
+
+    state.room.updatePresence({
+        x: state.player?.position.x ?? 0,
+        y: state.player?.position.y ?? 0,
+        health: state.settings.startHealth,
+        maxHealth: state.settings.startHealth, // Include maxHealth for UI
+        isDead: false,
+        isReady: false,
+        isPlaying: !isSpectator, // Play if joining lobby
+        isSpectating: isSpectator,
+        username: state.room.peers[state.room.clientId]?.username || 'Player',
+        avatarUrl: state.room.peers[state.room.clientId]?.avatarUrl || '',
     });
-    uiElements.readyButton?.addEventListener('click', toggleReady);
-    uiElements.leaveRoomButton?.addEventListener('click', leaveRoom);
-    uiElements.backToMainButton?.addEventListener('click', hideMultiplayerOverlay);
-}
+    console.log("Initial presence sent.");
 
-// Show the multiplayer lobby overlay
-export function showMultiplayerOverlay() {
-    if (uiElements.multiplayerOverlay) {
-        uiElements.multiplayerOverlay.style.display = 'flex';
-    }
-    if (UI.uiElements.overlay) {
-        UI.uiElements.overlay.style.display = 'none';
-    }
-    updateLobbyUI();
-}
-
-// Hide the multiplayer lobby overlay
-export function hideMultiplayerOverlay() {
-    if (uiElements.multiplayerOverlay) {
-        uiElements.multiplayerOverlay.style.display = 'none';
-    }
-    if (UI.uiElements.overlay) {
-        UI.uiElements.overlay.style.display = 'flex';
-    }
-}
-
-// Create a new multiplayer room
-async function createRoom() {
-    try {
-        if (multiplayerState.room) {
-            await multiplayerState.room.disconnect();
-        }
-        
-        multiplayerState.room = new WebsimSocket();
-        await multiplayerState.room.initialize();
-        
-        multiplayerState.isHost = true;
-        multiplayerState.isReady = false;
-        multiplayerState.isSpectating = false;
-        multiplayerState.roomId = multiplayerState.room.roomId;
-        multiplayerState.gameInProgress = false;
-        multiplayerState.hostId = multiplayerState.room.clientId;
-        
-        // Initialize room state
-        await multiplayerState.room.updateRoomState({
-            gameInProgress: false,
-            hostId: multiplayerState.room.clientId,
-            audioLoaded: false,
-            audioUrl: null,
-            gameSeed: Date.now(), // Generate a random seed
-            gameSettings: null,
-            enabledPatterns: null,
-            startTime: 0
-        });
-        
-        // Initialize presence
-        await multiplayerState.room.updatePresence({
-            isHost: true,
-            isReady: false,
-            isSpectating: false,
-            playerHealth: 100,
-            playerPosition: { x: 0, y: 0 }
-        });
-        
-        // Subscribe to presence changes
-        multiplayerState.room.subscribePresence(handlePresenceUpdate);
-        
-        // Subscribe to room state changes
-        multiplayerState.room.subscribeRoomState(handleRoomStateUpdate);
-        
-        // Subscribe to presence update requests
-        multiplayerState.room.subscribePresenceUpdateRequests(handlePresenceUpdateRequest);
-        
-        // Handle messages
-        multiplayerState.room.onmessage = handleRoomMessage;
-        
-        updateLobbyUI();
-        
-        // Update status
-        setLobbyStatus(`Room created! Share the Room ID: ${multiplayerState.roomId}`);
-    } catch (error) {
-        console.error('Error creating room:', error);
-        setLobbyStatus(`Error creating room: ${error.message}`);
-    }
-}
-
-// Join an existing multiplayer room
-async function joinRoom(roomId) {
-    try {
-        if (multiplayerState.room) {
-            await multiplayerState.room.disconnect();
-        }
-        
-        multiplayerState.room = new WebsimSocket({ roomId });
-        await multiplayerState.room.initialize();
-        
-        multiplayerState.isHost = false;
-        multiplayerState.isReady = false;
-        multiplayerState.roomId = roomId;
-        
-        // Check if game is in progress to set spectating status
-        const gameInProgress = multiplayerState.room.roomState.gameInProgress;
-        multiplayerState.isSpectating = gameInProgress;
-        multiplayerState.gameInProgress = gameInProgress;
-        multiplayerState.hostId = multiplayerState.room.roomState.hostId;
-        
-        // Initialize presence
-        await multiplayerState.room.updatePresence({
-            isHost: false,
-            isReady: false,
-            isSpectating: gameInProgress,
-            playerHealth: 100,
-            playerPosition: { x: 0, y: 0 }
-        });
-        
-        // Subscribe to presence changes
-        multiplayerState.room.subscribePresence(handlePresenceUpdate);
-        
-        // Subscribe to room state changes
-        multiplayerState.room.subscribeRoomState(handleRoomStateUpdate);
-        
-        // Subscribe to presence update requests
-        multiplayerState.room.subscribePresenceUpdateRequests(handlePresenceUpdateRequest);
-        
-        // Handle messages
-        multiplayerState.room.onmessage = handleRoomMessage;
-        
-        updateLobbyUI();
-        
-        // If joining a game in progress, handle spectator mode
-        if (gameInProgress) {
-            prepareSpectatorMode();
-        }
-        
-        // Update status
-        setLobbyStatus(gameInProgress 
-            ? `Joined as a spectator. Game in progress!` 
-            : `Joined room. Waiting for host to start the game.`);
-    } catch (error) {
-        console.error('Error joining room:', error);
-        setLobbyStatus(`Error joining room: ${error.message}`);
-    }
-}
-
-// Toggle player ready status
-async function toggleReady() {
-    if (!multiplayerState.room) return;
-    
-    multiplayerState.isReady = !multiplayerState.isReady;
-    
-    await multiplayerState.room.updatePresence({
-        isReady: multiplayerState.isReady
-    });
-    
-    updateLobbyUI();
-    
-    // If host and all players are ready, start the game
-    if (multiplayerState.isHost && multiplayerState.isReady) {
-        checkAllPlayersReady();
-    }
-}
-
-// Check if all non-spectating players are ready and start the game if so
-function checkAllPlayersReady() {
-    if (!multiplayerState.isHost || !multiplayerState.room) return;
-    
-    const allReady = Object.values(multiplayerState.room.presence)
-        .filter(player => !player.isSpectating) // Only consider non-spectating players
-        .every(player => player.isReady);
-    
-    // Also check if the host has uploaded audio
-    const audioLoaded = multiplayerState.room.roomState.audioLoaded;
-    
-    if (allReady && audioLoaded) {
-        startMultiplayerGame();
-    }
-}
-
-// Leave the current room
-async function leaveRoom() {
-    if (!multiplayerState.room) return;
-    
-    try {
-        await multiplayerState.room.disconnect();
-        
-        // Reset multiplayer state
-        multiplayerState.room = null;
-        multiplayerState.isHost = false;
-        multiplayerState.isReady = false;
-        multiplayerState.isSpectating = false;
-        multiplayerState.roomId = null;
-        multiplayerState.gameInProgress = false;
-        multiplayerState.hostId = null;
-        
-        updateLobbyUI();
-        setLobbyStatus(`Left the room.`);
-        
-        // If in a game, return to main menu
-        if (state.gameRunning) {
-            stopGame("Left multiplayer room");
-        }
-        
-        // Hide in-game player list
-        hideConnectedPlayers();
-    } catch (error) {
-        console.error('Error leaving room:', error);
-    }
-}
-
-// Prepare to spectate a game in progress
-function prepareSpectatorMode() {
-    const { roomState } = multiplayerState.room;
-    
-    if (!roomState.gameInProgress) return;
-    
-    // Get host settings and seed
-    multiplayerState.hostSettings = roomState.gameSettings;
-    multiplayerState.hostPatterns = roomState.enabledPatterns;
-    multiplayerState.audioUrl = roomState.audioUrl;
-    multiplayerState.hostStartTime = roomState.startTime;
-    
-    // Load audio from the host's URL
-    if (multiplayerState.audioUrl) {
-        loadAudioFromUrl(multiplayerState.audioUrl);
-    }
-    
-    // Set game seed
-    if (roomState.gameSeed) {
-        setSeed(roomState.gameSeed);
-    }
-    
-    setLobbyStatus(`Game is in progress. Preparing to join as spectator...`);
-}
-
-// Upload and share audio with other players
-export async function uploadMultiplayerAudio(file) {
-    if (!multiplayerState.isHost || !multiplayerState.room) return;
-    
-    try {
-        // Upload to S3 (Returns the URL of the uploaded file)
-        const url = await websim.upload(file);
-        
-        // Update room state with the audio URL
-        await multiplayerState.room.updateRoomState({
-            audioUrl: url,
-            audioLoaded: true
-        });
-        
-        setLobbyStatus(`Audio uploaded and shared with the room!`);
-        
-        return url;
-    } catch (error) {
-        console.error('Error uploading audio:', error);
-        setLobbyStatus(`Error uploading audio: ${error.message}`);
-        throw error;
-    }
-}
-
-// Load audio from a URL
-function loadAudioFromUrl(url) {
-    const { audioPlayer } = UI.uiElements;
-    
-    if (!audioPlayer) return;
-    
-    // Show loading message
-    setLobbyStatus('Loading audio from host...');
-    
-    // Clean up previous audio object URL
-    if (audioPlayer.src && audioPlayer.src.startsWith('blob:')) {
-        URL.revokeObjectURL(audioPlayer.src);
-    }
-    
-    // Set the new URL
-    audioPlayer.src = url;
-    
-    // Handle errors and loading
-    audioPlayer.onerror = (e) => {
-        console.error("Error loading shared audio:", e);
-        setLobbyStatus(`Error loading shared audio. You may not be able to spectate.`);
-    };
-    
-    audioPlayer.onloadedmetadata = () => {
-        // Setup audio context
-        const audioSetupResult = setupAudioContext(audioPlayer);
-        
-        if (audioSetupResult) {
-            // Update game state with the new context details
-            state.audioContext = audioSetupResult.audioContext;
-            state.analyser = audioSetupResult.analyser;
-            state.source = audioSetupResult.source;
-            state.dataArray = audioSetupResult.dataArray;
-            
-            setLobbyStatus('Audio loaded successfully. Ready to spectate!');
-            
-            // If the game is already in progress, join as spectator
-            if (multiplayerState.gameInProgress) {
-                joinGameInProgress();
-            }
-        } else {
-            setLobbyStatus('Error initializing audio. Spectator mode may not work correctly.');
-        }
-    };
-}
-
-// Start a multiplayer game (host only)
-async function startMultiplayerGame() {
-    if (!multiplayerState.isHost || !multiplayerState.room) return;
-    
-    try {
-        // Get current settings from state
-        const gameSettings = { ...state.settings };
-        
-        // Get enabled patterns
-        const enabledPatterns = Array.from(document.querySelectorAll('#pattern-list input[type="checkbox"]:checked'))
-            .map(cb => cb.dataset.patternName);
-        
-        // Calculate server start time (now + a buffer to allow all clients to prepare)
-        const startDelay = 3000; // 3 seconds buffer
-        const serverTime = Date.now();
-        const startTime = serverTime + startDelay;
-        
-        // Update room state with game start info
-        await multiplayerState.room.updateRoomState({
-            gameInProgress: true,
-            gameSettings: gameSettings,
-            enabledPatterns: enabledPatterns,
-            startTime: startTime,
-            // Seed and audio URL should already be set
-        });
-        
-        // Broadcast start game event
-        multiplayerState.room.send({
-            type: "gameStarting",
-            startTime: startTime,
-            currentServerTime: serverTime
-        });
-        
-        multiplayerState.gameInProgress = true;
-        
-        // Update the UI
-        setLobbyStatus(`Game starting in ${startDelay/1000} seconds!`);
-        updateLobbyUI();
-        
-        // Calculate local start delay
-        multiplayerState.localStartDelay = startTime - Date.now();
-        
-        // Start the game locally after the delay
-        setTimeout(() => {
-            hideMultiplayerOverlay();
-            applyHostSettings(gameSettings, enabledPatterns);
-            startGame();
-            showConnectedPlayers();
-        }, multiplayerState.localStartDelay);
-        
-    } catch (error) {
-        console.error('Error starting multiplayer game:', error);
-        setLobbyStatus(`Error starting game: ${error.message}`);
-    }
-}
-
-// Join a game that's already in progress as a spectator
-function joinGameInProgress() {
-    if (!multiplayerState.room || !multiplayerState.gameInProgress) return;
-    
-    try {
-        const { roomState } = multiplayerState.room;
-        const currentTime = Date.now();
-        
-        // Calculate how far into the game we are
-        const gameElapsedTime = currentTime - roomState.startTime;
-        
-        if (gameElapsedTime < 0) {
-            // Game hasn't started yet, wait for it
-            setTimeout(() => joinGameInProgress(), Math.abs(gameElapsedTime) + 100);
-            setLobbyStatus(`Game starts in ${Math.abs(gameElapsedTime)/1000} seconds...`);
-            return;
-        }
-        
-        // Apply host settings
-        applyHostSettings(roomState.gameSettings, roomState.enabledPatterns);
-        
-        // Start the audio at the correct position
-        const { audioPlayer } = UI.uiElements;
-        if (audioPlayer) {
-            const secondsElapsed = gameElapsedTime / 1000;
-            audioPlayer.currentTime = secondsElapsed;
-        }
-        
-        // Hide lobby and show game
-        hideMultiplayerOverlay();
-        showConnectedPlayers();
-        
-        // Start the game in spectator mode
-        state.multiplayerSpectating = true;
-        startGame();
-        
-        // Update presence to indicate spectating
-        multiplayerState.room.updatePresence({
-            isSpectating: true
-        });
-        
-    } catch (error) {
-        console.error('Error joining game in progress:', error);
-        setLobbyStatus(`Error joining game: ${error.message}`);
-    }
-}
-
-// Apply settings from the host
-function applyHostSettings(settings, enabledPatterns) {
-    if (!settings || !enabledPatterns) return;
-    
-    // Apply game settings
-    state.settings = { ...settings };
-    state.maxHealth = settings.startHealth;
-    state.playerHealth = settings.startHealth;
-    
-    // Apply pattern settings
-    const patternCheckboxes = document.querySelectorAll('#pattern-list input[type="checkbox"]');
-    patternCheckboxes.forEach(checkbox => {
-        const patternName = checkbox.dataset.patternName;
-        checkbox.checked = enabledPatterns.includes(patternName);
-    });
-    
-    // Update settings UI to match
-    UI.updateSettingsDisplay();
-}
-
-// Handle presence updates from other clients
-function handlePresenceUpdate(presence) {
-    updateLobbyPlayersList();
-    updateConnectedPlayersList();
-    
-    // If host, check if all players are ready
-    if (multiplayerState.isHost) {
-        checkAllPlayersReady();
-    }
-}
-
-// Handle the room state update
-function handleRoomStateUpdate(roomState) {
-    // Update local state based on room state
-    multiplayerState.gameInProgress = roomState.gameInProgress;
-    multiplayerState.hostId = roomState.hostId;
-    
-    // If the game is now in progress and we're not the host (who triggered it),
-    // and we're not already spectating, prepare to join
-    if (roomState.gameInProgress && !multiplayerState.isHost && !multiplayerState.isSpectating) {
-        multiplayerState.isSpectating = true;
-        prepareSpectatorMode();
-    }
-}
-
-// Handle presence update requests (e.g., for damage)
-function handlePresenceUpdateRequest(updateRequest, fromClientId) {
-    const clientId = multiplayerState.room.clientId;
-    
-    // Handle damage from bullets or boss
-    if (updateRequest.type === 'damage' && !state.multiplayerSpectating) {
-        const clientPresence = multiplayerState.room.presence[clientId];
-        if (clientPresence) {
-            const newHealth = Math.max(0, clientPresence.playerHealth - updateRequest.amount);
-            
-            // Update and broadcast the updated presence
-            multiplayerState.room.updatePresence({
-                playerHealth: newHealth,
-                dead: newHealth <= 0
+    // --- Attempt to become host if none exists ---
+    if (!state.room.roomState?.hostClientId) {
+        console.log("No host found, attempting to become host...");
+        try {
+            // Attempt to set hostClientId and initial game state atomically
+            // This might fail if another client does it concurrently, which is fine.
+            state.room.updateRoomState({
+                hostClientId: state.room.clientId,
+                gameState: 'lobby',
+                gameSettings: state.settings, // Initialize with default/current settings
+                audioUrl: null,
+                audioFileName: null,
+                gameSeed: null,
+                gameStartTime: null,
+                currentAudioTime: 0,
+                bossState: null, // No boss state initially
             });
-            
-            // Update local game state
-            state.playerHealth = newHealth;
-            
-            // Update UI
-            UI.updateGameStatsUI();
-            UI.updateHealthVisuals();
+            console.log("Set self as host in room state.");
+        } catch (e) {
+            console.warn("Failed to set self as host, likely another client was faster:", e);
+        }
+    } else {
+        console.log(`Host already exists: ${state.room.roomState.hostClientId}`);
+        // Ensure local settings match room state if we are not the host
+        if (state.room.roomState.gameSettings) {
+            Object.assign(state.settings, state.room.roomState.gameSettings);
+            state.maxHealth = state.settings.startHealth; // Update max health
+            state.playerHealth = state.maxHealth; // Reset health to max based on host settings
+            UI.updateSettingsDisplay(); // Update UI sliders etc. to match host
+            console.log("Synced settings from host.");
+        }
+        // Load audio if host has already set it
+        if (state.room.roomState.audioUrl && UI.uiElements.audioPlayer) {
+            console.log("Loading audio from host:", state.room.roomState.audioFileName);
+            UI.uiElements.audioPlayer.src = state.room.roomState.audioUrl;
+            // Don't auto-play, just load
         }
     }
+
+    // --- Subscriptions ---
+    state.room.subscribeRoomState(handleRoomStateUpdate);
+    state.room.subscribePresence(handlePresenceUpdate);
+    state.room.subscribePresenceUpdateRequests(handlePresenceRequest);
+
+    // Initial UI update based on current state
+    handleRoomStateUpdate(state.room.roomState);
+    handlePresenceUpdate(state.room.presence);
+
+    console.log("Websim setup complete.");
 }
 
-// Handle the room message (event)
-function handleRoomMessage(event) {
-    const data = event.data;
-    
-    switch (data.type) {
-        case "connected":
-            console.log(`Client ${data.clientId} (${data.username}) connected`);
-            updateLobbyPlayersList();
-            updateConnectedPlayersList();
-            break;
-            
-        case "disconnected":
-            console.log(`Client ${data.clientId} (${data.username}) disconnected`);
-            
-            // If the host disconnected, handle that special case
-            if (data.clientId === multiplayerState.hostId) {
-                handleHostDisconnect();
+// --- Update Handlers ---
+
+function handleRoomStateUpdate(roomState) {
+    // console.log("Room state update received:", roomState);
+    const oldGameState = state.gameState;
+    const isHost = state.room?.clientId === roomState?.hostClientId;
+
+    // Update Host Status
+    state.isHost = isHost;
+
+    // Update Game Settings (Non-hosts sync from host)
+    if (!isHost && roomState?.gameSettings) {
+        // Check if settings actually changed before applying
+        if (JSON.stringify(state.settings) !== JSON.stringify(roomState.gameSettings)) {
+            console.log("Syncing game settings from host:", roomState.gameSettings);
+            Object.assign(state.settings, roomState.gameSettings);
+            state.maxHealth = state.settings.startHealth;
+            // Don't reset current health here, only max health. Health updates come via presence.
+            UI.updateSettingsDisplay(); // Update UI controls
+            UI.populatePatternList(); // Repopulate patterns based on host settings
+            UI.validatePatternSelection(); // Re-validate start button
+        }
+    }
+
+    // Update Audio (Non-hosts load from host)
+    if (!isHost && roomState?.audioUrl && UI.uiElements.audioPlayer && UI.uiElements.audioPlayer.src !== roomState.audioUrl) {
+        console.log("Loading audio from host:", roomState.audioFileName);
+        UI.uiElements.audioPlayer.src = roomState.audioUrl;
+        UI.setAudioLoading(false, `Ready to play: ${roomState.audioFileName || 'audio loaded'}`); // Assume loaded once URL is set
+        UI.validatePatternSelection(); // Re-validate start button
+    }
+    // Handle audio file name display changes for everyone
+    if (roomState?.audioFileName && state.audioFileName !== roomState.audioFileName) {
+        state.audioFileName = roomState.audioFileName;
+        if (!isHost) { // Update status message for clients
+            UI.updateOverlayStatus(`Host loaded: ${state.audioFileName}. Ready up!`);
+        }
+    } else if (roomState?.audioUrl === null && state.audioFileName !== null) {
+        // Host removed audio
+        state.audioFileName = null;
+        if (!isHost) {
+            UI.updateOverlayStatus(`Host removed audio. Waiting for upload...`);
+        }
+    }
+
+    // Update Boss State (Non-hosts sync)
+    if (!isHost && roomState?.bossState && state.boss) {
+        // Lerp local boss towards host's authoritative state in updateBoss
+        state.targetBossState = roomState.bossState; // Store target for lerping
+    }
+
+    // Update Game Seed (Sync for all)
+    if (roomState?.gameSeed && state.gameSeed !== roomState.gameSeed) {
+        console.log("Syncing game seed:", roomState.gameSeed);
+        state.gameSeed = roomState.gameSeed;
+        setSeed(state.gameSeed); // Set the seed for RNG
+    }
+
+    // Update Game State ('lobby', 'playing', 'gameover')
+    if (roomState?.gameState && state.gameState !== roomState.gameState) {
+        console.log(`Game state changed: ${oldGameState} -> ${roomState.gameState}`);
+        state.gameState = roomState.gameState;
+
+        if (state.gameState === 'playing') {
+            // Store start time from host
+            state.gameStartTime = roomState.gameStartTime || performance.now(); // Use host time or fallback
+            // Use current presence isPlaying/isSpectating status to determine mode
+            const myPresence = state.room.presence[state.room.clientId];
+            state.isSpectating = myPresence?.isSpectating ?? (oldGameState === 'lobby' ? false : true); // Spectate if joined mid-game
+
+            // Reset relevant parts of local state BEFORE starting game
+            resetGameState(false); // false = don't clear replay data (we don't use it anymore)
+
+            startGame(state.isSpectating); // Start local game simulation
+
+            // Audio Sync for Spectators / Initial Sync
+            if (UI.uiElements.audioPlayer && roomState?.currentAudioTime > 0) {
+                const targetTime = roomState.currentAudioTime + (performance.now() - (roomState.lastAudioSyncTimestamp || performance.now())) / 1000;
+                console.log(`Syncing audio to host time: ${targetTime.toFixed(2)}s`);
+                UI.uiElements.audioPlayer.currentTime = Math.max(0, targetTime);
             }
-            
-            updateLobbyPlayersList();
-            updateConnectedPlayersList();
-            break;
-            
-        case "gameStarting":
-            // Non-host clients receive this to synchronize game start
-            if (!multiplayerState.isHost) {
-                const clientTime = Date.now();
-                const serverTimeOffset = data.currentServerTime - clientTime;
-                const adjustedStartTime = data.startTime - serverTimeOffset;
-                
-                multiplayerState.localStartDelay = adjustedStartTime - clientTime;
-                
-                setLobbyStatus(`Game starting in ${multiplayerState.localStartDelay/1000} seconds!`);
-                
-                // Start the game locally after the delay
-                setTimeout(() => {
-                    if (!multiplayerState.isSpectating) {
-                        hideMultiplayerOverlay();
-                        startGame();
-                        showConnectedPlayers();
-                    }
-                }, multiplayerState.localStartDelay);
+
+        } else if (state.gameState === 'lobby') {
+            if (oldGameState === 'playing' || oldGameState === 'gameover') {
+                stopGame("Returning to lobby"); // Stop local simulation if running
+                resetGameState(false); // Reset state for lobby
+                // Ensure presence reflects lobby state
+                state.room.updatePresence({ isPlaying: true, isSpectating: false, isReady: false, isDead: false, health: state.maxHealth });
             }
-            break;
-            
-        case "playerHit":
-            // Visual/audio effects when another player is hit
-            // (Implement as needed)
-            break;
-            
-        case "gameOver":
-            // Handle when a player broadcasts game over
-            break;
-            
-        default:
-            console.log("Received unknown event:", data);
+            // Ensure overlay is shown correctly for lobby
+            UI.showOverlay("Waiting in lobby...", false);
+            UI.updateLobbyList(); // Refresh lobby list
+            UI.setSettingsEnabled(isHost); // Re-enable settings only for host
+
+        } else if (state.gameState === 'gameover') {
+            stopGame("Game Over!"); // Stop local simulation
+            // Overlay is shown by stopGame
+            UI.showOverlay("Game Over! Waiting for host...", false);
+            UI.updateLobbyList(); // Refresh lobby list
+        }
     }
+
+    // --- Audio Sync (Spectators/Catch-up) ---
+    // If playing and audio exists, non-hosts check sync periodically
+    if (state.gameState === 'playing' && !isHost && UI.uiElements.audioPlayer?.duration && roomState?.currentAudioTime !== undefined) {
+        const audioPlayer = UI.uiElements.audioPlayer;
+        const hostTime = roomState.currentAudioTime;
+        const timeSinceHostSync = (performance.now() - (roomState.lastAudioSyncTimestamp || performance.now())) / 1000;
+        const estimatedHostTime = hostTime + timeSinceHostSync;
+        const clientTime = audioPlayer.currentTime;
+        const diff = estimatedHostTime - clientTime;
+
+        // Resync if difference is significant (e.g., > 0.5 seconds)
+        if (Math.abs(diff) > 0.5) {
+            console.warn(`Audio Sync: Client ${clientTime.toFixed(2)}s, Est. Host ${estimatedHostTime.toFixed(2)}s. Resyncing.`);
+            audioPlayer.currentTime = Math.max(0, Math.min(audioPlayer.duration, estimatedHostTime));
+        }
+    }
+
+    // Update UI based on overall state
+    UI.updateLobbyList(); // Refresh lobby list on any room state change
+    UI.setSettingsEnabled(isHost && state.gameState === 'lobby');
+    UI.updateStartButton(); // Update host's start button based on readiness
+
 }
 
-// Handle the host disconnection
-function handleHostDisconnect() {
-    if (multiplayerState.isHost) return; // Not applicable if we are the host
-    
-    setLobbyStatus(`Host disconnected. Game session ended.`);
-    
-    // End the game if it was running
-    if (state.gameRunning) {
-        stopGame("Host disconnected");
-    }
-    
-    // Offer option to become the new host or leave
-    const becomeHostHTML = `
-        <div class="host-disconnect-prompt">
-            <p>The host disconnected. Would you like to become the new host?</p>
-            <button id="become-host-button" class="button primary-action">Become Host</button>
-            <button id="leave-after-host-disconnect" class="button secondary-action">Leave Room</button>
-        </div>
-    `;
-    
-    const lobbyStatusEl = document.getElementById('lobby-status');
-    if (lobbyStatusEl) {
-        lobbyStatusEl.innerHTML = becomeHostHTML;
-        
-        // Add event listeners
-        document.getElementById('become-host-button')?.addEventListener('click', becomeNewHost);
-        document.getElementById('leave-after-host-disconnect')?.addEventListener('click', leaveRoom);
-    }
-}
+function handlePresenceUpdate(presence) {
+    // console.log("Presence update received:", presence);
 
-// Become the new host after the previous host disconnected
-async function becomeNewHost() {
-    if (!multiplayerState.room) return;
-    
-    try {
-        multiplayerState.isHost = true;
-        multiplayerState.hostId = multiplayerState.room.clientId;
-        
-        // Update room state
-        await multiplayerState.room.updateRoomState({
-            hostId: multiplayerState.room.clientId,
-            gameInProgress: false, // Reset game state
-        });
-        
-        // Update presence
-        await multiplayerState.room.updatePresence({
-            isHost: true,
-            isReady: false,
-            isSpectating: false
-        });
-        
-        setLobbyStatus(`You are now the host. Upload audio to start a new game.`);
-        updateLobbyUI();
-    } catch (error) {
-        console.error('Error becoming new host:', error);
-        setLobbyStatus(`Error becoming host: ${error.message}`);
-    }
-}
+    // Update local player representations
+    for (const clientId in presence) {
+        const peerPresence = presence[clientId];
+        const peerInfo = state.room.peers[clientId]; // Get username/avatar
 
-// Update player position in multiplayer
-export function updatePlayerPosition(x, y, health) {
-    if (!multiplayerState.room || state.multiplayerSpectating) return;
-    
-    multiplayerState.room.updatePresence({
-        playerPosition: { x, y },
-        playerHealth: health
-    });
-}
+        if (!peerInfo) {
+            // Peer left but presence update arrived late, clean up local state
+            if (state.players[clientId]) {
+                PLAYER.removePlayerMesh(clientId);
+            }
+            continue;
+        };
 
-// Apply damage in multiplayer
-export function applyMultiplayerDamage(targetClientId, amount, source) {
-    if (!multiplayerState.room) return;
-    
-    multiplayerState.room.requestPresenceUpdate(targetClientId, {
-        type: 'damage',
-        amount: amount,
-        source: source
-    });
-}
+        if (clientId === state.room.clientId) {
+            // Update self state if needed (e.g., health updated by request)
+            if (peerPresence.health !== undefined && state.playerHealth !== peerPresence.health) {
+                const damageTaken = state.playerHealth - peerPresence.health;
+                if (damageTaken > 0) {
+                    // applyDamage(damageTaken, 'network'); // Apply damage locally based on confirmed presence state
+                    // This might cause double application if applyDamage was already called before presence update
+                    // Let's just update health directly and trigger effects
+                    state.playerHealth = peerPresence.health;
+                    console.log(`Self health updated via presence: ${state.playerHealth}`);
+                    PLAYER.handlePlayerHit(); // Trigger visual flash
+                    // Game over check is in gameLoop
+                } else {
+                    // Health increased (e.g., regen, maybe powerup later)
+                    state.playerHealth = peerPresence.health;
+                }
+            }
+            if (peerPresence.isDead !== undefined && state.player && !state.player.userData.isDead && peerPresence.isDead) {
+                state.player.userData.isDead = true; // Mark player locally
+                console.log("Player marked as dead via presence update");
+            }
 
-// Helper functions for the lobby UI
-
-// Update the lobby UI based on current state
-function updateLobbyUI() {
-    // Update room ID display
-    if (uiElements.roomIdDisplay) {
-        uiElements.roomIdDisplay.textContent = multiplayerState.roomId || 'Not in a room';
-    }
-    
-    // Update player count
-    if (uiElements.playerCountDisplay && multiplayerState.room) {
-        const playerCount = Object.keys(multiplayerState.room.presence).length;
-        uiElements.playerCountDisplay.textContent = playerCount;
-    } else if (uiElements.playerCountDisplay) {
-        uiElements.playerCountDisplay.textContent = '0';
-    }
-    
-    // Show/hide appropriate buttons
-    if (uiElements.createRoomButton) {
-        uiElements.createRoomButton.style.display = multiplayerState.room ? 'none' : 'block';
-    }
-    
-    if (uiElements.joinRoomControls) {
-        uiElements.joinRoomControls.style.display = multiplayerState.room ? 'none' : 'flex';
-    }
-    
-    if (uiElements.readyButton) {
-        uiElements.readyButton.style.display = (multiplayerState.room && !multiplayerState.isSpectating) ? 'block' : 'none';
-        uiElements.readyButton.textContent = multiplayerState.isReady ? 'Not Ready' : 'Ready';
-        uiElements.readyButton.classList.toggle('success-action', !multiplayerState.isReady);
-        uiElements.readyButton.classList.toggle('danger-action', multiplayerState.isReady);
-    }
-    
-    if (uiElements.leaveRoomButton) {
-        uiElements.leaveRoomButton.style.display = multiplayerState.room ? 'block' : 'none';
-    }
-    
-    // Update players list
-    updateLobbyPlayersList();
-}
-
-// Update the list of players in the lobby
-function updateLobbyPlayersList() {
-    if (!uiElements.lobbyPlayersList || !multiplayerState.room) return;
-    
-    const { presence, peers, clientId } = multiplayerState.room;
-    uiElements.lobbyPlayersList.innerHTML = '';
-    
-    Object.entries(presence).forEach(([peerId, playerData]) => {
-        const peer = peers[peerId] || { username: 'Unknown', avatarUrl: '' };
-        const isCurrentUser = peerId === clientId;
-        const playerElement = document.createElement('li');
-        
-        let statusClass = '';
-        let statusText = '';
-        
-        if (playerData.isHost) {
-            statusClass = 'status-host';
-            statusText = 'Host';
-        } else if (playerData.isSpectating) {
-            statusClass = 'status-spectating';
-            statusText = 'Spectating';
         } else {
-            statusClass = 'status-lobby';
-            statusText = 'Waiting';
+            // Update other players' meshes
+            if (!state.players[clientId]) {
+                // New player joined
+                PLAYER.createPlayerMesh(clientId, peerInfo, peerPresence);
+            }
+            // Update existing peer mesh
+            const playerMesh = state.players[clientId];
+            if (playerMesh) {
+                // Lerp position for smoothness
+                const targetPos = new THREE.Vector3(peerPresence.x ?? 0, peerPresence.y ?? 0, 0);
+                // Directly set position - lerping might be too complex to manage here
+                playerMesh.position.x = targetPos.x;
+                playerMesh.position.y = targetPos.y;
+
+                // Update health visual (e.g., color/opacity)
+                const currentHealth = peerPresence.health ?? 100;
+                const maxHealth = peerPresence.maxHealth ?? 100;
+                const healthRatio = maxHealth > 0 ? Math.max(0, currentHealth / maxHealth) : 0;
+                playerMesh.material.opacity = 0.4 + healthRatio * 0.6; // Example: fade out slightly as health drops
+                // Maybe change color too: playerMesh.material.color.setHSL(...)
+
+                // Handle death visual
+                playerMesh.visible = !(peerPresence.isDead ?? false);
+            }
         }
-        
-        playerElement.innerHTML = `
-            <span class="player-name">
-                ${isCurrentUser ? '👤 ' : ''}
-                <img src="${peer.avatarUrl}" alt="" class="player-avatar" onerror="this.style.display='none'">
-                ${peer.username}${isCurrentUser ? ' (You)' : ''}
-            </span>
-            <span class="player-status ${statusClass}">${statusText}</span>
-        `;
-        
-        uiElements.lobbyPlayersList.appendChild(playerElement);
-    });
-}
+    }
 
-// Update the list of connected players in-game
-function updateConnectedPlayersList() {
-    if (!uiElements.playersList || !multiplayerState.room) return;
-    
-    const { presence, peers, clientId } = multiplayerState.room;
-    uiElements.playersList.innerHTML = '';
-    
-    Object.entries(presence).forEach(([peerId, playerData]) => {
-        const peer = peers[peerId] || { username: 'Unknown', avatarUrl: '' };
-        const isCurrentUser = peerId === clientId;
-        const playerElement = document.createElement('li');
-        
-        let indicatorClass = '';
-        
-        if (playerData.isHost) {
-            indicatorClass = 'player-host';
-        } else if (isCurrentUser) {
-            indicatorClass = 'player-you';
-        } else if (playerData.isSpectating) {
-            indicatorClass = 'player-spectator';
+    // Remove meshes for players who are no longer in presence
+    for (const clientId in state.players) {
+        if (!presence[clientId] && clientId !== state.room.clientId) {
+            PLAYER.removePlayerMesh(clientId);
         }
-        
-        // Add health display if available
-        const healthDisplay = playerData.playerHealth !== undefined 
-            ? `<span class="player-health">${Math.max(0, Math.round(playerData.playerHealth))}</span>`
-            : '';
-        
-        playerElement.innerHTML = `
-            <div>
-                <span class="player-indicator ${indicatorClass}"></span>
-                ${peer.username}${isCurrentUser ? ' (You)' : ''}
-            </div>
-            ${healthDisplay}
-        `;
-        
-        uiElements.playersList.appendChild(playerElement);
-    });
+    }
+
+    // Update UI elements
+    UI.updateLobbyList();
+    UI.updateStartButton(); // Host checks readiness
+
 }
 
-// Show the connected players list during gameplay
-function showConnectedPlayers() {
-    if (uiElements.connectedPlayers) {
-        uiElements.connectedPlayers.style.display = 'block';
-        updateConnectedPlayersList();
+function handlePresenceRequest(updateRequest, fromClientId) {
+    console.log(`Presence update request received from ${fromClientId}:`, updateRequest);
+    const myCurrentPresence = state.room.presence[state.room.clientId];
+    if (!myCurrentPresence || myCurrentPresence.isDead || state.isSpectating) {
+        console.log("Ignoring presence request (dead or spectating).");
+        return; // Ignore requests if dead or spectating
     }
-}
 
-// Hide the connected players list
-function hideConnectedPlayers() {
-    if (uiElements.connectedPlayers) {
-        uiElements.connectedPlayers.style.display = 'none';
-    }
-}
-
-// Set the lobby status message
-function setLobbyStatus(message) {
-    if (uiElements.lobbyStatus) {
-        uiElements.lobbyStatus.textContent = message;
-    }
-}
+    if (updateRequest.type === 'damage') {

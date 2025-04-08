@@ -3,7 +3,6 @@ import * as THREE from 'three';
 import { availablePatterns, setPatternEnabled, getEnabledPatternNames } from './config.js';
 import { setupAudioContext as initializeAudio, closeAudioContext } from './audio.js';
 import { state, startGame, stopGame, resetGameState, startReplay } from './game.js';
-import { uploadMultiplayerAudio } from './multiplayer.js'; // Import the multiplayer functions
 
 // --- DOM Element References ---
 // Make uiElements exportable so other modules could potentially access it if needed (though prefer passing elements)
@@ -133,75 +132,80 @@ function handleAudioUpload(event) {
     const file = event.target.files[0];
     const { audioPlayer, loadingMessage, startButton, overlayMessage } = uiElements;
 
-    if (!file || !audioPlayer || !loadingMessage || !startButton || !overlayMessage) return;
+    if (!audioPlayer || !loadingMessage || !startButton || !overlayMessage) return;
 
-    loadingMessage.style.display = 'block';
-    startButton.disabled = true;
-    overlayMessage.textContent = "Loading audio...";
-
-    // Clean up previous audio object URL
-    if (audioPlayer.src && audioPlayer.src.startsWith('blob:')) {
-        URL.revokeObjectURL(audioPlayer.src);
-    }
-
-    const objectURL = URL.createObjectURL(file);
-    audioPlayer.src = objectURL;
-
-    // Handle potential errors during loading metadata
-    audioPlayer.onerror = (e) => {
-        console.error("Audio loading error:", e);
-        alert("Error loading audio file. It might be corrupted or an unsupported format.");
-        loadingMessage.style.display = 'none';
-        overlayMessage.textContent = "Error loading audio. Please try another file.";
+    if (file) {
+        loadingMessage.style.display = 'block';
         startButton.disabled = true;
-        if (uiElements.audioUpload) uiElements.audioUpload.value = null;
-        // Clean up blob URL on error too
+        overlayMessage.textContent = "Loading audio...";
+
+        // Clean up previous audio object URL
         if (audioPlayer.src && audioPlayer.src.startsWith('blob:')) {
             URL.revokeObjectURL(audioPlayer.src);
-            audioPlayer.src = '';
         }
-        // Ensure audio context is reset if it failed during setup previously
-         closeAudioContext();
-         state.audioContext = null;
-         state.analyser = null;
-         state.source = null;
-         state.dataArray = null;
-    };
 
-    // Setup audio context *after* metadata is loaded
-    audioPlayer.onloadedmetadata = async () => {
-        // Attempt to setup/reuse the audio context
-        const audioSetupResult = initializeAudio(audioPlayer, startButton, overlayMessage);
+        const objectURL = URL.createObjectURL(file);
+        audioPlayer.src = objectURL;
 
-        if (audioSetupResult) {
-             // Update game state with the new context details
-            state.audioContext = audioSetupResult.audioContext;
-            state.analyser = audioSetupResult.analyser;
-            state.source = audioSetupResult.source;
-            state.dataArray = audioSetupResult.dataArray;
-
-            startButton.disabled = !validatePatternSelection(); // Check pattern selection validity
-            overlayMessage.textContent = `Ready to play: ${file.name}`;
-            console.log("Audio loaded and context ready:", file.name);
-            
-            // If in a multiplayer room and host, upload the audio
-            if (state.multiplayerState?.isHost && state.multiplayerState?.room) {
-                try {
-                    overlayMessage.textContent = "Uploading audio for multiplayer...";
-                    await uploadMultiplayerAudio(file);
-                    overlayMessage.textContent = `Ready to play: ${file.name} (Multiplayer ready)`;
-                } catch (error) {
-                    console.error("Error uploading for multiplayer:", error);
-                    overlayMessage.textContent = `Audio loaded but multiplayer sharing failed: ${error.message}`;
-                }
-            }
-        } else {
-            // Handle failure in initializeAudio
-            overlayMessage.textContent = "Error initializing audio processing. Please try another file or reload.";
+        // Handle potential errors during loading metadata
+        audioPlayer.onerror = (e) => {
+            console.error("Audio loading error:", e);
+            alert("Error loading audio file. It might be corrupted or an unsupported format.");
+            loadingMessage.style.display = 'none';
+            overlayMessage.textContent = "Error loading audio. Please try another file.";
             startButton.disabled = true;
+            if (uiElements.audioUpload) uiElements.audioUpload.value = null;
+            // Clean up blob URL on error too
+            if (audioPlayer.src && audioPlayer.src.startsWith('blob:')) {
+                URL.revokeObjectURL(audioPlayer.src);
+                audioPlayer.src = '';
+            }
+            // Ensure audio context is reset if it failed during setup previously
+             closeAudioContext();
+             state.audioContext = null;
+             state.analyser = null;
+             state.source = null;
+             state.dataArray = null;
+        };
+
+        // Setup audio context *after* metadata is loaded
+        audioPlayer.onloadedmetadata = () => {
+            // Attempt to setup/reuse the audio context
+            const audioSetupResult = initializeAudio(audioPlayer, startButton, overlayMessage);
+
+            if (audioSetupResult) {
+                 // Update game state with the new context details
+                state.audioContext = audioSetupResult.audioContext;
+                state.analyser = audioSetupResult.analyser;
+                state.source = audioSetupResult.source;
+                state.dataArray = audioSetupResult.dataArray;
+
+                startButton.disabled = !validatePatternSelection(); // Check pattern selection validity
+                overlayMessage.textContent = `Ready to play: ${file.name}`;
+                console.log("Audio loaded and context ready:", file.name);
+            } else {
+                // Handle failure in initializeAudio
+                overlayMessage.textContent = "Error initializing audio processing. Please try another file or reload.";
+                startButton.disabled = true;
+            }
+            loadingMessage.style.display = 'none';
+        };
+
+    } else {
+        // No file selected
+        startButton.disabled = true;
+        overlayMessage.textContent = "Upload an audio file and press Start!";
+        // Clean up if a file was previously loaded and then cancelled
+        if (audioPlayer.src && audioPlayer.src.startsWith('blob:')) {
+            URL.revokeObjectURL(audioPlayer.src);
         }
-        loadingMessage.style.display = 'none';
-    };
+        audioPlayer.src = '';
+        closeAudioContext();
+        state.audioContext = null;
+        state.analyser = null;
+        state.source = null;
+        state.dataArray = null;
+    }
 }
 
 function handleControlSchemeChange(event) {
