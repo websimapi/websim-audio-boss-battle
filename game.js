@@ -9,7 +9,6 @@ import * as UI from './ui.js';
 import * as UTILS from './utils.js';
 
 // --- Game State Object ---
-// Centralized state management
 export const state = {
     // Core THREE objects
     scene: null,
@@ -88,7 +87,7 @@ export const originalCameraPos = new THREE.Vector3();
 // --- Initialization ---
 function init() {
     console.log("Initializing base game components...");
-    // UI.cacheUIElements(); // Get references to all UI elements - REMOVED, assumed redundant
+    // UI elements are accessed directly via UI.uiElements as needed
 
     // Basic Scene Setup
     state.scene = new THREE.Scene();
