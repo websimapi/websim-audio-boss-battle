@@ -1,6 +1,6 @@
 // --- Utility Functions ---
 import * as THREE from 'three';
-import { originalCameraPos, state } from './game.js'; // Access game state
+import { state, originalCameraPos } from './state.js'; // Access game state
 
 // --- Simple Seeded Pseudo-Random Number Generator (LCG) ---
 // Source: https://stackoverflow.com/a/19303725/1481690 (slightly modified)

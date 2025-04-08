@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import * as CONFIG from './config.js'; // Import config for defaults
 
+// Store original camera position for shake reset
+export const originalCameraPos = new THREE.Vector3();
+
 // --- Game State Object ---
 // Centralized state management
 export const state = {
@@ -79,6 +82,3 @@ export const state = {
     lastSongTimeUpdate: 0,
     lastPosUpdateTime: 0,
 };
-
-// Store original camera position for shake reset
-export const originalCameraPos = new THREE.Vector3();

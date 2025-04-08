@@ -1,5 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
-import { state, prepareMultiplayerGame, triggerStartGameFlow, prepareSpectatorMode, stopGame } from './game.js';
+import { state } from './state.js';
+import { prepareMultiplayerGame, triggerStartGameFlow, prepareSpectatorMode, stopGame } from './game.js';
 import * as UI from './ui.js';
 import { defaultSettings, availablePatterns } from './config.js';
 

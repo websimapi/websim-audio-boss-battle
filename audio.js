@@ -1,5 +1,9 @@
 // --- Audio Processing ---
 
+// Change the import source for state
+import { state } from './state.js';
+import * as UI from './ui.js'; // Keep UI import for messages if needed
+
 let audioContext, analyser, source, dataArray;
 
 export function setupAudioContext(audioPlayer, startButton, overlayMessage) {
