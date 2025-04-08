@@ -7,15 +7,11 @@ import * as BULLET from './bullet.js';
 import * as AUDIO from './audio.js';
 import * as UI from './ui.js';
 import * as UTILS from './utils.js';
-import { leaveLobby } from './lobby.js'; // Import lobby functions
+import { multiplayerState } from './multiplayer.js';
 
 // --- Game State Object ---
 // Centralized state management
 export const state = {
-    // Multiplayer
-    room: null, // WebsimSocket instance
-    isInLobby: false, // Is the player currently in the multiplayer lobby?
-
     // Core THREE objects
     scene: null,
     camera: null,
@@ -76,9 +72,13 @@ export const state = {
     replayData: [],         // Array to store {t, x, y, health} player state
     replayIndex: 0,         // Current index being read in replayData
     gameSeed: 0,            // Seed used for the last/current game run
+
+    // Multiplayer
+    isMultiplayer: false,
+
+    // Store original camera position for shake reset
 };
 
-// Store original camera position for shake reset
 export const originalCameraPos = new THREE.Vector3();
 
 // --- Initialization ---
@@ -135,7 +135,6 @@ function init() {
     onWindowResize(); // Call once to set initial size and positions
     UI.showOverlay("Upload an audio file, adjust settings, and press Start!"); // Show initial overlay
     UI.hideReplayControls(); // Ensure replay controls are hidden initially
-    UI.hideLobby(); // Ensure lobby UI is hidden
 
     console.log("Initialization complete.");
 }
@@ -265,47 +264,11 @@ function gameLoop(timestamp) {
 
 // --- Game State Management Functions ---
 
-// Function to start a new game (Single Player)
+// Function to start a new game
 export function startGame() {
-    // Ensure not in lobby
-    if (state.isInLobby) {
-        console.warn("Cannot start single player game while in lobby.");
-        return;
-    }
     // Set replayMode false explicitly for a new game
     state.replayMode = false;
-    // Proceed with start (uses proceedWithStart for common logic)
-    prepareAndProceedWithStart();
-}
 
-// Function to start a replay
-export function startReplay() {
-    console.log("Attempting to start replay...");
-    // Ensure not in lobby
-    if (state.isInLobby) {
-        console.warn("Cannot start replay while in lobby.");
-        return;
-    }
-    if (!state.replayData || state.replayData.length === 0) {
-        console.error("Cannot start replay: No replay data found.");
-        UI.showOverlay("No replay data available for the last run.");
-        return;
-    }
-    if (!state.gameSeed) {
-         console.error("Cannot start replay: No game seed found for the last run.");
-         UI.showOverlay("Game seed missing, cannot guarantee accurate replay.");
-         return;
-    }
-
-    state.replayMode = true; // Set replay mode flag
-    console.log("Replay Mode Activated. Using seed:", state.gameSeed);
-    // Proceed with start (uses prepareAndProceedWithStart)
-    prepareAndProceedWithStart();
-}
-
-// Renamed from startGame to clarify its role (called by actual start functions)
-// Prepares audio and settings before calling the shared start logic
-function prepareAndProceedWithStart() {
     const { audioPlayer } = UI.uiElements;
     if (!audioPlayer || !audioPlayer.src || audioPlayer.readyState < audioPlayer.HAVE_METADATA) {
         console.error("Audio not ready.");
@@ -343,7 +306,25 @@ function prepareAndProceedWithStart() {
     }
 }
 
-// Shared start logic for both single player and replay
+// Function to start a replay
+export function startReplay() {
+    console.log("Attempting to start replay...");
+    if (!state.replayData || state.replayData.length === 0) {
+        console.error("Cannot start replay: No replay data found.");
+        UI.showOverlay("No replay data available for the last run.");
+        return;
+    }
+    if (!state.gameSeed) {
+         console.error("Cannot start replay: No game seed found for the last run.");
+         UI.showOverlay("Game seed missing, cannot guarantee accurate replay.");
+         return;
+    }
+
+    state.replayMode = true; // Set replay mode flag
+    console.log("Replay Mode Activated. Using seed:", state.gameSeed);
+    proceedWithStart(); // Use the same start logic
+}
+
 function proceedWithStart() {
     console.log("Proceeding with game start...", state.replayMode ? "(Replay Mode)" : "(Normal Mode)");
 
@@ -357,12 +338,9 @@ function proceedWithStart() {
         UTILS.setSeed(state.gameSeed);
     }
 
-    // Read settings from UI only for non-replay starts
-    if (!state.replayMode) {
-        readAndApplySettings(); // Apply settings from UI just before start
-    }
+    readAndApplySettings(); // Apply settings from UI just before start
 
-    if (!state.replayMode && CONFIG.getEnabledPatternNames().length === 0) {
+    if (CONFIG.getEnabledPatternNames().length === 0) {
          console.error("Cannot start game: No bullet patterns selected.");
          UI.showOverlay("Please enable at least one bullet pattern in the settings.");
          return; // Prevent starting
@@ -407,22 +385,14 @@ export function stopGame(reason = "Game Over") {
     console.log(`Stopping game: ${reason}`);
     const wasRunning = state.gameRunning;
     const wasReplay = state.replayMode; // Remember if it was a replay
-    const wasInLobby = state.isInLobby; // Remember if was in lobby
 
-    if (!wasRunning && !wasInLobby && state.animationFrameId === null) {
+    if (!wasRunning && state.animationFrameId === null) {
         console.log("stopGame called but game already stopped.");
         return; // Avoid stopping multiple times
     }
 
     state.gameRunning = false; // Set flag to stop the loop
     state.replayMode = false; // Always turn off replay mode when stopping
-    state.isInLobby = false; // Always turn off lobby state when stopping
-
-    // If we were in a lobby, make sure to explicitly leave
-    if (wasInLobby && state.room) {
-        leaveLobby(); // This will handle disconnecting etc.
-        state.room = null; // Clear the room reference
-    }
 
     // Stop the animation loop
     if (state.animationFrameId) {
@@ -460,15 +430,12 @@ export function stopGame(reason = "Game Over") {
         // Handle cases where game ended but wasn't running properly or was a replay stopping early
         message = `${reason}! Try again!`;
         showReplayOption = state.replayData && state.replayData.length > 0; // Allow replay if data exists
-    } else if (reason === "Left Lobby") {
-        message = "Returned to main menu from lobby.";
-        showReplayOption = state.replayData && state.replayData.length > 0; // Show replay if data exists from previous game
-    } else {
+    }
+     else {
          message = `${reason}. Upload audio, adjust settings, and click Start.`;
     }
     UI.showOverlay(message, showReplayOption); // Pass flag to UI function
     UI.hideReplayControls(); // Ensure replay controls are hidden
-    UI.hideLobby(); // Ensure lobby UI is hidden
 
     // Reset visuals immediately (health bar, vignette)
     UI.updateHealthVisuals(); // Reset vignette based on current (likely 0) health
@@ -480,8 +447,7 @@ export function resetGameState() {
     console.log("Resetting game state...");
 
     // Reset Timing and State Flags
-    // state.gameRunning = false; // Done in stopGame
-    // state.isInLobby = false; // Done in stopGame
+    state.gameRunning = false; // Ensure stopped
     state.startTime = 0;
     state.elapsedTime = 0;
     state.lastFrameTime = 0; // Critical for deltaTime on restart
@@ -573,15 +539,10 @@ export function resetGameState() {
 function readAndApplySettings() {
     // Settings are already updated in state.settings via UI event handlers
     // We just need to ensure maxHealth is correct
-    if (!state.isInLobby) { // Only read from UI if not in lobby (lobby might have shared settings later)
-        state.maxHealth = state.settings.startHealth;
-        // Log applied settings for debugging
-        console.log("Applying settings:", state.settings);
-        console.log("Enabled patterns:", CONFIG.getEnabledPatternNames());
-    } else {
-        console.log("In lobby, skipping reading local settings.");
-        // Later: Apply settings received from lobby state
-    }
+    state.maxHealth = state.settings.startHealth;
+    // Log applied settings for debugging
+    console.log("Applying settings:", state.settings);
+    console.log("Enabled patterns:", CONFIG.getEnabledPatternNames());
 }
 
 // --- Collision Handling ---
@@ -626,24 +587,24 @@ export function applyDamage(amount, source) {
 
 // --- Event Handlers ---
 function handleKeyDown(event) {
-    // Ignore keyboard input during replay OR lobby
-    if (state.replayMode || state.isInLobby) return;
+    // Ignore keyboard input during replay
+    if (state.replayMode) return;
     if (state.settings.controlScheme === 'wasd') {
         state.keys[event.key.toLowerCase()] = true;
     }
 }
 
 function handleKeyUp(event) {
-     // Ignore keyboard input during replay OR lobby
-     if (state.replayMode || state.isInLobby) return;
+     // Ignore keyboard input during replay
+     if (state.replayMode) return;
      if (state.settings.controlScheme === 'wasd') {
         state.keys[event.key.toLowerCase()] = false;
     }
 }
 
 function handleMouseMove(event) {
-    // Ignore mouse input during replay OR lobby
-    if (state.replayMode || state.isInLobby) return;
+    // Ignore mouse input during replay
+    if (state.replayMode) return;
     if (state.settings.controlScheme === 'mouse' && state.gameRunning && state.camera && state.player) {
         const rect = UI.uiElements.gameContainer.getBoundingClientRect();
         // Avoid calculations if rect is invalid
@@ -679,8 +640,8 @@ function handleMouseMove(event) {
 }
 
 function handleMouseLeave() {
-    // Ignore mouse input during replay OR lobby
-    if (state.replayMode || state.isInLobby) return;
+    // Ignore mouse input during replay
+    if (state.replayMode) return;
     // Temporarily commented out to test if this interferes with lerp movement
     /*
      if (state.settings.controlScheme === 'mouse' && state.player) {

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { availablePatterns, setPatternEnabled, getEnabledPatternNames } from './config.js';
 import { setupAudioContext as initializeAudio, closeAudioContext } from './audio.js';
 import { state, startGame, stopGame, resetGameState, startReplay } from './game.js';
-import { initializeLobby, handleReadyClick, handleLeaveLobbyClick } from './lobby.js';
+import { initializeMultiplayer, createLobby, joinLobby, toggleReady, startMultiplayerGame, sendChatMessage, showLobbyUI, hideLobbyUI } from './multiplayer.js';
 
 // --- DOM Element References ---
 // Make uiElements exportable so other modules could potentially access it if needed (though prefer passing elements)
@@ -11,7 +11,6 @@ export let uiElements = {};
 
 export function cacheUIElements() {
     uiElements = {
-        // Game Elements
         canvas: document.getElementById('game-canvas'),
         audioUpload: document.getElementById('audio-upload'),
         startButton: document.getElementById('start-button'),
@@ -44,12 +43,6 @@ export function cacheUIElements() {
         // Replay Elements
         replayControlsContainer: document.getElementById('replay-controls'), 
         exitReplayButton: document.getElementById('exit-replay-button'),     
-
-        // Lobby Elements
-        lobbyButton: document.getElementById('lobby-button'),
-        lobbyContainer: document.getElementById('lobby-container'),
-        readyButton: document.getElementById('ready-button'),
-        leaveLobbyButton: document.getElementById('leave-lobby-button'),
     };
     // Add a check to ensure essential elements were found
     if (!uiElements.canvas || !uiElements.overlay || !uiElements.gameContainer || !uiElements.replayButton) {
@@ -111,16 +104,6 @@ export function setupUIEventListeners() {
         // showOverlay is called by stopGame, which should handle showing the regular overlay
     });
 
-    // Lobby Button
-    uiElements.lobbyButton?.addEventListener('click', () => {
-        // Ensure replay mode is explicitly turned off
-        state.replayMode = false;
-        hideReplayControls(); // Hide replay controls immediately
-    });
-
-    // Lobby Controls
-    uiElements.readyButton?.addEventListener('click', handleReadyClick);
-    uiElements.leaveLobbyButton?.addEventListener('click', handleLeaveLobbyClick);
 
     // Control Scheme Selection
     uiElements.controlSchemeRadios?.forEach(radio => {
@@ -136,6 +119,98 @@ export function setupUIEventListeners() {
 
     // Pattern Selection Checkboxes
     uiElements.patternListElement?.addEventListener('change', handlePatternSelectionChange);
+
+    // Multiplayer Buttons
+    const createLobbyButton = document.getElementById('create-lobby-button');
+    const joinLobbyButton = document.getElementById('join-lobby-button');
+    const leaveLobbyButton = document.getElementById('leave-lobby-button');
+    const toggleReadyButton = document.getElementById('toggle-ready-button');
+    const startMultiplayerGameButton = document.getElementById('start-multiplayer-game');
+    const copyRoomCodeButton = document.getElementById('copy-room-code');
+    const sendChatButton = document.getElementById('send-chat-button');
+    const chatInput = document.getElementById('chat-input');
+
+    // Initialize multiplayer on page load
+    initializeMultiplayer().then(success => {
+        if (!success) {
+            console.warn("Multiplayer initialization failed. Some features may be unavailable.");
+            if (createLobbyButton) createLobbyButton.disabled = true;
+            if (joinLobbyButton) joinLobbyButton.disabled = true;
+        }
+    });
+
+    // Create Lobby Button
+    createLobbyButton?.addEventListener('click', async () => {
+        const success = await createLobby();
+        if (!success) {
+            alert("Failed to create lobby. Please try again.");
+        }
+    });
+
+    // Join Lobby Button
+    joinLobbyButton?.addEventListener('click', async () => {
+        const roomCode = prompt("Enter room code to join:");
+        if (!roomCode) return;
+        
+        const success = await joinLobby(roomCode);
+        if (!success) {
+            alert("Failed to join lobby. Check the room code and try again.");
+        }
+    });
+
+    // Leave Lobby Button
+    leaveLobbyButton?.addEventListener('click', () => {
+        hideLobbyUI();
+        showOverlay("Left the multiplayer lobby");
+    });
+
+    // Toggle Ready Button
+    toggleReadyButton?.addEventListener('click', () => {
+        toggleReady();
+        const isReady = toggleReadyButton.textContent === "Ready";
+        toggleReadyButton.textContent = isReady ? "Not Ready" : "Ready";
+        toggleReadyButton.classList.toggle('primary-action');
+        toggleReadyButton.classList.toggle('secondary-action');
+    });
+
+    // Start Multiplayer Game Button
+    startMultiplayerGameButton?.addEventListener('click', () => {
+        startMultiplayerGame();
+    });
+
+    // Copy Room Code Button
+    copyRoomCodeButton?.addEventListener('click', () => {
+        const roomCode = document.getElementById('room-code')?.textContent;
+        if (roomCode) {
+            navigator.clipboard.writeText(roomCode)
+                .then(() => {
+                    copyRoomCodeButton.textContent = "Copied!";
+                    setTimeout(() => {
+                        copyRoomCodeButton.textContent = "Copy";
+                    }, 2000);
+                })
+                .catch(err => {
+                    console.error("Failed to copy room code:", err);
+                    alert("Failed to copy room code. Please copy it manually.");
+                });
+        }
+    });
+
+    // Send Chat Button
+    sendChatButton?.addEventListener('click', () => {
+        if (chatInput && chatInput.value.trim()) {
+            sendChatMessage(chatInput.value.trim());
+            chatInput.value = '';
+        }
+    });
+
+    // Chat Input Enter Key
+    chatInput?.addEventListener('keypress', (e) => {
+        if (e.key === 'Enter' && chatInput.value.trim()) {
+            sendChatMessage(chatInput.value.trim());
+            chatInput.value = '';
+        }
+    });
 
     // Initial Population
     populatePatternList();
@@ -540,20 +615,4 @@ export function updateEnvironmentVisuals(deltaTime) {
     }
 }
 
-// --- Lobby UI Management ---
-export function showLobby() {
-    console.log("Showing lobby");
-    if (uiElements.overlay) uiElements.overlay.style.display = 'none';
-    if (uiElements.gameContainer) uiElements.gameContainer.style.display = 'none'; // Hide game too
-    if (uiElements.lobbyContainer) uiElements.lobbyContainer.style.display = 'flex';
-    state.isInLobby = true; // Update game state
-    initializeLobby(); // Initialize the Websim connection and listeners
-}
-
-export function hideLobby() {
-    console.log("Hiding lobby");
-    if (uiElements.lobbyContainer) uiElements.lobbyContainer.style.display = 'none';
-    // Do not automatically show overlay here; handleLeaveLobbyClick should call stopGame which shows overlay.
-    // If hiding lobby for game start, hideOverlay will be called.
-    state.isInLobby = false; // Update game state
-}
+// Make sure uiElements is accessible if needed elsewhere, though it's mostly used internally here.
