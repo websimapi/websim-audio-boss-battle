@@ -7,7 +7,7 @@ import * as BULLET from './bullet.js';
 import * as AUDIO from './audio.js';
 import * as UI from './ui.js';
 import * as UTILS from './utils.js';
-import { initializeLobby, leaveLobby } from './lobby.js'; // Import lobby functions
+import { leaveLobby } from './lobby.js'; // Import lobby functions
 
 // --- Game State Object ---
 // Centralized state management

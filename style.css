@@ -571,7 +571,7 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
 
 /* --- Multiplayer Lobby Styles --- */
 #lobby-container {
-    display: none; /* Hidden by default */
+    /* display: none; // Controlled by JS */
     position: fixed;
     top: 0;
     left: 0;

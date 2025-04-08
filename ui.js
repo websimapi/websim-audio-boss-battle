@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { availablePatterns, setPatternEnabled, getEnabledPatternNames } from './config.js';
 import { setupAudioContext as initializeAudio, closeAudioContext } from './audio.js';
 import { state, startGame, stopGame, resetGameState, startReplay } from './game.js';
-import { initializeLobby, handleReadyClick, handleLeaveLobbyClick } from './lobby.js'; // Import lobby functions
+import { initializeLobby, handleReadyClick, handleLeaveLobbyClick } from './lobby.js';
 
 // --- DOM Element References ---
 // Make uiElements exportable so other modules could potentially access it if needed (though prefer passing elements)
@@ -44,6 +44,12 @@ export function cacheUIElements() {
         // Replay Elements
         replayControlsContainer: document.getElementById('replay-controls'), 
         exitReplayButton: document.getElementById('exit-replay-button'),     
+
+        // Lobby Elements
+        lobbyButton: document.getElementById('lobby-button'),
+        lobbyContainer: document.getElementById('lobby-container'),
+        readyButton: document.getElementById('ready-button'),
+        leaveLobbyButton: document.getElementById('leave-lobby-button'),
     };
     // Add a check to ensure essential elements were found
     if (!uiElements.canvas || !uiElements.overlay || !uiElements.gameContainer || !uiElements.replayButton) {
@@ -105,6 +111,16 @@ export function setupUIEventListeners() {
         // showOverlay is called by stopGame, which should handle showing the regular overlay
     });
 
+    // Lobby Button
+    uiElements.lobbyButton?.addEventListener('click', () => {
+        // Ensure replay mode is explicitly turned off
+        state.replayMode = false;
+        hideReplayControls(); // Hide replay controls immediately
+    });
+
+    // Lobby Controls
+    uiElements.readyButton?.addEventListener('click', handleReadyClick);
+    uiElements.leaveLobbyButton?.addEventListener('click', handleLeaveLobbyClick);
 
     // Control Scheme Selection
     uiElements.controlSchemeRadios?.forEach(radio => {
@@ -524,4 +540,20 @@ export function updateEnvironmentVisuals(deltaTime) {
     }
 }
 
-// Make sure uiElements is accessible if needed elsewhere, though it's mostly used internally here.
+// --- Lobby UI Management ---
+export function showLobby() {
+    console.log("Showing lobby");
+    if (uiElements.overlay) uiElements.overlay.style.display = 'none';
+    if (uiElements.gameContainer) uiElements.gameContainer.style.display = 'none'; // Hide game too
+    if (uiElements.lobbyContainer) uiElements.lobbyContainer.style.display = 'flex';
+    state.isInLobby = true; // Update game state
+    initializeLobby(); // Initialize the Websim connection and listeners
+}
+
+export function hideLobby() {
+    console.log("Hiding lobby");
+    if (uiElements.lobbyContainer) uiElements.lobbyContainer.style.display = 'none';
+    // Do not automatically show overlay here; handleLeaveLobbyClick should call stopGame which shows overlay.
+    // If hiding lobby for game start, hideOverlay will be called.
+    state.isInLobby = false; // Update game state
+}
