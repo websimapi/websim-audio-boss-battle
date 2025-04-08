@@ -288,6 +288,12 @@ function fetchLobbies() {
 
 // Join a lobby by ID
 function joinLobby(lobbyId) {
+    // Check if lobbyId is actually an event (for legacy support when called from click handler)
+    if (lobbyId && typeof lobbyId === 'object' && lobbyId.preventDefault) {
+        // Extract from input instead
+        lobbyId = UI.uiElements.lobbyCodeInput.value.trim();
+    }
+    
     UI.uiElements.lobbyStatus.textContent = 'Joining lobby...';
     
     try {
