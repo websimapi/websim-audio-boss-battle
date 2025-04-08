@@ -155,20 +155,7 @@ export function spawnBullet(spawnConfig) {
     // --- Calculate Direction ---
     let direction;
     if (spawnConfig.targetPlayer && player) {
-        // In multiplayer, randomly select a player to target
-        let targetPlayer = player;
-        
-        // If multiplayer and there are other players, sometimes target them instead of the local player
-        if (state.otherPlayersGroup && state.otherPlayersGroup.children.length > 0 && Math.random() > 0.5) {
-            // Get random player from other players group
-            const otherPlayersArray = state.otherPlayersGroup.children;
-            const randomPlayer = otherPlayersArray[Math.floor(seededRandom() * otherPlayersArray.length)];
-            if (randomPlayer) {
-                targetPlayer = randomPlayer;
-            }
-        }
-        
-        direction = new THREE.Vector3().subVectors(targetPlayer.position, bullet.position);
+        direction = new THREE.Vector3().subVectors(player.position, bullet.position);
         if (direction.lengthSq() > 0.001) { // Avoid normalizing zero vector
             direction.normalize();
             // Apply inaccuracy based on audio, difficulty, and randomness
@@ -182,7 +169,7 @@ export function spawnBullet(spawnConfig) {
         // Use provided direction or default downwards
         direction = spawnConfig.direction ? spawnConfig.direction.clone().normalize() : new THREE.Vector3(0, -1, 0);
     }
-    
+
     // Apply spread if specified
     if (spawnConfig.spread) {
         // Reduce spread slightly with difficulty
