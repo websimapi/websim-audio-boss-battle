@@ -170,6 +170,30 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
     fill: var(--text-dark);
 }
 
+#replay-button {
+    background-color: transparent;
+    color: var(--success-color);
+    border: 1px solid var(--success-color);
+}
+
+#replay-button:hover:not(:disabled) {
+    background-color: rgba(68, 255, 136, 0.1);
+    transform: translateY(-1px);
+    box-shadow: 0 2px 8px rgba(68, 255, 136, 0.2);
+}
+
+#lobby-button {
+    background-color: transparent;
+    color: var(--secondary-color); /* Use magenta */
+    border: 1px solid var(--secondary-color);
+}
+
+#lobby-button:hover:not(:disabled) {
+    background-color: rgba(255, 0, 255, 0.1); /* Magenta glow */
+    transform: translateY(-1px);
+    box-shadow: 0 2px 8px rgba(255, 0, 255, 0.2);
+}
+
 /* --- Loading Indicator --- */
 #loading-message {
     margin-top: 0; /* Reset margin */
@@ -191,121 +215,6 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
 
 @keyframes spin {
     to { transform: rotate(360deg); }
-}
-
-/* --- Lobby Info --- */
-#lobby-info {
-    margin-bottom: 2em;
-    padding: 1em 1.5em;
-    border: 1px solid var(--background-light);
-    border-radius: 8px;
-    background-color: rgba(10, 10, 15, 0.4);
-    width: 100%;
-    text-align: left;
-}
-
-#lobby-info h3 {
-    font-family: var(--font-primary);
-    text-align: center;
-    color: var(--primary-color);
-    margin: 0 0 1em 0;
-    font-size: 1.2rem;
-    border-bottom: 1px solid var(--background-light);
-    padding-bottom: 0.5em;
-}
-
-#player-list {
-    list-style: none;
-    padding: 0;
-    margin: 0 0 1em 0;
-    max-height: 150px;
-    overflow-y: auto;
-}
-
-#player-list li {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0.6em 0.8em;
-    margin-bottom: 0.5em;
-    background-color: rgba(42, 42, 74, 0.6); /* --background-light with alpha */
-    border-radius: 5px;
-    border-left: 4px solid var(--text-dark); /* Default border */
-    transition: border-left-color 0.3s ease;
-}
-
-#player-list li.ready {
-    border-left-color: var(--success-color); /* Green border for ready */
-}
-
-#player-list li.host {
-    border-left-color: var(--primary-color); /* Cyan border for host */
-}
-
-#player-list .player-info {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-}
-
-#player-list img.avatar {
-    width: 30px;
-    height: 30px;
-    border-radius: 50%;
-    border: 1px solid var(--background-light);
-}
-
-#player-list .username {
-    font-weight: bold;
-    color: var(--text-light);
-}
-#player-list .you-tag {
-    font-size: 0.8em;
-    color: var(--accent-color);
-    margin-left: 5px;
-    font-weight: normal;
-}
-#player-list .host-tag {
-    font-size: 0.8em;
-    color: var(--primary-color);
-     margin-left: 5px;
-    font-weight: normal;
-}
-
-#player-list .status-indicator {
-    font-size: 0.9em;
-    font-weight: bold;
-}
-
-#player-list .status-indicator.waiting {
-    color: var(--text-dark);
-}
-#player-list .status-indicator.ready {
-    color: var(--success-color);
-}
-
-#host-instructions, #client-instructions {
-    text-align: center;
-    font-style: italic;
-    color: var(--text-medium);
-    margin-top: 1em;
-    font-size: 0.9rem;
-}
-
-/* Scrollbar Styling for player list */
-#player-list::-webkit-scrollbar {
-    width: 8px;
-}
-#player-list::-webkit-scrollbar-track {
-    background: rgba(10, 10, 15, 0.4);
-    border-radius: 4px;
-}
-#player-list::-webkit-scrollbar-thumb {
-    background-color: var(--background-light);
-    border-radius: 4px;
-}
-#player-list::-webkit-scrollbar-thumb:hover {
-    background-color: var(--primary-color);
 }
 
 /* --- Game Settings Section --- */
@@ -608,30 +517,13 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
     font-weight: bold;
     color: var(--accent-color); /* Highlight values */
     font-family: var(--font-primary); /* Use tech font */
-    min-width: 30px; /* Adjusted alignment space */
+    min-width: 50px; /* Ensure alignment */
     display: inline-block;
     text-align: right;
     margin-left: 5px;
 }
-#stats #total-players {
-    color: var(--text-light); /* Total players less prominent */
-    font-family: var(--font-secondary);
-    font-weight: normal;
-}
 
 /* --- Replay Controls --- */
-#replay-button {
-    background-color: transparent;
-    color: var(--success-color);
-    border: 1px solid var(--success-color);
-}
-
-#replay-button:hover:not(:disabled) {
-    background-color: rgba(68, 255, 136, 0.1);
-    transform: translateY(-1px);
-    box-shadow: 0 2px 8px rgba(68, 255, 136, 0.2);
-}
-
 #replay-controls {
     position: absolute;
     bottom: 15px;
@@ -677,33 +569,182 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
     box-shadow: 0 2px 8px rgba(255, 68, 68, 0.3);
 }
 
-/* --- Other Player Visuals --- */
-.other-player-mesh {
-    /* Basic style, can be customized further */
-    /* Color/opacity set in player.js */
+/* --- Multiplayer Lobby Styles --- */
+#lobby-container {
+    display: none; /* Hidden by default */
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background-color: rgba(10, 10, 15, 0.9);
+    backdrop-filter: blur(5px);
+    -webkit-backdrop-filter: blur(5px);
+    z-index: 110; /* Above game, potentially above overlay if needed */
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 1em;
+    animation: fadeInOverlay 0.4s ease-out forwards; /* Reuse fade-in */
 }
 
-/* --- Button Adjustments --- */
+.lobby-content {
+    background-color: var(--background-medium);
+    border: 1px solid var(--background-light);
+    border-radius: 15px;
+    padding: 2em 2.5em;
+    max-width: 800px; /* Wider lobby */
+    width: 90%;
+    max-height: 90vh; /* Limit height */
+    box-shadow: 0 10px 30px rgba(255, 0, 255, 0.15), 0 0 15px rgba(0, 234, 255, 0.1); /* Different glow */
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    overflow-y: auto; /* Allow scrolling if needed */
+}
+
+.lobby-title {
+    font-family: var(--font-primary);
+    font-weight: 600;
+    font-size: 2rem;
+    margin-bottom: 1em;
+    color: var(--secondary-color); /* Magenta title */
+    text-shadow: 0 0 5px var(--secondary-color), 0 0 10px var(--secondary-color);
+    letter-spacing: 1px;
+    border-bottom: 1px solid var(--background-light);
+    padding-bottom: 0.5em;
+    width: 100%;
+}
+
+#player-list-container {
+    width: 100%;
+    margin-bottom: 2em;
+    background-color: rgba(10, 10, 15, 0.6);
+    padding: 1em 1.5em;
+    border-radius: 8px;
+    border: 1px solid var(--background-light);
+}
+
+#player-list-container h3 {
+    font-family: var(--font-primary);
+    font-size: 1.2rem;
+    margin: 0 0 1em 0;
+    text-align: left;
+    color: var(--text-light);
+    font-weight: 500;
+    padding-bottom: 0.5em;
+    border-bottom: 1px solid var(--background-light);
+}
+
+#lobby-player-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    max-height: 40vh; /* Limit list height */
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.8em;
+}
+
+/* Player List Scrollbar */
+#lobby-player-list::-webkit-scrollbar { width: 10px; }
+#lobby-player-list::-webkit-scrollbar-track { background: rgba(10, 10, 15, 0.4); border-radius: 5px; }
+#lobby-player-list::-webkit-scrollbar-thumb { background-color: var(--background-light); border-radius: 5px; border: 2px solid transparent; background-clip: content-box; }
+#lobby-player-list::-webkit-scrollbar-thumb:hover { background-color: var(--secondary-color); } /* Magenta thumb hover */
+
+.player-entry {
+    display: flex;
+    align-items: center;
+    gap: 15px;
+    padding: 10px 15px;
+    background-color: var(--background-medium);
+    border-radius: 6px;
+    border-left: 4px solid var(--background-light); /* Default border */
+    transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.player-entry.ready {
+    border-left-color: var(--success-color); /* Green border for ready */
+    background-color: rgba(68, 255, 136, 0.08);
+}
+
+.player-entry.host {
+     border-left-color: var(--primary-color); /* Cyan border for host */
+}
+
+.player-avatar {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 2px solid var(--background-light);
+}
+
+.player-info {
+    flex-grow: 1;
+    text-align: left;
+}
+
+.player-username {
+    font-weight: bold;
+    font-size: 1.1rem;
+    color: var(--text-light);
+}
+.player-username.you {
+    color: var(--accent-color); /* Highlight own username */
+}
+
+.player-status {
+    font-size: 0.9rem;
+    color: var(--text-medium);
+}
+
+.player-status.ready {
+    color: var(--success-color);
+    font-weight: bold;
+}
+
+.player-host-indicator {
+    font-size: 0.8rem;
+    color: var(--primary-color);
+    background-color: rgba(0, 234, 255, 0.1);
+    padding: 2px 6px;
+    border-radius: 4px;
+    margin-left: 8px;
+}
+
+.lobby-controls {
+    display: flex;
+    gap: 1.5em;
+    margin-top: 1em;
+    padding-top: 1.5em;
+    border-top: 1px solid var(--background-light);
+    width: 100%;
+    justify-content: center;
+}
+
+/* Ready button specific style for 'Unready' state */
 #ready-button.ready {
-     background: var(--success-color);
-     color: var(--background-dark);
-     border-color: var(--success-color);
-     box-shadow: 0 2px 8px rgba(68, 255, 136, 0.3);
+    background: linear-gradient(135deg, var(--success-color), #33cc77); /* Green gradient */
+    box-shadow: 0 4px 15px rgba(68, 255, 136, 0.3), 0 0 5px rgba(68, 255, 136, 0.2);
 }
 #ready-button.ready:hover:not(:disabled) {
-    background: linear-gradient(135deg, var(--success-color), #3add7a); /* Slightly different green gradient */
-    transform: translateY(-1px);
-    box-shadow: 0 4px 12px rgba(68, 255, 136, 0.4);
+    background: linear-gradient(135deg, #33cc77, var(--success-color));
+    box-shadow: 0 6px 20px rgba(68, 255, 136, 0.4), 0 0 10px rgba(68, 255, 136, 0.3);
 }
-#ready-button:not(.ready) { /* Default (not ready) style */
-     background-color: transparent;
-     color: var(--accent-color);
-     border: 1px solid var(--accent-color);
+
+/* Leave button specific style */
+.button.danger {
+    background-color: transparent;
+    color: var(--danger-color);
+    border: 1px solid var(--danger-color);
 }
-#ready-button:not(.ready):hover:not(:disabled) {
-    background-color: rgba(255, 255, 0, 0.1);
+.button.danger:hover:not(:disabled) {
+    background-color: rgba(255, 68, 68, 0.15);
     transform: translateY(-1px);
-    box-shadow: 0 2px 8px rgba(255, 255, 0, 0.2);
+    box-shadow: 0 2px 8px rgba(255, 68, 68, 0.3);
 }
 
 /* --- Responsive Adjustments --- */
@@ -754,5 +795,31 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
         padding: 8px 15px;
         font-size: 0.9rem;
         gap: 10px;
+    }
+    #lobby-container .lobby-content {
+        padding: 1.5em;
+        max-width: 95%;
+    }
+    .lobby-title {
+        font-size: 1.8rem;
+    }
+    .player-entry {
+        gap: 10px;
+        padding: 8px 10px;
+    }
+    .player-avatar {
+        width: 35px;
+        height: 35px;
+    }
+    .player-username {
+        font-size: 1rem;
+    }
+    .player-status {
+        font-size: 0.8rem;
+    }
+    .lobby-controls {
+        flex-direction: column;
+        gap: 1em;
+        align-items: center;
     }
 }

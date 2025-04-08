@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { availablePatterns, setPatternEnabled, getEnabledPatternNames } from './config.js';
 import { setupAudioContext as initializeAudio, closeAudioContext } from './audio.js';
 import { state, startGame, stopGame, resetGameState, startReplay } from './game.js';
+import { initializeLobby, handleReadyClick, handleLeaveLobbyClick } from './lobby.js'; // Import lobby functions
 
 // --- DOM Element References ---
 // Make uiElements exportable so other modules could potentially access it if needed (though prefer passing elements)
@@ -10,6 +11,7 @@ export let uiElements = {};
 
 export function cacheUIElements() {
     uiElements = {
+        // Game Elements
         canvas: document.getElementById('game-canvas'),
         audioUpload: document.getElementById('audio-upload'),
         startButton: document.getElementById('start-button'),

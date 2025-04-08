@@ -1,13 +1,9 @@
 // --- Game Configuration ---
 
-// NOTE: Some config values might be overridden by host settings in multiplayer
-
 export const PLAYER_RADIUS = 0.15;
 export const PLAYER_COLOR_NORMAL = 0x00ff00;
-export const PLAYER_COLOR_OTHER = 0x00aaff; // Color for other players
 export const PLAYER_COLOR_HIT = 0xffffff;
 export const PLAYER_HIT_DURATION = 150; // ms
-export const OTHER_PLAYER_LERP_FACTOR = 10; // Smoothing for other players
 
 export const BOSS_COLOR_BASE = 0xff0000;
 export const BOSS_PULSATE_SPEED = 2; // Base speed factor for boss pulsation
@@ -115,12 +111,6 @@ export const AMBIENT_LIGHT_LERP_FACTOR = 3;
 export const VIGNETTE_MAX_BLUR = 60; // px
 export const VIGNETTE_MAX_SPREAD = 50; // px
 export const VIGNETTE_MAX_ALPHA = 0.6;
-
-// --- Multiplayer Settings ---
-export const ROOM_STATE_UPDATE_INTERVAL = 100; // ms (10 times per second) - Balance between responsiveness and load
-export const PRESENCE_UPDATE_INTERVAL = 50;   // ms (20 times per second) - Player position updates
-export const AUDIO_LOAD_TIMEOUT = 15000; // ms - Max time clients wait for audio download
-export const START_DELAY = 3000; // ms - Delay between host pressing start and game actually beginning
 
 // --- Initial Game Settings ---
 export const defaultSettings = {
