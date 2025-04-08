@@ -324,8 +324,11 @@ function hostStartMatch() {
          return;
     }
 
-    const enabledPatterns = currentMatch.settings?.enabledPatterns || [];
+    const enabledPatterns = Array.isArray(currentMatch.settings?.enabledPatterns) 
+        ? currentMatch.settings.enabledPatterns.filter(p => p) 
+        : [];
     const patternsValid = enabledPatterns.length > 0;
+    
     if (!patternsValid) {
         console.error("Cannot start match: No patterns selected in match settings.");
         alert("Cannot start match: Select at least one bullet pattern.");
@@ -336,14 +339,16 @@ function hostStartMatch() {
     const presenceData = room.presence;
     const playerSlots = currentMatch.playerSlots || {};
     let allReady = true;
+    
     for (const pId in playerSlots) {
         if (pId !== room.clientId) { 
-             if (presenceData[pId] && !presenceData[pId]?.isReady) {
+             if (!presenceData[pId] || !presenceData[pId].isReady) {
                 allReady = false;
                 break;
             }
         }
     }
+    
     if (!allReady) {
         console.error("Cannot start match: Not all players are ready.");
         alert("Cannot start match: Waiting for all players to be ready.");
@@ -412,14 +417,12 @@ function handleMatchUpdate(matchData) {
     if (matchData.settings) {
         if (JSON.stringify(state.settings) !== JSON.stringify(matchData.settings)) {
             console.log("Match settings updated:", matchData.settings);
-            // Merge incoming settings with defaults, then assign to state
             const newEffectiveSettings = { ...defaultSettings, ...matchData.settings };
             state.settings = newEffectiveSettings;
             state.maxHealth = state.settings.startHealth;
             if (!state.gameRunning) state.playerHealth = state.maxHealth;
             if (UI.uiElements.matchRoomOverlay?.style.display === 'flex') {
-                // Use the merged settings to sync UI
-                UI.syncMatchSettingsUI(newEffectiveSettings, true); // Force update for MP settings
+                UI.syncMatchSettingsUI(newEffectiveSettings, true); 
                 if (state.isHost) UI.checkHostCanStart();
             }
         }
