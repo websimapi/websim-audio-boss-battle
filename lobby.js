@@ -336,9 +336,11 @@ function hostStartMatch() {
     const playerSlots = currentMatch.playerSlots || {};
     let allReady = true;
     for (const pId in playerSlots) {
-        if (!presenceData[pId]?.isReady) {
-            allReady = false;
-            break;
+        if (pId !== room.clientId) { 
+             if (presenceData[pId] && !presenceData[pId]?.isReady) {
+                allReady = false;
+                break;
+            }
         }
     }
     if (!allReady) {
@@ -464,17 +466,21 @@ window.addEventListener('ui-setting-changed', (event) => {
     if (state.isHost && state.currentMatchId && room) {
         const { setting, value } = event.detail;
         console.log(`Host updating match ${state.currentMatchId} setting: ${setting} =`, value);
+
+        // Update local state optimistically ONLY IF the setting is simple (not enabledPatterns)
+        // For enabledPatterns, we rely solely on roomState propagation for validation consistency.
+        if (setting !== 'enabledPatterns') {
+             state.settings[setting] = value;
+        }
+         // Update health locally if changed
+         if (setting === 'startHealth') {
+             state.maxHealth = value;
+             if (!state.gameRunning) state.playerHealth = state.maxHealth;
+         }
+
+        // Prepare the update for room state
         const settingUpdate = { [setting]: value };
         const update = { matches: { [state.currentMatchId]: { settings: settingUpdate } } };
         room.updateRoomState(update);
-        state.settings[setting] = value;
-        if (setting === 'enabledPatterns') {
-            UI.validatePatternSelection(true);
-            UI.checkHostCanStart();
-        }
-        if (setting === 'startHealth') {
-            state.maxHealth = value;
-            if (!state.gameRunning) state.playerHealth = state.maxHealth;
-        }
     }
 });
