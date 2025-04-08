@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { availablePatterns, setPatternEnabled, getEnabledPatternNames } from './config.js';
 import { setupAudioContext as initializeAudio, closeAudioContext } from './audio.js';
 import { state, startGame, stopGame, resetGameState, startReplay } from './game.js';
+import * as MP from './multiplayer.js';
 
 // --- DOM Element References ---
 // Make uiElements exportable so other modules could potentially access it if needed (though prefer passing elements)
@@ -42,6 +43,7 @@ export function cacheUIElements() {
         // Replay Elements
         replayControlsContainer: document.getElementById('replay-controls'), 
         exitReplayButton: document.getElementById('exit-replay-button'),     
+        multiplayerButton: document.getElementById('multiplayer-button'),
     };
     // Add a check to ensure essential elements were found
     if (!uiElements.canvas || !uiElements.overlay || !uiElements.gameContainer || !uiElements.replayButton) {
@@ -103,6 +105,15 @@ export function setupUIEventListeners() {
         // showOverlay is called by stopGame, which should handle showing the regular overlay
     });
 
+    // Multiplayer Button
+    uiElements.multiplayerButton?.addEventListener('click', () => {
+        if (state.audioContext && state.audioContext.state === 'suspended') {
+            state.audioContext.resume().catch(e => {
+                console.error("Error resuming AudioContext:", e);
+            });
+        }
+        MP.showMultiplayerOverlay();
+    });
 
     // Control Scheme Selection
     uiElements.controlSchemeRadios?.forEach(radio => {

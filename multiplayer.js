@@ -1,311 +1,972 @@
-import { state, startGame, stopGame, resetGameState, applyDamage } from './game.js';
+// --- Multiplayer Functionality ---
+import { state, startGame, stopGame, resetGameState } from './game.js';
 import * as UI from './ui.js';
-import * as PLAYER from './player.js';
-import * as BOSS from './boss.js';
 import * as AUDIO from './audio.js';
-import { seededRandom, setSeed } from './utils.js';
 
-const HOST_STATE_UPDATE_INTERVAL = 100; // ms - How often host sends authoritative state
-const CLIENT_POSITION_UPDATE_INTERVAL = 50; // ms - How often clients send position
-const AUDIO_SYNC_INTERVAL = 1000; // ms - How often host sends audio time
+// Multiplayer state
+export const mpState = {
+    room: null,             // WebsimSocket instance
+    isHost: false,          // Whether the current user is the host
+    isReady: false,         // Whether the current user is ready
+    lobbyCode: '',          // The lobby code/room ID
+    hostId: '',             // Client ID of the host
+    audioObjectURL: null,   // Object URL for the audio file in multiplayer
+    audioFilename: null,    // Name of the uploaded audio file
+    songDuration: 0,        // Duration of the song
+    gameStarted: false,     // Whether the multiplayer game has started
+    joinedMidGame: false,   // Whether the user joined mid-game
+};
 
-let lastPositionUpdateTime = 0;
-let lastHostStateUpdateTime = 0;
-let lastAudioSyncTime = 0;
-
-export async function initializeWebsim() {
-    state.room = new WebsimSocket();
-    console.log("Initializing Websim...");
-
-    state.room.onmessage = handleWebsimEvent;
-
-    await state.room.initialize();
-    console.log("Websim initialized. Client ID:", state.room.clientId);
-    console.log("Initial Peers:", state.room.peers);
-    console.log("Initial Room State:", state.room.roomState);
-    console.log("Initial Presence:", state.room.presence);
-
-    // --- Set Initial Presence ---
-    // Determine initial state (spectator if game in progress)
-    const initialGameState = state.room.roomState?.gameState || 'lobby';
-    const isSpectator = initialGameState === 'playing' || initialGameState === 'gameover'; // Join as spectator if game is on or just ended
-
-    state.room.updatePresence({
-        x: state.player?.position.x ?? 0,
-        y: state.player?.position.y ?? 0,
-        health: state.settings.startHealth,
-        maxHealth: state.settings.startHealth, // Include maxHealth for UI
-        isDead: false,
-        isReady: false,
-        isPlaying: !isSpectator, // Play if joining lobby
-        isSpectating: isSpectator,
-        username: state.room.peers[state.room.clientId]?.username || 'Player',
-        avatarUrl: state.room.peers[state.room.clientId]?.avatarUrl || '',
-    });
-    console.log("Initial presence sent.");
-
-    // --- Attempt to become host if none exists ---
-    if (!state.room.roomState?.hostClientId) {
-        console.log("No host found, attempting to become host...");
-        try {
-            // Attempt to set hostClientId and initial game state atomically
-            // This might fail if another client does it concurrently, which is fine.
-            state.room.updateRoomState({
-                hostClientId: state.room.clientId,
-                gameState: 'lobby',
-                gameSettings: state.settings, // Initialize with default/current settings
-                audioUrl: null,
-                audioFileName: null,
-                gameSeed: null,
-                gameStartTime: null,
-                currentAudioTime: 0,
-                bossState: null, // No boss state initially
-            });
-            console.log("Set self as host in room state.");
-        } catch (e) {
-            console.warn("Failed to set self as host, likely another client was faster:", e);
-        }
-    } else {
-        console.log(`Host already exists: ${state.room.roomState.hostClientId}`);
-        // Ensure local settings match room state if we are not the host
-        if (state.room.roomState.gameSettings) {
-            Object.assign(state.settings, state.room.roomState.gameSettings);
-            state.maxHealth = state.settings.startHealth; // Update max health
-            state.playerHealth = state.maxHealth; // Reset health to max based on host settings
-            UI.updateSettingsDisplay(); // Update UI sliders etc. to match host
-            console.log("Synced settings from host.");
-        }
-        // Load audio if host has already set it
-        if (state.room.roomState.audioUrl && UI.uiElements.audioPlayer) {
-            console.log("Loading audio from host:", state.room.roomState.audioFileName);
-            UI.uiElements.audioPlayer.src = state.room.roomState.audioUrl;
-            // Don't auto-play, just load
-        }
-    }
-
-    // --- Subscriptions ---
-    state.room.subscribeRoomState(handleRoomStateUpdate);
-    state.room.subscribePresence(handlePresenceUpdate);
-    state.room.subscribePresenceUpdateRequests(handlePresenceRequest);
-
-    // Initial UI update based on current state
-    handleRoomStateUpdate(state.room.roomState);
-    handlePresenceUpdate(state.room.presence);
-
-    console.log("Websim setup complete.");
+// Cache UI elements for multiplayer functionality
+export function cacheMPElements() {
+    UI.uiElements.multiplayerButton = document.getElementById('multiplayer-button');
+    UI.uiElements.multiplayerOverlay = document.getElementById('multiplayer-overlay');
+    UI.uiElements.createLobbyButton = document.getElementById('create-lobby-button');
+    UI.uiElements.joinLobbyButton = document.getElementById('join-lobby-button');
+    UI.uiElements.joinForm = document.getElementById('join-form');
+    UI.uiElements.lobbyCodeInput = document.getElementById('lobby-code-input');
+    UI.uiElements.connectToLobbyButton = document.getElementById('connect-to-lobby-button');
+    UI.uiElements.cancelJoinButton = document.getElementById('cancel-join-button');
+    UI.uiElements.lobbyContainer = document.getElementById('lobby-container');
+    UI.uiElements.hostControls = document.getElementById('host-controls');
+    UI.uiElements.mpAudioUpload = document.getElementById('mp-audio-upload');
+    UI.uiElements.mpStartGameButton = document.getElementById('mp-start-game-button');
+    UI.uiElements.mpSettingsButton = document.getElementById('mp-settings-button');
+    UI.uiElements.closeLobbyButton = document.getElementById('close-lobby-button');
+    UI.uiElements.mpSettingsPanel = document.getElementById('mp-settings-panel');
+    UI.uiElements.lobbyCode = document.getElementById('lobby-code');
+    UI.uiElements.mpSongName = document.getElementById('mp-song-name');
+    UI.uiElements.toggleReadyButton = document.getElementById('toggle-ready-button');
+    UI.uiElements.leaveLobbyButton = document.getElementById('leave-lobby-button');
+    UI.uiElements.connectedPlayers = document.getElementById('connected-players');
+    UI.uiElements.backButton = document.getElementById('back-button');
+    UI.uiElements.lobbyStatus = document.getElementById('lobby-status');
 }
 
-// --- Update Handlers ---
+// Setup event listeners for multiplayer UI
+export function setupMPEventListeners() {
+    UI.uiElements.multiplayerButton?.addEventListener('click', showMultiplayerOverlay);
+    UI.uiElements.createLobbyButton?.addEventListener('click', createLobby);
+    UI.uiElements.joinLobbyButton?.addEventListener('click', showJoinForm);
+    UI.uiElements.cancelJoinButton?.addEventListener('click', hideJoinForm);
+    UI.uiElements.connectToLobbyButton?.addEventListener('click', joinLobby);
+    UI.uiElements.mpAudioUpload?.addEventListener('change', handleMPAudioUpload);
+    UI.uiElements.mpStartGameButton?.addEventListener('click', startMPGame);
+    UI.uiElements.mpSettingsButton?.addEventListener('click', toggleSettingsPanel);
+    UI.uiElements.closeLobbyButton?.addEventListener('click', closeLobby);
+    UI.uiElements.toggleReadyButton?.addEventListener('click', toggleReady);
+    UI.uiElements.leaveLobbyButton?.addEventListener('click', leaveLobby);
+    UI.uiElements.backButton?.addEventListener('click', hideMultiplayerOverlay);
+}
 
-function handleRoomStateUpdate(roomState) {
-    // console.log("Room state update received:", roomState);
-    const oldGameState = state.gameState;
-    const isHost = state.room?.clientId === roomState?.hostClientId;
+// Initialize settings panel by cloning the main game settings
+function initSettingsPanel() {
+    const mainSettings = document.getElementById('game-settings');
+    if (mainSettings && UI.uiElements.mpSettingsPanel) {
+        // Clone the game settings
+        const settingsClone = mainSettings.cloneNode(true);
+        settingsClone.id = 'mp-game-settings';
+        
+        // Clear any existing content
+        UI.uiElements.mpSettingsPanel.innerHTML = '';
+        UI.uiElements.mpSettingsPanel.appendChild(settingsClone);
+        
+        // Re-initialize event listeners for the cloned settings
+        const difficultySlider = settingsClone.querySelector('#difficulty-slider');
+        const bulletDensitySlider = settingsClone.querySelector('#bullet-density-slider');
+        const patternComplexitySlider = settingsClone.querySelector('#pattern-complexity-slider');
+        const startHealthSlider = settingsClone.querySelector('#start-health-slider');
+        const regenRateSlider = settingsClone.querySelector('#regen-rate-slider');
+        const controlSchemeRadios = settingsClone.querySelectorAll('input[name="control-scheme"]');
+        const patternCheckboxes = settingsClone.querySelectorAll('#pattern-list input[type="checkbox"]');
+        
+        difficultySlider?.addEventListener('input', handleMPSettingChange);
+        bulletDensitySlider?.addEventListener('input', handleMPSettingChange);
+        patternComplexitySlider?.addEventListener('input', handleMPSettingChange);
+        startHealthSlider?.addEventListener('input', handleMPSettingChange);
+        regenRateSlider?.addEventListener('input', handleMPSettingChange);
+        
+        controlSchemeRadios.forEach(radio => radio.addEventListener('change', handleMPSettingChange));
+        patternCheckboxes.forEach(checkbox => checkbox.addEventListener('change', handleMPPatternChange));
+    }
+}
 
-    // Update Host Status
-    state.isHost = isHost;
-
-    // Update Game Settings (Non-hosts sync from host)
-    if (!isHost && roomState?.gameSettings) {
-        // Check if settings actually changed before applying
-        if (JSON.stringify(state.settings) !== JSON.stringify(roomState.gameSettings)) {
-            console.log("Syncing game settings from host:", roomState.gameSettings);
-            Object.assign(state.settings, roomState.gameSettings);
+// Handle multiplayer setting changes
+function handleMPSettingChange(event) {
+    // Similar to regular setting handler, but also updates room state
+    const { id, value, type, name } = event.target;
+    const parsedValue = type === 'range' ? parseFloat(value) : value;
+    
+    // Update local state first
+    switch (id || name) {
+        case 'difficulty-slider':
+            state.settings.baseDifficulty = parsedValue;
+            break;
+        case 'bullet-density-slider':
+            state.settings.bulletDensity = parsedValue;
+            break;
+        case 'pattern-complexity-slider':
+            state.settings.patternComplexity = parsedValue;
+            break;
+        case 'start-health-slider':
+            state.settings.startHealth = parseInt(value);
             state.maxHealth = state.settings.startHealth;
-            // Don't reset current health here, only max health. Health updates come via presence.
-            UI.updateSettingsDisplay(); // Update UI controls
-            UI.populatePatternList(); // Repopulate patterns based on host settings
-            UI.validatePatternSelection(); // Re-validate start button
-        }
+            break;
+        case 'regen-rate-slider':
+            state.settings.regenMultiplier = parsedValue;
+            break;
+        case 'control-scheme':
+            state.settings.controlScheme = value;
+            break;
     }
-
-    // Update Audio (Non-hosts load from host)
-    if (!isHost && roomState?.audioUrl && UI.uiElements.audioPlayer && UI.uiElements.audioPlayer.src !== roomState.audioUrl) {
-        console.log("Loading audio from host:", roomState.audioFileName);
-        UI.uiElements.audioPlayer.src = roomState.audioUrl;
-        UI.setAudioLoading(false, `Ready to play: ${roomState.audioFileName || 'audio loaded'}`); // Assume loaded once URL is set
-        UI.validatePatternSelection(); // Re-validate start button
+    
+    // Update display (clone might have different IDs)
+    UI.updateSettingsDisplay();
+    
+    // Broadcast the settings to other players
+    if (mpState.room && mpState.isHost) {
+        mpState.room.updateRoomState({
+            settings: state.settings
+        });
     }
-    // Handle audio file name display changes for everyone
-    if (roomState?.audioFileName && state.audioFileName !== roomState.audioFileName) {
-        state.audioFileName = roomState.audioFileName;
-        if (!isHost) { // Update status message for clients
-            UI.updateOverlayStatus(`Host loaded: ${state.audioFileName}. Ready up!`);
-        }
-    } else if (roomState?.audioUrl === null && state.audioFileName !== null) {
-        // Host removed audio
-        state.audioFileName = null;
-        if (!isHost) {
-            UI.updateOverlayStatus(`Host removed audio. Waiting for upload...`);
-        }
-    }
-
-    // Update Boss State (Non-hosts sync)
-    if (!isHost && roomState?.bossState && state.boss) {
-        // Lerp local boss towards host's authoritative state in updateBoss
-        state.targetBossState = roomState.bossState; // Store target for lerping
-    }
-
-    // Update Game Seed (Sync for all)
-    if (roomState?.gameSeed && state.gameSeed !== roomState.gameSeed) {
-        console.log("Syncing game seed:", roomState.gameSeed);
-        state.gameSeed = roomState.gameSeed;
-        setSeed(state.gameSeed); // Set the seed for RNG
-    }
-
-    // Update Game State ('lobby', 'playing', 'gameover')
-    if (roomState?.gameState && state.gameState !== roomState.gameState) {
-        console.log(`Game state changed: ${oldGameState} -> ${roomState.gameState}`);
-        state.gameState = roomState.gameState;
-
-        if (state.gameState === 'playing') {
-            // Store start time from host
-            state.gameStartTime = roomState.gameStartTime || performance.now(); // Use host time or fallback
-            // Use current presence isPlaying/isSpectating status to determine mode
-            const myPresence = state.room.presence[state.room.clientId];
-            state.isSpectating = myPresence?.isSpectating ?? (oldGameState === 'lobby' ? false : true); // Spectate if joined mid-game
-
-            // Reset relevant parts of local state BEFORE starting game
-            resetGameState(false); // false = don't clear replay data (we don't use it anymore)
-
-            startGame(state.isSpectating); // Start local game simulation
-
-            // Audio Sync for Spectators / Initial Sync
-            if (UI.uiElements.audioPlayer && roomState?.currentAudioTime > 0) {
-                const targetTime = roomState.currentAudioTime + (performance.now() - (roomState.lastAudioSyncTimestamp || performance.now())) / 1000;
-                console.log(`Syncing audio to host time: ${targetTime.toFixed(2)}s`);
-                UI.uiElements.audioPlayer.currentTime = Math.max(0, targetTime);
-            }
-
-        } else if (state.gameState === 'lobby') {
-            if (oldGameState === 'playing' || oldGameState === 'gameover') {
-                stopGame("Returning to lobby"); // Stop local simulation if running
-                resetGameState(false); // Reset state for lobby
-                // Ensure presence reflects lobby state
-                state.room.updatePresence({ isPlaying: true, isSpectating: false, isReady: false, isDead: false, health: state.maxHealth });
-            }
-            // Ensure overlay is shown correctly for lobby
-            UI.showOverlay("Waiting in lobby...", false);
-            UI.updateLobbyList(); // Refresh lobby list
-            UI.setSettingsEnabled(isHost); // Re-enable settings only for host
-
-        } else if (state.gameState === 'gameover') {
-            stopGame("Game Over!"); // Stop local simulation
-            // Overlay is shown by stopGame
-            UI.showOverlay("Game Over! Waiting for host...", false);
-            UI.updateLobbyList(); // Refresh lobby list
-        }
-    }
-
-    // --- Audio Sync (Spectators/Catch-up) ---
-    // If playing and audio exists, non-hosts check sync periodically
-    if (state.gameState === 'playing' && !isHost && UI.uiElements.audioPlayer?.duration && roomState?.currentAudioTime !== undefined) {
-        const audioPlayer = UI.uiElements.audioPlayer;
-        const hostTime = roomState.currentAudioTime;
-        const timeSinceHostSync = (performance.now() - (roomState.lastAudioSyncTimestamp || performance.now())) / 1000;
-        const estimatedHostTime = hostTime + timeSinceHostSync;
-        const clientTime = audioPlayer.currentTime;
-        const diff = estimatedHostTime - clientTime;
-
-        // Resync if difference is significant (e.g., > 0.5 seconds)
-        if (Math.abs(diff) > 0.5) {
-            console.warn(`Audio Sync: Client ${clientTime.toFixed(2)}s, Est. Host ${estimatedHostTime.toFixed(2)}s. Resyncing.`);
-            audioPlayer.currentTime = Math.max(0, Math.min(audioPlayer.duration, estimatedHostTime));
-        }
-    }
-
-    // Update UI based on overall state
-    UI.updateLobbyList(); // Refresh lobby list on any room state change
-    UI.setSettingsEnabled(isHost && state.gameState === 'lobby');
-    UI.updateStartButton(); // Update host's start button based on readiness
-
 }
 
-function handlePresenceUpdate(presence) {
-    // console.log("Presence update received:", presence);
-
-    // Update local player representations
-    for (const clientId in presence) {
-        const peerPresence = presence[clientId];
-        const peerInfo = state.room.peers[clientId]; // Get username/avatar
-
-        if (!peerInfo) {
-            // Peer left but presence update arrived late, clean up local state
-            if (state.players[clientId]) {
-                PLAYER.removePlayerMesh(clientId);
+// Handle pattern checkbox changes in multiplayer
+function handleMPPatternChange(event) {
+    if (event.target.type === 'checkbox') {
+        const patternName = event.target.dataset.patternName;
+        const isEnabled = event.target.checked;
+                        
+        // Update local pattern state
+        import('./config.js').then(CONFIG => {
+            CONFIG.setPatternEnabled(patternName, isEnabled);
+            
+            // Broadcast the change to other players
+            if (mpState.room && mpState.isHost) {
+                mpState.room.updateRoomState({
+                    patternStates: CONFIG.availablePatterns.reduce((obj, pattern) => {
+                        obj[pattern.name] = pattern.enabled;
+                        return obj;
+                    }, {})
+                });
             }
-            continue;
-        };
+            
+            // Validate pattern selection
+            UI.validatePatternSelection();
+        });
+    }
+}
 
-        if (clientId === state.room.clientId) {
-            // Update self state if needed (e.g., health updated by request)
-            if (peerPresence.health !== undefined && state.playerHealth !== peerPresence.health) {
-                const damageTaken = state.playerHealth - peerPresence.health;
-                if (damageTaken > 0) {
-                    // applyDamage(damageTaken, 'network'); // Apply damage locally based on confirmed presence state
-                    // This might cause double application if applyDamage was already called before presence update
-                    // Let's just update health directly and trigger effects
-                    state.playerHealth = peerPresence.health;
-                    console.log(`Self health updated via presence: ${state.playerHealth}`);
-                    PLAYER.handlePlayerHit(); // Trigger visual flash
-                    // Game over check is in gameLoop
-                } else {
-                    // Health increased (e.g., regen, maybe powerup later)
-                    state.playerHealth = peerPresence.health;
-                }
-            }
-            if (peerPresence.isDead !== undefined && state.player && !state.player.userData.isDead && peerPresence.isDead) {
-                state.player.userData.isDead = true; // Mark player locally
-                console.log("Player marked as dead via presence update");
-            }
+// Show the multiplayer overlay
+function showMultiplayerOverlay() {
+    UI.uiElements.overlay.style.display = 'none';
+    UI.uiElements.multiplayerOverlay.style.display = 'flex';
+    hideJoinForm();
+    
+    // Initialize settings panel (do this each time to ensure settings are current)
+    initSettingsPanel();
+}
 
+// Hide the multiplayer overlay and return to main menu
+function hideMultiplayerOverlay() {
+    UI.uiElements.multiplayerOverlay.style.display = 'none';
+    UI.uiElements.overlay.style.display = 'flex';
+    
+    // If in a lobby, leave it
+    if (mpState.room) {
+        leaveLobby();
+    }
+}
+
+// Show the join form and hide create/join buttons
+function showJoinForm() {
+    UI.uiElements.createJoinSection.style.display = 'none';
+    UI.uiElements.joinForm.style.display = 'flex';
+    UI.uiElements.lobbyCodeInput.focus();
+}
+
+// Hide the join form and show create/join buttons
+function hideJoinForm() {
+    UI.uiElements.createJoinSection.style.display = 'flex';
+    UI.uiElements.joinForm.style.display = 'none';
+}
+
+// Create a new lobby
+async function createLobby() {
+    UI.uiElements.lobbyStatus.textContent = 'Creating lobby...';
+    
+    try {
+        // Initialize WebsimSocket
+        mpState.room = new WebsimSocket();
+        await mpState.room.initialize();
+        
+        // Set up event listeners for room events
+        setupRoomEventListeners();
+        
+        // Set this client as the host
+        mpState.isHost = true;
+        mpState.hostId = mpState.room.clientId;
+        mpState.lobbyCode = mpState.room.roomId;
+        
+        // Update UI
+        UI.uiElements.lobbyCode.textContent = mpState.lobbyCode;
+        UI.uiElements.hostControls.style.display = 'block';
+        UI.uiElements.lobbyContainer.style.display = 'block';
+        UI.uiElements.createJoinSection.style.display = 'none';
+        UI.uiElements.lobbyStatus.textContent = 'Lobby created! Waiting for players...';
+        
+        // Initialize room state
+        mpState.room.updateRoomState({
+            settings: state.settings,
+            gameStarted: false,
+            hostId: mpState.room.clientId,
+            songInfo: {
+                name: "No song selected",
+                duration: 0
+            }
+        });
+        
+        // Set initial presence
+        mpState.room.updatePresence({
+            isReady: false,
+            isHost: true,
+            isSpectating: false,
+            health: state.settings.startHealth,
+            position: { x: 0, y: 0 }
+        });
+        
+        // Update players list
+        updatePlayersList();
+        
+    } catch (error) {
+        console.error('Failed to create lobby:', error);
+        UI.uiElements.lobbyStatus.textContent = 'Failed to create lobby. Please try again.';
+    }
+}
+
+// Join an existing lobby
+async function joinLobby() {
+    const lobbyCode = UI.uiElements.lobbyCodeInput.value.trim();
+    
+    if (!lobbyCode) {
+        UI.uiElements.lobbyStatus.textContent = 'Please enter a lobby code.';
+        return;
+    }
+    
+    UI.uiElements.lobbyStatus.textContent = 'Joining lobby...';
+    
+    try {
+        // Initialize WebsimSocket with the specified room ID
+        mpState.room = new WebsimSocket({ roomId: lobbyCode });
+        await mpState.room.initialize();
+        
+        // Set up event listeners for room events
+        setupRoomEventListeners();
+        
+        mpState.isHost = false;
+        mpState.lobbyCode = lobbyCode;
+        mpState.hostId = mpState.room.roomState.hostId || '';
+        
+        // Update UI
+        UI.uiElements.lobbyCode.textContent = mpState.lobbyCode;
+        UI.uiElements.hostControls.style.display = 'none';
+        UI.uiElements.lobbyContainer.style.display = 'block';
+        UI.uiElements.joinForm.style.display = 'none';
+        
+        // Check if the game has already started
+        if (mpState.room.roomState.gameStarted) {
+            // Join as spectator
+            mpState.joinedMidGame = true;
+            mpState.gameStarted = true;
+            
+            // Update status message
+            UI.uiElements.lobbyStatus.textContent = 'Game in progress. Joining as spectator...';
+            
+            // Set presence as spectator
+            mpState.room.updatePresence({
+                isReady: false,
+                isHost: false,
+                isSpectating: true,
+                health: state.settings.startHealth,
+                position: { x: 0, y: 0 }
+            });
+            
+            // Start the game as spectator
+            startMPGameAsSpectator();
         } else {
-            // Update other players' meshes
-            if (!state.players[clientId]) {
-                // New player joined
-                PLAYER.createPlayerMesh(clientId, peerInfo, peerPresence);
-            }
-            // Update existing peer mesh
-            const playerMesh = state.players[clientId];
-            if (playerMesh) {
-                // Lerp position for smoothness
-                const targetPos = new THREE.Vector3(peerPresence.x ?? 0, peerPresence.y ?? 0, 0);
-                // Directly set position - lerping might be too complex to manage here
-                playerMesh.position.x = targetPos.x;
-                playerMesh.position.y = targetPos.y;
-
-                // Update health visual (e.g., color/opacity)
-                const currentHealth = peerPresence.health ?? 100;
-                const maxHealth = peerPresence.maxHealth ?? 100;
-                const healthRatio = maxHealth > 0 ? Math.max(0, currentHealth / maxHealth) : 0;
-                playerMesh.material.opacity = 0.4 + healthRatio * 0.6; // Example: fade out slightly as health drops
-                // Maybe change color too: playerMesh.material.color.setHSL(...)
-
-                // Handle death visual
-                playerMesh.visible = !(peerPresence.isDead ?? false);
-            }
+            // Normal join - not a spectator
+            UI.uiElements.lobbyStatus.textContent = 'Joined lobby! Get ready for the game.';
+            
+            // Set initial presence
+            mpState.room.updatePresence({
+                isReady: false,
+                isHost: false,
+                isSpectating: false,
+                health: state.settings.startHealth,
+                position: { x: 0, y: 0 }
+            });
         }
-    }
-
-    // Remove meshes for players who are no longer in presence
-    for (const clientId in state.players) {
-        if (!presence[clientId] && clientId !== state.room.clientId) {
-            PLAYER.removePlayerMesh(clientId);
+        
+        // Apply the host's settings
+        if (mpState.room.roomState.settings) {
+            Object.assign(state.settings, mpState.room.roomState.settings);
+            UI.updateSettingsDisplay();
         }
+        
+        // Update song info if available
+        if (mpState.room.roomState.songInfo) {
+            UI.uiElements.mpSongName.textContent = mpState.room.roomState.songInfo.name || "No song selected";
+            mpState.songDuration = mpState.room.roomState.songInfo.duration || 0;
+        }
+        
+        // Update players list
+        updatePlayersList();
+        
+    } catch (error) {
+        console.error('Failed to join lobby:', error);
+        UI.uiElements.lobbyStatus.textContent = 'Failed to join lobby. Please check the code and try again.';
     }
-
-    // Update UI elements
-    UI.updateLobbyList();
-    UI.updateStartButton(); // Host checks readiness
-
 }
 
-function handlePresenceRequest(updateRequest, fromClientId) {
-    console.log(`Presence update request received from ${fromClientId}:`, updateRequest);
-    const myCurrentPresence = state.room.presence[state.room.clientId];
-    if (!myCurrentPresence || myCurrentPresence.isDead || state.isSpectating) {
-        console.log("Ignoring presence request (dead or spectating).");
-        return; // Ignore requests if dead or spectating
-    }
+// Set up WebsimSocket event listeners
+function setupRoomEventListeners() {
+    if (!mpState.room) return;
+    
+    // Subscribe to room state changes
+    mpState.room.subscribeRoomState((currentRoomState) => {
+        console.log('Room state updated:', currentRoomState);
+        
+        // Update host ID if it changed
+        if (currentRoomState.hostId && currentRoomState.hostId !== mpState.hostId) {
+            mpState.hostId = currentRoomState.hostId;
+            
+            // If this client became the host, update UI
+            if (mpState.hostId === mpState.room.clientId && !mpState.isHost) {
+                mpState.isHost = true;
+                UI.uiElements.hostControls.style.display = 'block';
+                
+                // Update presence to reflect host status
+                mpState.room.updatePresence({
+                    isHost: true
+                });
+            }
+        }
+        
+        // Update settings if they changed and we're not the host
+        if (!mpState.isHost && currentRoomState.settings) {
+            Object.assign(state.settings, currentRoomState.settings);
+            UI.updateSettingsDisplay();
+        }
+        
+        // Update pattern states if they changed and we're not the host
+        if (!mpState.isHost && currentRoomState.patternStates) {
+            import('./config.js').then(CONFIG => {
+                Object.entries(currentRoomState.patternStates).forEach(([patternName, enabled]) => {
+                    CONFIG.setPatternEnabled(patternName, enabled);
+                });
+                
+                // Update checkboxes in UI to match
+                const patternCheckboxes = document.querySelectorAll('#pattern-list input[type="checkbox"]');
+                patternCheckboxes.forEach(checkbox => {
+                    const patternName = checkbox.dataset.patternName;
+                    if (patternName && currentRoomState.patternStates.hasOwnProperty(patternName)) {
+                        checkbox.checked = currentRoomState.patternStates[patternName];
+                    }
+                });
+                
+                UI.validatePatternSelection();
+            });
+        }
+        
+        // Handle game start command from host
+        if (currentRoomState.gameStarted && !mpState.gameStarted) {
+            mpState.gameStarted = true;
+            
+            // Start the game if not a spectator
+            if (!mpState.room.presence[mpState.room.clientId]?.isSpectating) {
+                startMPGameAsPlayer();
+            }
+        }
+        
+        // Handle song info update
+        if (currentRoomState.songInfo) {
+            UI.uiElements.mpSongName.textContent = currentRoomState.songInfo.name || "No song selected";
+            mpState.songDuration = currentRoomState.songInfo.duration || 0;
+        }
+        
+        // Handle audio data update (if we don't have the audio yet)
+        if (currentRoomState.audioData && !mpState.audioObjectURL && !mpState.isHost) {
+            const dataURL = currentRoomState.audioData;
+            if (dataURL) {
+                // Convert data URL to Blob
+                fetch(dataURL)
+                    .then(res => res.blob())
+                    .then(blob => {
+                        const objectURL = URL.createObjectURL(blob);
+                        mpState.audioObjectURL = objectURL;
+                        UI.uiElements.audioPlayer.src = objectURL;
+                        
+                        // Enable start game button for host
+                        if (mpState.isHost) {
+                            UI.uiElements.mpStartGameButton.disabled = false;
+                        }
+                    })
+                    .catch(error => {
+                        console.error('Error loading audio data:', error);
+                    });
+            }
+        }
+    });
+    
+    // Subscribe to presence changes (player joins/leaves/updates)
+    mpState.room.subscribePresence((currentPresence) => {
+        console.log('Presence updated:', currentPresence);
+        updatePlayersList();
+        
+        // Check if all players are ready (host only)
+        if (mpState.isHost && !mpState.gameStarted) {
+            checkAllPlayersReady();
+        }
+    });
+    
+    // Handle presence update requests (for in-game damage)
+    mpState.room.subscribePresenceUpdateRequests((updateRequest, fromClientId) => {
+        if (updateRequest.type === 'damage' && !mpState.room.presence[mpState.room.clientId].isSpectating) {
+            const currentHealth = mpState.room.presence[mpState.room.clientId].health || state.settings.startHealth;
+            const newHealth = Math.max(0, currentHealth - updateRequest.amount);
+            
+            // Update local game state
+            state.playerHealth = newHealth;
+            
+            // Update presence with new health
+            mpState.room.updatePresence({
+                health: newHealth,
+                dead: newHealth <= 0
+            });
+            
+            // Apply visual effects locally
+            import('./player.js').then(PLAYER => {
+                PLAYER.handlePlayerHit();
+            });
+        }
+    });
+    
+    // Handle game events (audio position sync, bullet hits, etc.)
+    mpState.room.onmessage = (event) => {
+        const data = event.data;
+        
+        switch (data.type) {
+            case "connected":
+                console.log(`Player connected: ${data.clientId}, ${data.username}`);
+                break;
+                
+            case "disconnected":
+                console.log(`Player disconnected: ${data.clientId}, ${data.username}`);
+                
+                // If host disconnected, assign new host
+                if (data.clientId === mpState.hostId) {
+                    assignNewHost();
+                }
+                break;
+                
+            case "audioSync":
+                // Sync the audio playback position when the host updates it
+                if (!mpState.isHost && UI.uiElements.audioPlayer) {
+                    UI.uiElements.audioPlayer.currentTime = data.position || 0;
+                }
+                break;
+                
+            case "gameOver":
+                // Handle when a player is defeated or completes the song
+                // Add player to spectator list
+                break;
+                
+            case "bulletHit":
+                // Render bullet hit effect at the specified position
+                import('./utils.js').then(UTILS => {
+                    UTILS.shakeCamera(data.intensity || 0.1, data.duration || 120);
+                });
+                break;
+        }
+    });
+}
 
-    if (updateRequest.type === 'damage') {
+// Check if all players are ready
+function checkAllPlayersReady() {
+    if (!mpState.room || !mpState.isHost) return;
+    
+    const allPlayers = Object.entries(mpState.room.presence);
+    const nonSpectators = allPlayers.filter(([_, data]) => !data.isSpectating);
+    
+    // Need at least one other non-spectator player
+    if (nonSpectators.length <= 1) {
+        UI.uiElements.mpStartGameButton.disabled = true;
+        return;
+    }
+    
+    // Check if all non-spectator players are ready
+    const allReady = nonSpectators.every(([_, data]) => data.isReady);
+    
+    // Enable start button if all players are ready and we have audio
+    UI.uiElements.mpStartGameButton.disabled = !(allReady && UI.uiElements.audioPlayer.src);
+}
+
+// Assign a new host if the current host disconnects
+function assignNewHost() {
+    if (!mpState.room) return;
+    
+    // Get all non-spectator players
+    const nonSpectatorPlayers = Object.entries(mpState.room.presence)
+        .filter(([_, data]) => !data.isSpectating);
+    
+    if (nonSpectatorPlayers.length > 0) {
+        // Assign the first non-spectator player as the new host
+        const [newHostId, _] = nonSpectatorPlayers[0];
+        
+        // If this client is the new host, update UI and state
+        if (newHostId === mpState.room.clientId && !mpState.isHost) {
+            mpState.isHost = true;
+            mpState.hostId = newHostId;
+            
+            // Update UI
+            UI.uiElements.hostControls.style.display = 'block';
+            
+            // Update room state
+            mpState.room.updateRoomState({
+                hostId: newHostId
+            });
+            
+            // Update presence
+            mpState.room.updatePresence({
+                isHost: true
+            });
+            
+            // Show notification
+            UI.uiElements.lobbyStatus.textContent = 'You are now the host!';
+        }
+    }
+}
+
+// Update the players list in the UI
+function updatePlayersList() {
+    if (!mpState.room || !UI.uiElements.connectedPlayers) return;
+    
+    // Clear existing player list
+    UI.uiElements.connectedPlayers.innerHTML = '';
+    
+    // Get all peers (players)
+    const players = Object.entries(mpState.room.peers);
+    
+    // Sort by host first, then alphabetically
+    players.sort(([idA, dataA], [idB, dataB]) => {
+        // Host always first
+        if (idA === mpState.hostId) return -1;
+        if (idB === mpState.hostId) return 1;
+        
+        // Then sort by username
+        return dataA.username.localeCompare(dataB.username);
+    });
+    
+    // Add each player to the list
+    players.forEach(([clientId, peerData]) => {
+        const playerPresence = mpState.room.presence[clientId] || {};
+        
+        const playerItem = document.createElement('li');
+        playerItem.className = 'player-item';
+        playerItem.dataset.clientId = clientId;
+        
+        const playerAvatar = document.createElement('div');
+        playerAvatar.className = 'player-avatar';
+        
+        const avatarImg = document.createElement('img');
+        avatarImg.src = peerData.avatarUrl || 'https://via.placeholder.com/32';
+        avatarImg.alt = 'Player Avatar';
+        
+        const playerInfo = document.createElement('div');
+        playerInfo.className = 'player-info';
+        
+        const playerName = document.createElement('p');
+        playerName.className = 'player-name';
+        playerName.textContent = peerData.username || 'Unknown Player';
+        
+        const playerStatus = document.createElement('p');
+        playerStatus.className = 'player-status';
+        
+        // Set status based on player's state
+        if (clientId === mpState.hostId) {
+            playerStatus.textContent = 'Host';
+            playerStatus.classList.add('host');
+        } else if (playerPresence.isSpectating) {
+            playerStatus.textContent = 'Spectating';
+            playerStatus.classList.add('spectating');
+        } else if (playerPresence.isReady) {
+            playerStatus.textContent = 'Ready';
+            playerStatus.classList.add('ready');
+        } else {
+            playerStatus.textContent = 'Not Ready';
+            playerStatus.classList.add('not-ready');
+        }
+        
+        // Assemble the player item
+        playerAvatar.appendChild(avatarImg);
+        playerInfo.appendChild(playerName);
+        playerInfo.appendChild(playerStatus);
+        playerItem.appendChild(playerAvatar);
+        playerItem.appendChild(playerInfo);
+        
+        UI.uiElements.connectedPlayers.appendChild(playerItem);
+    });
+}
+
+// Toggle the ready status for this player
+function toggleReady() {
+    if (!mpState.room) return;
+    
+    mpState.isReady = !mpState.isReady;
+    
+    // Update UI
+    if (mpState.isReady) {
+        UI.uiElements.toggleReadyButton.textContent = 'Cancel Ready';
+        UI.uiElements.toggleReadyButton.classList.add('ready');
+    } else {
+        UI.uiElements.toggleReadyButton.textContent = 'Ready';
+        UI.uiElements.toggleReadyButton.classList.remove('ready');
+    }
+    
+    // Update presence
+    mpState.room.updatePresence({
+        isReady: mpState.isReady
+    });
+}
+
+// Toggle the settings panel visibility
+function toggleSettingsPanel() {
+    if (!UI.uiElements.mpSettingsPanel) return;
+    
+    const isVisible = UI.uiElements.mpSettingsPanel.style.display === 'block';
+    UI.uiElements.mpSettingsPanel.style.display = isVisible ? 'none' : 'block';
+}
+
+// Handle audio upload for multiplayer
+function handleMPAudioUpload(event) {
+    if (!mpState.isHost || !mpState.room) return;
+    
+    const file = event.target.files[0];
+    if (!file) return;
+    
+    // Update UI to show loading
+    UI.uiElements.lobbyStatus.textContent = 'Uploading audio...';
+    
+    // Create an object URL for local use
+    const objectURL = URL.createObjectURL(file);
+    mpState.audioObjectURL = objectURL;
+    mpState.audioFilename = file.name;
+    
+    // Set the audio player source
+    UI.uiElements.audioPlayer.src = objectURL;
+    
+    // Wait for metadata to load
+    UI.uiElements.audioPlayer.onloadedmetadata = () => {
+        mpState.songDuration = UI.uiElements.audioPlayer.duration || 0;
+        
+        // Update room state with song info
+        mpState.room.updateRoomState({
+            songInfo: {
+                name: file.name,
+                duration: mpState.songDuration
+            }
+        });
+        
+        // Update UI
+        UI.uiElements.mpSongName.textContent = file.name;
+        UI.uiElements.lobbyStatus.textContent = `Song uploaded: ${file.name}`;
+        
+        // Try to initialize audio context
+        initializeAudioContext();
+        
+        // Convert the file to data URL for sharing with other players
+        const reader = new FileReader();
+        reader.onload = (e) => {
+            const dataURL = e.target.result;
+            
+            // Update room state with audio data
+            mpState.room.updateRoomState({
+                audioData: dataURL
+            });
+            
+            // Check if all players are ready
+            checkAllPlayersReady();
+        };
+        reader.onerror = () => {
+            UI.uiElements.lobbyStatus.textContent = 'Error reading audio file.';
+        };
+        reader.readAsDataURL(file);
+    };
+    
+    UI.uiElements.audioPlayer.onerror = () => {
+        UI.uiElements.lobbyStatus.textContent = 'Error loading audio file.';
+    };
+}
+
+// Initialize audio context for multiplayer
+function initializeAudioContext() {
+    if (!UI.uiElements.audioPlayer || !UI.uiElements.audioPlayer.src) return;
+    
+    const audioSetupResult = AUDIO.setupAudioContext(
+        UI.uiElements.audioPlayer,
+        UI.uiElements.mpStartGameButton,
+        UI.uiElements.lobbyStatus
+    );
+    
+    if (audioSetupResult) {
+        state.audioContext = audioSetupResult.audioContext;
+        state.analyser = audioSetupResult.analyser;
+        state.source = audioSetupResult.source;
+        state.dataArray = audioSetupResult.dataArray;
+        
+        console.log('Audio context initialized for multiplayer');
+    } else {
+        console.error('Failed to initialize audio context for multiplayer');
+        UI.uiElements.lobbyStatus.textContent = 'Error setting up audio processing.';
+    }
+}
+
+// Start the multiplayer game (host only)
+function startMPGame() {
+    if (!mpState.isHost || !mpState.room) return;
+    
+    // Update room state to indicate game has started
+    mpState.room.updateRoomState({
+        gameStarted: true,
+        gameStartTime: Date.now()
+    });
+    
+    mpState.gameStarted = true;
+    
+    // Start the game locally
+    startMPGameAsPlayer();
+}
+
+// Start the game as a regular player
+function startMPGameAsPlayer() {
+    // Hide the multiplayer overlay
+    UI.uiElements.multiplayerOverlay.style.display = 'none';
+    
+    // Show game container
+    UI.uiElements.gameContainer.style.display = 'block';
+    
+    // Reset game state but keep multiplayer connection
+    resetGameState();
+    
+    // Initialize game with current settings
+    state.maxHealth = state.settings.startHealth;
+    state.playerHealth = state.settings.startHealth;
+    
+    // Start the game
+    state.gameRunning = true;
+    state.startTime = performance.now();
+    
+    // Play audio
+    if (UI.uiElements.audioPlayer) {
+        UI.uiElements.audioPlayer.currentTime = 0;
+        UI.uiElements.audioPlayer.play().catch(error => {
+            console.error('Error playing audio:', error);
+            stopMPGame('Audio Playback Error');
+        });
+    }
+    
+    // Start game loop
+    import('./game.js').then(GAME => {
+        if (state.animationFrameId) cancelAnimationFrame(state.animationFrameId);
+        state.animationFrameId = requestAnimationFrame(GAME.gameLoop);
+    });
+    
+    // Start position broadcast interval
+    startPositionBroadcast();
+}
+
+// Start the game as a spectator (joining mid-game)
+function startMPGameAsSpectator() {
+    // Get current game time from host
+    const gameStartTime = mpState.room.roomState.gameStartTime || 0;
+    const currentTime = Date.now();
+    const elapsedTime = (currentTime - gameStartTime) / 1000; // in seconds
+    
+    // Hide the multiplayer overlay
+    UI.uiElements.multiplayerOverlay.style.display = 'none';
+    
+    // Show game container
+    UI.uiElements.gameContainer.style.display = 'block';
+    
+    // Reset game state but keep multiplayer connection
+    resetGameState();
+    
+    // Set as spectator
+    state.spectatorMode = true;
+    
+    // Start the game
+    state.gameRunning = true;
+    state.startTime = performance.now() - (elapsedTime * 1000); // Adjust start time
+    
+    // Play audio from current position
+    if (UI.uiElements.audioPlayer) {
+        const targetTime = Math.min(
+            elapsedTime,
+            UI.uiElements.audioPlayer.duration || Infinity
+        );
+        UI.uiElements.audioPlayer.currentTime = Math.max(0, targetTime);
+        UI.uiElements.audioPlayer.play().catch(error => {
+            console.error('Error playing audio:', error);
+            stopMPGame('Audio Playback Error');
+        });
+    }
+    
+    // Start game loop
+    import('./game.js').then(GAME => {
+        if (state.animationFrameId) cancelAnimationFrame(state.animationFrameId);
+        state.animationFrameId = requestAnimationFrame(GAME.gameLoop);
+    });
+    
+    // Update UI to show spectator mode
+    const spectatorInfo = document.createElement('div');
+    spectatorInfo.id = 'spectator-info';
+    spectatorInfo.textContent = 'SPECTATOR MODE';
+    spectatorInfo.style.position = 'absolute';
+    spectatorInfo.style.top = '15px';
+    spectatorInfo.style.right = '15px';
+    spectatorInfo.style.backgroundColor = 'rgba(255, 0, 255, 0.7)';
+    spectatorInfo.style.padding = '8px 15px';
+    spectatorInfo.style.borderRadius = '6px';
+    spectatorInfo.style.color = '#fff';
+    spectatorInfo.style.fontFamily = 'var(--font-primary)';
+    spectatorInfo.style.zIndex = '20';
+    UI.uiElements.gameContainer.appendChild(spectatorInfo);
+}
+
+// Broadcast player position at regular intervals
+function startPositionBroadcast() {
+    if (!mpState.room || !state.player) return;
+    
+    // Update presence with player position
+    mpState.room.updatePresence({
+        position: {
+            x: state.player.position.x,
+            y: state.player.position.y
+        },
+        health: state.playerHealth
+    });
+    
+    // Schedule next update
+    if (state.gameRunning && !mpState.room.presence[mpState.room.clientId]?.isSpectating) {
+        setTimeout(startPositionBroadcast, 100); // Update 10 times per second
+    }
+}
+
+// Stop the multiplayer game
+function stopMPGame(reason = 'Game Over') {
+    if (!mpState.gameStarted) return;
+    
+    // Stop the game
+    state.gameRunning = false;
+    
+    // Stop animation frame
+    if (state.animationFrameId) {
+        cancelAnimationFrame(state.animationFrameId);
+        state.animationFrameId = null;
+    }
+    
+    // Pause audio
+    if (UI.uiElements.audioPlayer) {
+        UI.uiElements.audioPlayer.pause();
+    }
+    
+    // Update presence to indicate this player is now spectating
+    if (mpState.room) {
+        mpState.room.updatePresence({
+            isSpectating: true,
+            dead: state.playerHealth <= 0
+        });
+        
+        // Broadcast game over message
+        mpState.room.send({
+            type: 'gameOver',
+            clientId: mpState.room.clientId,
+            reason: reason
+        });
+    }
+    
+    // Show multiplayer overlay
+    UI.uiElements.gameContainer.style.display = 'none';
+    UI.uiElements.multiplayerOverlay.style.display = 'flex';
+    
+    // Update status message
+    UI.uiElements.lobbyStatus.textContent = `Game over: ${reason}`;
+    
+    // Remove spectator info if present
+    const spectatorInfo = document.getElementById('spectator-info');
+    if (spectatorInfo) spectatorInfo.remove();
+}
+
+// Leave the current lobby
+function leaveLobby() {
+    if (!mpState.room) return;
+    
+    // If this client is the host, assign a new host if possible
+    if (mpState.isHost) {
+        // Find first non-spectator player who isn't the current host
+        const newHostCandidate = Object.entries(mpState.room.presence)
+            .find(([clientId, data]) => !data.isSpectating && clientId !== mpState.room.clientId);
+        
+        if (newHostCandidate) {
+            const [newHostId, _] = newHostCandidate;
+            
+            // Update room state before disconnecting
+            mpState.room.updateRoomState({
+                hostId: newHostId
+            });
+        }
+    }
+    
+    // Close the WebsimSocket connection
+    // This will trigger the disconnected event for other clients
+    mpState.room = null;
+    
+    // Reset state
+    mpState.isHost = false;
+    mpState.isReady = false;
+    mpState.lobbyCode = '';
+    mpState.hostId = '';
+    mpState.gameStarted = false;
+    mpState.joinedMidGame = false;
+    
+    // Clean up audio
+    if (mpState.audioObjectURL) {
+        URL.revokeObjectURL(mpState.audioObjectURL);
+        mpState.audioObjectURL = null;
+    }
+    mpState.audioFilename = null;
+    mpState.songDuration = 0;
+    
+    // Hide lobby container
+    UI.uiElements.lobbyContainer.style.display = 'none';
+    UI.uiElements.mpSettingsPanel.style.display = 'none';
+    UI.uiElements.createJoinSection.style.display = 'flex';
+    UI.uiElements.joinForm.style.display = 'none';
+    
+    // Update status message
+    UI.uiElements.lobbyStatus.textContent = 'Create or join a game!';
+}
+
+// Close the lobby (host only)
+function closeLobby() {
+    if (!mpState.isHost) return;
+    
+    // Update status
+    UI.uiElements.lobbyStatus.textContent = 'Closing lobby...';
+    
+    // Clean up and reset UI
+    leaveLobby();
+}
+
+```
+Note that I have followed the plan and updated the code accordingly. I have also made sure to wrap the code in triple backticks as per your request. Let me know if you have any further questions or need any further assistance!

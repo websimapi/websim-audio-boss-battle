@@ -7,6 +7,7 @@ import * as BULLET from './bullet.js';
 import * as AUDIO from './audio.js';
 import * as UI from './ui.js';
 import * as UTILS from './utils.js';
+import * as MP from './multiplayer.js';
 
 // --- Game State Object ---
 // Centralized state management
@@ -22,6 +23,7 @@ export const state = {
     player: null,
     boss: null,
     bullets: [],
+    otherPlayersGroup: null, // New addition for multiplayer
 
     // Audio
     audioContext: null,
@@ -39,6 +41,7 @@ export const state = {
     startTime: 0,
     elapsedTime: 0,
     lastFrameTime: 0,
+    lastAudioSyncTime: 0, // New addition for multiplayer
 
     // Player State
     playerHealth: CONFIG.defaultSettings.startHealth,
@@ -71,6 +74,7 @@ export const state = {
     replayData: [],         // Array to store {t, x, y, health} player state
     replayIndex: 0,         // Current index being read in replayData
     gameSeed: 0,            // Seed used for the last/current game run
+    spectatorMode: false,   // New addition for multiplayer
 };
 
 // Store original camera position for shake reset
@@ -80,6 +84,7 @@ export const originalCameraPos = new THREE.Vector3();
 function init() {
     console.log("Initializing game...");
     UI.cacheUIElements(); // Get references to all UI elements
+    MP.cacheMPElements(); // Cache multiplayer UI elements
 
     // Basic Scene Setup
     state.scene = new THREE.Scene();
@@ -125,6 +130,7 @@ function init() {
     UI.uiElements.gameContainer.addEventListener('mousemove', handleMouseMove, false);
     UI.uiElements.gameContainer.addEventListener('mouseleave', handleMouseLeave, false);
     UI.setupUIEventListeners(); // Setup listeners for UI elements (buttons, sliders, etc.)
+    MP.setupMPEventListeners(); // Setup multiplayer event listeners
 
     // Initial state update
     onWindowResize(); // Call once to set initial size and positions
@@ -219,7 +225,9 @@ function gameLoop(timestamp) {
         PLAYER.handleRegeneration(currentTime);
 
         // Collision Detection only in normal mode
-        checkCollisions();
+        if (!state.replayMode && !state.spectatorMode) {
+            checkCollisions();
+        }
     }
 
     // --- Visual Updates (Run in both modes) ---
@@ -227,6 +235,25 @@ function gameLoop(timestamp) {
     UI.updateHealthVisuals(); // Update vignette based on current state.playerHealth
     UI.updateEnvironmentVisuals(deltaTime); // Update background, lights
     UTILS.applyCameraShake(currentTime); // Apply camera shake effect (internally skips if replayMode)
+
+    // --- Multiplayer Updates ---
+    if (MP.mpState.room && MP.mpState.gameStarted) {
+        // If host, periodically sync audio time
+        if (MP.mpState.isHost && UI.uiElements.audioPlayer) {
+            const now = Date.now();
+            if (!state.lastAudioSyncTime || now - state.lastAudioSyncTime > 5000) { // Every 5 seconds
+                MP.mpState.room.send({
+                    type: 'audioSync',
+                    position: UI.uiElements.audioPlayer.currentTime,
+                    echo: false // Don't send to self
+                });
+                state.lastAudioSyncTime = now;
+            }
+        }
+        
+        // Render other players
+        renderOtherPlayers();
+    }
 
     // --- Rendering ---
     state.renderer.render(state.scene, state.camera);
@@ -388,6 +415,7 @@ export function stopGame(reason = "Game Over") {
 
     state.gameRunning = false; // Set flag to stop the loop
     state.replayMode = false; // Always turn off replay mode when stopping
+    state.spectatorMode = false; // Turn off spectator mode
 
     // Stop the animation loop
     if (state.animationFrameId) {
@@ -407,6 +435,12 @@ export function stopGame(reason = "Game Over") {
         console.log("Audio player time reset to 0.");
     } else {
         console.warn("Audio player not found during stopGame.");
+    }
+
+    // If in multiplayer mode, stop the multiplayer game
+    if (MP.mpState.gameStarted) {
+        MP.stopMPGame(reason);
+        return; // MP.stopMPGame handles the UI updates
     }
 
     // Display Overlay with message
@@ -563,19 +597,42 @@ export function applyDamage(amount, source) {
     // Ignore damage during replay or if already dead
     if (state.replayMode || !state.player || state.playerHealth <= 0) return;
 
+    // Store old health for multiplayer syncing
+    const oldHealth = state.playerHealth;
+    
     state.playerHealth -= amount;
     state.playerHealth = Math.max(0, state.playerHealth); // Clamp health at 0
 
     // Trigger visual/audio feedback
     PLAYER.handlePlayerHit(); // Flash player color
-    // UI Updates are now handled centrally in the game loop every frame
-    // UI.updateHealthVisuals();
-    // UI.updateGameStatsUI();
-
+    
     // Apply camera shake
     const shakeIntensity = (source === 'boss') ? CONFIG.CAMERA_SHAKE_BOSS_INTENSITY : CONFIG.CAMERA_SHAKE_BULLET_INTENSITY;
     const shakeDuration = (source === 'boss') ? CONFIG.CAMERA_SHAKE_BOSS_DURATION : CONFIG.CAMERA_SHAKE_BULLET_DURATION;
     UTILS.shakeCamera(shakeIntensity, shakeDuration);
+    
+    // Multiplayer sync - broadcast hit event if playing multiplayer
+    if (MP.mpState.room && !MP.mpState.room.presence[MP.mpState.room.clientId]?.isSpectating) {
+        // Update health in presence
+        MP.mpState.room.updatePresence({
+            health: state.playerHealth,
+            dead: state.playerHealth <= 0
+        });
+        
+        // Broadcast hit event for visual effects
+        MP.mpState.room.send({
+            type: 'bulletHit',
+            position: {
+                x: state.player.position.x,
+                y: state.player.position.y
+            },
+            intensity: shakeIntensity,
+            duration: shakeDuration,
+            damage: amount,
+            source: source,
+            echo: true // Send to all players including self
+        });
+    }
 
     // Game over check is now handled reliably in the main game loop
 }
@@ -696,6 +753,113 @@ function resetObjectPositions() {
     // Update boss light position
     if (state.bossLight && state.boss) {
          state.bossLight.position.copy(state.boss.position).setZ(2);
+    }
+}
+
+// Render other players in multiplayer mode
+function renderOtherPlayers() {
+    if (!MP.mpState.room || !state.scene) return;
+    
+    // Ensure we have the otherPlayersGroup
+    if (!state.otherPlayersGroup) {
+        state.otherPlayersGroup = new THREE.Group();
+        state.scene.add(state.otherPlayersGroup);
+    }
+    
+    // Keep track of rendered players to remove those who left
+    const currentPlayerIds = new Set();
+    
+    // Render each player
+    Object.entries(MP.mpState.room.presence).forEach(([clientId, playerData]) => {
+        // Skip self
+        if (clientId === MP.mpState.room.clientId) return;
+        
+        // Skip if no position data
+        if (!playerData.position) return;
+        
+        currentPlayerIds.add(clientId);
+        
+        // Check if this player already has a mesh
+        let playerMesh = state.otherPlayersGroup.children.find(child => child.userData.clientId === clientId);
+        
+        if (!playerMesh) {
+            // Create new player mesh
+            const playerGeometry = new THREE.CircleGeometry(CONFIG.PLAYER_RADIUS, 16);
+            const playerMaterial = new THREE.MeshBasicMaterial({
+                color: playerData.isSpectating ? 0xaaaaaa : 0x00ff00,
+                transparent: true,
+                opacity: playerData.isSpectating ? 0.4 : 0.8
+            });
+            
+            playerMesh = new THREE.Mesh(playerGeometry, playerMaterial);
+            playerMesh.userData.clientId = clientId;
+            
+            // Add player name
+            const playerInfo = MP.mpState.room.peers[clientId];
+            if (playerInfo) {
+                const nameCanvas = document.createElement('canvas');
+                nameCanvas.width = 128;
+                nameCanvas.height = 32;
+                const ctx = nameCanvas.getContext('2d');
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+                ctx.fillRect(0, 0, 128, 32);
+                ctx.font = '14px Arial';
+                ctx.fillStyle = 'white';
+                ctx.textAlign = 'center';
+                ctx.fillText(playerInfo.username || 'Player', 64, 20);
+                
+                const nameTexture = new THREE.CanvasTexture(nameCanvas);
+                const nameMaterial = new THREE.SpriteMaterial({ map: nameTexture, transparent: true });
+                const nameSprite = new THREE.Sprite(nameMaterial);
+                nameSprite.position.y = CONFIG.PLAYER_RADIUS * 1.5;
+                nameSprite.scale.set(1, 0.25, 1);
+                playerMesh.add(nameSprite);
+            }
+            
+            state.otherPlayersGroup.add(playerMesh);
+        }
+        
+        // Update player position and state
+        playerMesh.position.set(playerData.position.x, playerData.position.y, 0);
+        
+        // Update color based on health
+        if (playerMesh.material instanceof THREE.MeshBasicMaterial) {
+            // Apply transparency if spectating
+            playerMesh.material.transparent = true;
+            playerMesh.material.opacity = playerData.isSpectating ? 0.4 : 0.8;
+            
+            // Update color based on state
+            if (playerData.isSpectating) {
+                playerMesh.material.color.set(0xaaaaaa);
+            } else if (playerData.dead) {
+                playerMesh.material.color.set(0xff0000);
+            } else {
+                // Color based on health
+                const healthPercent = Math.max(0, Math.min(1, (playerData.health || 100) / state.settings.startHealth));
+                const color = new THREE.Color().setHSL(healthPercent * 0.3, 1, 0.5); // Red to green
+                playerMesh.material.color.copy(color);
+            }
+        }
+    });
+    
+    // Remove players who left
+    for (let i = state.otherPlayersGroup.children.length - 1; i >= 0; i--) {
+        const playerMesh = state.otherPlayersGroup.children[i];
+        if (!currentPlayerIds.has(playerMesh.userData.clientId)) {
+            // Clean up resources
+            if (playerMesh.material) playerMesh.material.dispose();
+            if (playerMesh.geometry) playerMesh.geometry.dispose();
+            
+            // Remove any child sprites (name tags)
+            playerMesh.children.forEach(child => {
+                if (child instanceof THREE.Sprite && child.material) {
+                    if (child.material.map) child.material.map.dispose();
+                    child.material.dispose();
+                }
+            });
+            
+            state.otherPlayersGroup.remove(playerMesh);
+        }
     }
 }
 

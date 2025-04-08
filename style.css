@@ -557,6 +557,255 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
     box-shadow: 0 2px 8px rgba(255, 68, 68, 0.3);
 }
 
+/* --- Multiplayer Overlay Styles --- */
+#multiplayer-overlay {
+    display: none;
+    justify-content: center;
+    align-items: center;
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background-color: rgba(10, 10, 15, 0.9);
+    backdrop-filter: blur(5px);
+    -webkit-backdrop-filter: blur(5px);
+    z-index: 100;
+    padding: 1em;
+    overflow-y: auto;
+}
+
+#lobby-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 1.2em;
+    margin-bottom: 2em;
+    width: 100%;
+    max-width: 500px;
+}
+
+#create-join-section {
+    display: flex;
+    gap: 1.2em;
+    justify-content: center;
+}
+
+#create-join-section button {
+    flex: 1;
+}
+
+#join-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.8em;
+    justify-content: center;
+}
+
+#lobby-code-input {
+    flex: 1;
+    padding: 12px 15px;
+    border: 2px solid var(--primary-color);
+    border-radius: 8px;
+    background-color: var(--background-dark);
+    color: var(--text-light);
+    font-family: var(--font-primary);
+    font-size: 1rem;
+    text-align: center;
+    letter-spacing: 2px;
+    min-width: 120px;
+}
+
+#lobby-code-input:focus {
+    outline: none;
+    box-shadow: 0 0 10px rgba(0, 234, 255, 0.4);
+}
+
+#connect-to-lobby-button {
+    min-width: 120px;
+}
+
+#cancel-join-button {
+    min-width: 120px;
+}
+
+#lobby-container {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 1.5em;
+    max-height: 70vh;
+    overflow-y: auto;
+}
+
+#host-controls {
+    border: 1px solid var(--primary-color);
+    border-radius: 10px;
+    padding: 1em;
+    background-color: rgba(0, 234, 255, 0.05);
+}
+
+#host-controls h3 {
+    margin-top: 0;
+    color: var(--primary-color);
+    font-family: var(--font-primary);
+    text-align: center;
+    margin-bottom: 1em;
+}
+
+.host-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.8em;
+    justify-content: center;
+}
+
+.danger-action {
+    background-color: transparent;
+    color: var(--danger-color);
+    border: 1px solid var(--danger-color);
+}
+
+.danger-action:hover:not(:disabled) {
+    background-color: rgba(255, 68, 68, 0.1);
+    transform: translateY(-1px);
+    box-shadow: 0 2px 8px rgba(255, 68, 68, 0.3);
+}
+
+#game-info {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1em;
+    background-color: var(--background-medium);
+    border-radius: 10px;
+    padding: 1em;
+    border: 1px solid var(--background-light);
+}
+
+#lobby-info h3 {
+    margin: 0;
+    color: var(--text-light);
+    font-family: var(--font-primary);
+}
+
+#lobby-code {
+    color: var(--accent-color);
+    letter-spacing: 2px;
+}
+
+#mp-song-name {
+    margin: 0.5em 0 0 0;
+    font-size: 0.9rem;
+    color: var(--text-medium);
+}
+
+#ready-controls {
+    display: flex;
+    gap: 0.8em;
+}
+
+#players-list {
+    border: 1px solid var(--background-light);
+    border-radius: 10px;
+    padding: 1em;
+    max-height: 300px;
+    overflow-y: auto;
+}
+
+#players-list h3 {
+    margin-top: 0;
+    color: var(--text-light);
+    font-family: var(--font-primary);
+    text-align: center;
+    margin-bottom: 1em;
+}
+
+#connected-players {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5em;
+}
+
+.player-item {
+    display: flex;
+    align-items: center;
+    gap: 1em;
+    padding: 0.8em;
+    background-color: var(--background-medium);
+    border-radius: 8px;
+    border: 1px solid var(--background-light);
+}
+
+.player-avatar {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    overflow: hidden;
+}
+
+.player-avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.player-info {
+    flex: 1;
+}
+
+.player-name {
+    margin: 0;
+    color: var(--text-light);
+    font-weight: bold;
+}
+
+.player-status {
+    margin: 0;
+    font-size: 0.85rem;
+}
+
+.player-status.not-ready {
+    color: var(--danger-color);
+}
+
+.player-status.ready {
+    color: var(--success-color);
+}
+
+.player-status.host {
+    color: var(--accent-color);
+}
+
+.player-status.spectating {
+    color: var(--text-medium);
+}
+
+#mp-back-to-menu {
+    margin-top: 1.5em;
+    display: flex;
+    justify-content: center;
+}
+
+#toggle-ready-button.ready {
+    background: linear-gradient(135deg, #44ff88, #00cc66);
+    color: var(--background-dark);
+}
+
+#toggle-ready-button.ready:hover {
+    background: linear-gradient(135deg, #00cc66, #44ff88);
+}
+
+#mp-settings-panel {
+    border: 1px solid var(--background-light);
+    border-radius: 10px;
+    padding: 1.5em;
+    background-color: rgba(10, 10, 15, 0.5);
+}
+
 /* --- Responsive Adjustments --- */
 @media (max-width: 768px) {
     .overlay-content {
@@ -605,5 +854,27 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
         padding: 8px 15px;
         font-size: 0.9rem;
         gap: 10px;
+    }
+}
+
+/* --- Responsive Adjustments for Multiplayer --- */
+@media (max-width: 768px) {
+    #create-join-section {
+        flex-direction: column;
+    }
+    
+    #game-info {
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+    }
+    
+    .host-buttons {
+        flex-direction: column;
+    }
+    
+    #ready-controls {
+        width: 100%;
+        justify-content: center;
     }
 }
