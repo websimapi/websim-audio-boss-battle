@@ -205,7 +205,7 @@ async function initializeMultiplayer() {
                           // Client might play a sound or visual effect here
                       }
              }
-        });
+        };
 
         connectionStatus.textContent = 'Connected to room.';
     } catch (error) {
@@ -782,33 +782,99 @@ function resetObjectPositions() {
 // --- Update Player Objects ---
 function updatePlayerObjects(presence) {
     // Iterate through new or updated presence data
-    Object.keys(presence).forEach((clientId, index) => {
+    Object.keys(presence).forEach(clientId => { 
         const client = presence[clientId];
+        if (!client) { 
+            console.warn(`Client data missing for ID: ${clientId} in presence update.`);
+            // Potentially remove the player if data is missing/null
+             if (state.players[clientId]) {
+                if(state.players[clientId].mesh && state.players[clientId].mesh.parent) {
+                     state.players[clientId].mesh.removeFromParent();
+                 }
+                 delete state.players[clientId];
+                 console.log(`Removed player due to missing presence data: ${clientId}`);
+             }
+            return; // Skip to the next client
+        }
+
         if (!state.players[clientId]) {
             // Create new player object if doesn't exist
+            const playerMesh = PLAYER.createPlayer(state.scene); // Create mesh
+            // Get peer info for username/avatar (might not exist immediately, handle gracefully)
+            const peerInfo = state.room.peers[clientId] || { username: 'Joining...', avatarUrl: '' };
             state.players[clientId] = {
-                mesh: PLAYER.createPlayer(state.scene), // Create mesh
-                avatarUrl: client.avatarUrl, // Store avatar URL for future use
-                username: client.username, // Store username
+                mesh: playerMesh,
+                avatarUrl: peerInfo.avatarUrl, // Store avatar URL for future use
+                username: peerInfo.username, // Store username
             };
-            state.players[clientId].mesh.position.copy(state.player.position); // Initialize position
+            // Attempt to set an initial position - use own player's position as a rough guess
+            if(state.player){
+                 state.players[clientId].mesh.position.copy(state.player.position);
+            } else {
+                 // Fallback if own player doesn't exist yet
+                 state.players[clientId].mesh.position.set(0, state.camera.bottom + CONFIG.PLAYER_RADIUS + 0.5, 0);
+            }
+            console.log(`Created player object for ${clientId} (${peerInfo.username})`);
+
         } else {
-            // Update existing player data
-            state.players[clientId].avatarUrl = client.avatarUrl;
-            state.players[clientId].username = client.username;
+            // Update existing player data (avatar/username might change)
+             const peerInfo = state.room.peers[clientId] || state.players[clientId]; // Use existing if peer info not found
+             state.players[clientId].avatarUrl = peerInfo.avatarUrl;
+             state.players[clientId].username = peerInfo.username;
         }
-        // Update player mesh visibility
-        state.players[clientId].mesh.visible = client.status === 'playing';
+
+        // Update player mesh position based on presence state
+        if (typeof client.x === 'number' && typeof client.y === 'number' && state.players[clientId]?.mesh) {
+             state.players[clientId].mesh.position.x = client.x;
+             state.players[clientId].mesh.position.y = client.y;
+        }
+
+        // Update player mesh visibility based on presence status
+        if (state.players[clientId]?.mesh) {
+            // Show if playing, hide otherwise (e.g., in lobby, dead, spectator)
+            state.players[clientId].mesh.visible = client.status === 'playing' && !client.dead;
+            // Optionally apply different visuals for dead players
+            if(state.players[clientId].mesh.material instanceof THREE.MeshBasicMaterial){
+                state.players[clientId].mesh.material.opacity = client.dead ? 0.4 : 1.0;
+                state.players[clientId].mesh.material.transparent = client.dead;
+                state.players[clientId].mesh.material.needsUpdate = true;
+            }
+        }
+
     });
 
     // Remove players that are no longer present
     Object.keys(state.players).forEach((clientId) => {
+        // Don't remove self
+        if (clientId === state.clientId) return;
+
         if (!presence[clientId]) {
             // Remove player object
-            state.players[clientId].mesh.removeFromParent();
+            console.log(`Removing player object for disconnected client: ${clientId}`);
+            if (state.players[clientId]?.mesh?.parent) {
+                 state.players[clientId].mesh.removeFromParent();
+            }
+            if (state.players[clientId]?.mesh?.geometry) {
+                 state.players[clientId].mesh.geometry.dispose();
+            }
+            if (state.players[clientId]?.mesh?.material) {
+                 state.players[clientId].mesh.material.dispose();
+            }
             delete state.players[clientId];
         }
     });
+
+    // Update own player visibility based on status
+    if(state.player){
+        const myPresence = presence[state.clientId];
+        state.player.visible = myPresence?.status === 'playing' && !myPresence?.dead;
+         if(state.player.material instanceof THREE.MeshBasicMaterial){
+             state.player.material.opacity = myPresence?.dead ? 0.4 : 1.0;
+             state.player.material.transparent = myPresence?.dead;
+             state.player.material.needsUpdate = true;
+         }
+    }
+
 }
 
 // --- Update Host Status ---
