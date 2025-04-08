@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { availablePatterns, setPatternEnabled, getEnabledPatternNames } from './config.js';
 import { setupAudioContext as initializeAudio, closeAudioContext } from './audio.js';
 import { state, startGame, stopGame, resetGameState, startReplay } from './game.js';
-import { initializeMultiplayer, createLobby, joinLobby, joinPublicLobby, toggleReady, startMultiplayerGame, sendChatMessage, showLobbyUI, hideLobbyUI } from './multiplayer.js';
+import { initializeMultiplayer, createLobby, joinLobby, joinPublicLobby, toggleReady, startMultiplayerGame, sendChatMessage, showLobbyUI, hideLobbyUI, getPublicLobbies } from './multiplayer.js';
 
 // --- DOM Element References ---
 // Make uiElements exportable so other modules could potentially access it if needed (though prefer passing elements)
@@ -152,9 +152,11 @@ export function setupUIEventListeners() {
 
     // Find Public Lobby Button
     findPublicLobbyButton?.addEventListener('click', async () => {
-        const success = await joinPublicLobby();
-        if (!success) {
-            alert("No public lobbies found or failed to join. Try creating one!");
+        const publicLobbies = await getPublicLobbies();
+        if (publicLobbies.length > 0) {
+            showPublicLobbySelector(publicLobbies);
+        } else {
+            alert("No public lobbies found. Try creating one!");
         }
     });
     
@@ -626,4 +628,74 @@ export function updateEnvironmentVisuals(deltaTime) {
     }
 }
 
-// Make sure uiElements is accessible if needed elsewhere, though it's mostly used internally here.
+export function showPublicLobbySelector(lobbies) {
+    // Create a modal for lobby selection
+    const modal = document.createElement('div');
+    modal.className = 'lobby-selector-modal';
+    
+    const modalContent = document.createElement('div');
+    modalContent.className = 'lobby-selector-content';
+    
+    const title = document.createElement('h3');
+    title.textContent = 'Available Public Lobbies';
+    
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'close-button';
+    closeBtn.innerHTML = '&times;';
+    closeBtn.onclick = () => document.body.removeChild(modal);
+    
+    const lobbyList = document.createElement('div');
+    lobbyList.className = 'public-lobby-list';
+    
+    lobbies.forEach(lobby => {
+        const lobbyItem = document.createElement('div');
+        lobbyItem.className = 'public-lobby-item';
+        
+        const hostInfo = document.createElement('div');
+        hostInfo.className = 'host-info';
+        
+        const hostAvatar = document.createElement('img');
+        hostAvatar.src = lobby.hostAvatar || 'https://via.placeholder.com/32';
+        hostAvatar.className = 'host-avatar';
+        
+        const hostName = document.createElement('span');
+        hostName.textContent = lobby.hostName || 'Unknown Host';
+        
+        const playerCount = document.createElement('span');
+        playerCount.className = 'player-count';
+        playerCount.textContent = `Players: ${lobby.playerCount || 1}`;
+        
+        const joinButton = document.createElement('button');
+        joinButton.className = 'button primary-action small';
+        joinButton.textContent = 'Join';
+        joinButton.onclick = async () => {
+            document.body.removeChild(modal);
+            const success = await joinLobby(lobby.hostId);
+            if (!success) {
+                alert("Failed to join lobby. It may no longer be available.");
+            }
+        };
+        
+        hostInfo.appendChild(hostAvatar);
+        hostInfo.appendChild(hostName);
+        
+        lobbyItem.appendChild(hostInfo);
+        lobbyItem.appendChild(playerCount);
+        lobbyItem.appendChild(joinButton);
+        
+        lobbyList.appendChild(lobbyItem);
+    });
+    
+    const noLobbiesMessage = document.createElement('p');
+    noLobbiesMessage.className = 'no-lobbies-message';
+    noLobbiesMessage.textContent = 'No public lobbies available.';
+    noLobbiesMessage.style.display = lobbies.length ? 'none' : 'block';
+    
+    modalContent.appendChild(closeBtn);
+    modalContent.appendChild(title);
+    modalContent.appendChild(lobbyList);
+    modalContent.appendChild(noLobbiesMessage);
+    modal.appendChild(modalContent);
+    
+    document.body.appendChild(modal);
+}

@@ -144,36 +144,44 @@ export async function joinPublicLobby() {
     if (!multiplayerState.isConnected) return false;
     
     try {
-        // Check for lobbies where isPublic is true in the room state
-        const publicLobbies = [];
-        
-        // Loop through the peers to find public lobbies
-        Object.keys(multiplayerState.room.peers).forEach(peerId => {
-            // Skip our own client
-            if (peerId === multiplayerState.room.clientId) return;
-            
-            // Check if this peer has set up a public lobby in the room state
-            const roomState = multiplayerState.room.roomState;
-            if (roomState && roomState.isPublic && roomState.hostId && !roomState.gameStarted) {
-                publicLobbies.push({
-                    hostId: roomState.hostId,
-                    // Other lobby info if needed
-                });
-            }
-        });
+        const publicLobbies = await getPublicLobbies();
         
         if (publicLobbies.length > 0) {
-            // Join the first available public lobby
-            const publicLobby = publicLobbies[0];
-            return await joinLobby(publicLobby.hostId);
+            // We're now showing the selection UI instead of auto-joining
+            return true;
         } else {
-            alert("No public lobbies available. Try creating one!");
             return false;
         }
     } catch (error) {
         console.error("Failed to find public lobbies:", error);
         return false;
     }
+}
+
+// Add this new function to get public lobbies
+export async function getPublicLobbies() {
+    if (!multiplayerState.isConnected) return [];
+    
+    const publicLobbies = [];
+    
+    // Loop through the peers to find public lobbies
+    Object.keys(multiplayerState.room.peers).forEach(peerId => {
+        // Skip our own client
+        if (peerId === multiplayerState.room.clientId) return;
+        
+        // Check if this peer has set up a public lobby in the room state
+        const roomState = multiplayerState.room.roomState;
+        if (roomState && roomState.isPublic && roomState.hostId && !roomState.gameStarted) {
+            publicLobbies.push({
+                hostId: roomState.hostId,
+                hostName: multiplayerState.room.peers[roomState.hostId]?.username || 'Unknown',
+                hostAvatar: multiplayerState.room.peers[roomState.hostId]?.avatarUrl || '',
+                playerCount: Object.keys(multiplayerState.room.presence || {}).length || 1
+            });
+        }
+    });
+    
+    return publicLobbies;
 }
 
 // Toggle ready status

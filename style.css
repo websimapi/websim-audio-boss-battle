@@ -895,3 +895,106 @@ input:checked + .toggle-slider:before {
     background-color: rgba(255, 68, 68, 0.2);
     color: var(--danger-color);
 }
+
+/* Public Lobby Selector Modal */
+.lobby-selector-modal {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background-color: rgba(10, 10, 15, 0.9);
+    backdrop-filter: blur(5px);
+    z-index: 300;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+}
+
+.lobby-selector-content {
+    background-color: var(--background-medium);
+    border-radius: 15px;
+    padding: 2em;
+    max-width: 600px;
+    width: 90%;
+    box-shadow: 0 10px 30px rgba(0, 234, 255, 0.2);
+    position: relative;
+}
+
+.lobby-selector-content h3 {
+    font-family: var(--font-primary);
+    text-align: center;
+    color: var(--primary-color);
+    margin-top: 0;
+    margin-bottom: 1.5em;
+}
+
+.close-button {
+    position: absolute;
+    top: 15px;
+    right: 15px;
+    background: transparent;
+    border: none;
+    color: var(--text-light);
+    font-size: 1.5rem;
+    cursor: pointer;
+    padding: 0;
+    width: 30px;
+    height: 30px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    transition: background-color 0.2s;
+}
+
+.close-button:hover {
+    background-color: rgba(255, 255, 255, 0.1);
+}
+
+.public-lobby-list {
+    max-height: 400px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 1em;
+    margin-bottom: 1em;
+}
+
+.public-lobby-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 1em;
+    background-color: var(--background-dark);
+    border-radius: 8px;
+    transition: background-color 0.2s;
+}
+
+.public-lobby-item:hover {
+    background-color: var(--background-light);
+}
+
+.host-info {
+    display: flex;
+    align-items: center;
+    gap: 1em;
+}
+
+.host-avatar {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    object-fit: cover;
+}
+
+.player-count {
+    color: var(--text-medium);
+    font-size: 0.9rem;
+}
+
+.no-lobbies-message {
+    text-align: center;
+    color: var(--text-medium);
+    padding: 2em 0;
+}
