@@ -311,57 +311,49 @@ function hostStartMatch() {
     }
 
     const matchId = state.currentMatchId;
-    // Use the UI check function first to ensure conditions are met according to UI state + latest room state
-    // This provides user feedback if something is wrong.
-    if (!UI.checkHostCanStart()) {
-         console.error("Cannot start match: Conditions reported by UI check not met.");
-         // UI.checkHostCanStart() already shows alerts/updates tooltips
+    const currentMatch = room.roomState?.matches?.[matchId];
+
+    if (!currentMatch || currentMatch.status !== 'lobby') {
+        console.error("Cannot start match: Invalid state (not lobby?).");
+        alert("Cannot start match. Match must be in lobby status.");
+        return;
+    }
+    if (!currentMatch.songUrl) {
+         console.error("Cannot start match: No song selected.");
+         alert("Cannot start match. Upload a song first.");
          return;
     }
 
-    // Re-fetch latest match data *after* passing the UI check, just in case state changed rapidly
-    const currentMatch = room.roomState?.matches?.[matchId];
-    const currentPresence = room.presence; // Get latest presence
+    const enabledPatterns = Array.isArray(currentMatch.settings?.enabledPatterns) 
+        ? currentMatch.settings.enabledPatterns.filter(p => p) 
+        : [];
+    const patternsValid = enabledPatterns.length > 0;
+    
+    if (!patternsValid) {
+        console.error("Cannot start match: No patterns selected in match settings.");
+        alert("Cannot start match: Select at least one bullet pattern.");
+        UI.validatePatternSelection(true); 
+        return;
+    }
 
-    // --- Perform final server-side-like checks based on potentially updated state ---
-     if (!currentMatch || currentMatch.status !== 'lobby') {
-         console.error("Cannot start match: Invalid state (not lobby?) - Race condition?");
-         alert("Cannot start match. Match must be in lobby status.");
-         UI.checkHostCanStart(); // Re-sync UI state
-         return;
-     }
-     if (!currentMatch.songUrl) {
-          console.error("Cannot start match: No song selected - Race condition?");
-          alert("Cannot start match. Upload a song first.");
-          UI.checkHostCanStart(); // Re-sync UI state
-          return;
-     }
-
-     const enabledPatterns = currentMatch.settings?.enabledPatterns || [];
-     const patternsValid = enabledPatterns.length > 0;
-     if (!patternsValid) {
-         console.error("Cannot start match: No patterns selected in match settings - Race condition?");
-         alert("Cannot start match: Select at least one bullet pattern.");
-         UI.checkHostCanStart(); // Re-sync UI state
-         return;
-     }
-
-     const playerSlots = currentMatch.playerSlots || {};
-     let allReadyServerCheck = true;
-     for (const pId in playerSlots) {
-          if (!currentPresence[pId]?.isReady) {
-             allReadyServerCheck = false;
-             break;
-         }
-     }
-     if (!allReadyServerCheck) {
-         console.error("Cannot start match: Not all players are ready - Race condition?");
-         alert("Cannot start match: Waiting for all players to be ready.");
-         UI.checkHostCanStart(); // Re-sync UI state
-         return;
-     }
-    // --- End final checks ---
-
+    const presenceData = room.presence;
+    const playerSlots = currentMatch.playerSlots || {};
+    let allReady = true;
+    
+    for (const pId in playerSlots) {
+        if (pId !== room.clientId) { 
+             if (!presenceData[pId] || !presenceData[pId].isReady) {
+                allReady = false;
+                break;
+            }
+        }
+    }
+    
+    if (!allReady) {
+        console.error("Cannot start match: Not all players are ready.");
+        alert("Cannot start match: Waiting for all players to be ready.");
+        return;
+    }
 
     console.log(`Host starting match: ${matchId}`);
 
@@ -370,13 +362,10 @@ function hostStartMatch() {
     const matchUpdate = {
         status: 'playing',
         seed: seed,
-        currentSongTime: 0, // Ensure song starts from beginning
+        currentSongTime: 0, 
     };
 
     room.updateRoomState({ matches: { [matchId]: matchUpdate } });
-
-    // Host also needs to update their own presence to playing
-    room.updatePresence({ isPlaying: true });
 }
 
 function handleMatchUpdate(matchData) {
@@ -428,14 +417,12 @@ function handleMatchUpdate(matchData) {
     if (matchData.settings) {
         if (JSON.stringify(state.settings) !== JSON.stringify(matchData.settings)) {
             console.log("Match settings updated:", matchData.settings);
-            // Merge incoming settings with defaults, then assign to state
             const newEffectiveSettings = { ...defaultSettings, ...matchData.settings };
             state.settings = newEffectiveSettings;
             state.maxHealth = state.settings.startHealth;
             if (!state.gameRunning) state.playerHealth = state.maxHealth;
             if (UI.uiElements.matchRoomOverlay?.style.display === 'flex') {
-                // Use the merged settings to sync UI
-                UI.syncMatchSettingsUI(newEffectiveSettings, true); // Force update for MP settings
+                UI.syncMatchSettingsUI(newEffectiveSettings, true); 
                 if (state.isHost) UI.checkHostCanStart();
             }
         }
@@ -482,32 +469,18 @@ window.addEventListener('ui-song-uploaded', (event) => {
 window.addEventListener('ui-setting-changed', (event) => {
     if (state.isHost && state.currentMatchId && room) {
         const { setting, value } = event.detail;
-        console.log(`Lobby: Host updating match ${state.currentMatchId} setting: ${setting} =`, value);
-
-        // Get current settings from room state to merge with
-        const currentMatch = room.roomState?.matches?.[state.currentMatchId];
-        const currentSettings = currentMatch?.settings || {};
-
-        // Create the update object for the specific setting
-        const settingUpdate = { ...currentSettings, [setting]: value };
-
-        // Construct the room state update
+        console.log(`Host updating match ${state.currentMatchId} setting: ${setting} =`, value);
+        const settingUpdate = { [setting]: value };
         const update = { matches: { [state.currentMatchId]: { settings: settingUpdate } } };
         room.updateRoomState(update);
-
-        // Update local state as well for immediate UI feedback
-        state.settings = { ...state.settings, ...settingUpdate };
-
-        // Specific actions after setting change
+        state.settings[setting] = value;
         if (setting === 'enabledPatterns') {
-            // Trigger revalidation of patterns and host start button state
-             UI.validatePatternSelection(true);
-             UI.checkHostCanStart();
+            UI.validatePatternSelection(true);
+            UI.checkHostCanStart();
         }
         if (setting === 'startHealth') {
             state.maxHealth = value;
             if (!state.gameRunning) state.playerHealth = state.maxHealth;
-            // Consider updating presence health if game hasn't started? Not strictly necessary.
         }
     }
 });

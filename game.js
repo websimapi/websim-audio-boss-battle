@@ -88,7 +88,7 @@ export const originalCameraPos = new THREE.Vector3();
 // --- Initialization ---
 function init() {
     console.log("Initializing base game components...");
-    UI.cacheUIElements(); // Get references to all UI elements
+    // UI.cacheUIElements(); // Get references to all UI elements - REMOVED, assumed redundant
 
     // Basic Scene Setup
     state.scene = new THREE.Scene();
