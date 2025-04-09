@@ -2,12 +2,14 @@
 
 let audioContext, analyser, source, dataArray;
 
+// CORS proxies to try in order if the direct URL fails
+const CORS_PROXIES = [
+    'https://corsproxy.io/?',
+    'https://cors-anywhere.herokuapp.com/',
+    'https://api.allorigins.win/raw?url='
+];
+
 export function setupAudioContext(audioPlayer, startButton, overlayMessage) {
-    // Ensure audio has crossOrigin attribute set
-    if (audioPlayer && audioPlayer.src && audioPlayer.src.includes('api.websim.ai')) {
-        audioPlayer.crossOrigin = "anonymous";
-    }
-    
     // Attempt to close existing context if it's broken or needs replacing
     if (audioContext) {
         if (audioContext.state === 'closed') {
@@ -64,34 +66,28 @@ export function setupAudioContext(audioPlayer, startButton, overlayMessage) {
         source.connect(analyser);
         analyser.connect(audioContext.destination); // Connect analyser output to destination
         console.log("New AudioContext setup complete (FFT: 1024).");
+        
+        // Monitor for zeroes in frequency data which might indicate CORS issues
+        setTimeout(() => {
+            try {
+                analyser.getByteFrequencyData(dataArray);
+                // Check if we're getting all zeroes (common with CORS issues)
+                const allZeroes = dataArray.every(value => value === 0);
+                if (allZeroes && audioPlayer.currentTime > 0.5 && !audioPlayer.paused) {
+                    console.warn("MediaElementAudioSource may be outputting zeroes due to CORS restrictions. Consider using a proxy.");
+                    if (overlayMessage) {
+                        overlayMessage.textContent = "Audio analysis limited due to CORS restrictions. Some effects might be reduced.";
+                    }
+                }
+            } catch (e) {
+                console.error("Error checking audio data:", e);
+            }
+        }, 1000); // Check after 1 second of playback
+        
         return { audioContext: audioContext, analyser: analyser, source: source, dataArray: dataArray };
 
     } catch (e) {
         console.error("Error setting up new AudioContext:", e);
-        
-        // Special handling for CORS errors
-        if (e.name === 'MediaElementAudioSourceNode' || e.message?.includes('CORS') || e.message?.includes('cross-origin')) {
-            console.warn("CORS issue detected with audio source. Using fallback replay mode with recorded audio data.");
-            if (overlayMessage) overlayMessage.textContent = "CORS restriction on audio. Using limited replay mode.";
-            
-            // We'll set up a minimal context for replay without audio analysis
-            try {
-                audioContext = new (window.AudioContext || window.webkitAudioContext)();
-                // Don't create MediaElementSource, just create an analyzer for our recorded data
-                analyser = audioContext.createAnalyser();
-                analyser.fftSize = 1024;
-                const bufferLength = analyser.frequencyBinCount;
-                dataArray = new Uint8Array(bufferLength);
-                
-                // Note: We're not connecting the audio element to the analyzer
-                // Instead, we'll rely completely on the recorded audio data
-                console.log("Created fallback AudioContext for replay (no audio analysis)");
-                return { audioContext: audioContext, analyser: analyser, source: null, dataArray: dataArray };
-            } catch (fallbackError) {
-                console.error("Even fallback AudioContext failed:", fallbackError);
-            }
-        }
-        
         alert("Could not initialize audio processing. Your browser might not support the Web Audio API or there was an issue with the audio source.");
         audioContext = null; // Ensure it's null on failure
         if (startButton) startButton.disabled = true;
@@ -100,12 +96,124 @@ export function setupAudioContext(audioPlayer, startButton, overlayMessage) {
     }
 }
 
+// New function to try loading an audio file with CORS proxies if needed
+export async function loadAudioWithCorsSupport(audioPlayer, url) {
+    // First try loading directly
+    try {
+        console.log("Attempting to load audio directly:", url);
+        audioPlayer.src = url;
+        
+        // Create a promise that resolves when audio can play or rejects on error
+        const loadPromise = new Promise((resolve, reject) => {
+            const onCanPlay = () => {
+                audioPlayer.removeEventListener('canplay', onCanPlay);
+                audioPlayer.removeEventListener('error', onError);
+                resolve('direct');
+            };
+            
+            const onError = (e) => {
+                audioPlayer.removeEventListener('canplay', onCanPlay);
+                audioPlayer.removeEventListener('error', onError);
+                reject(new Error(`Direct audio load failed: ${e.message || 'Unknown error'}`));
+            };
+            
+            audioPlayer.addEventListener('canplay', onCanPlay);
+            audioPlayer.addEventListener('error', onError);
+            
+            // Add a timeout for the direct attempt
+            setTimeout(() => {
+                audioPlayer.removeEventListener('canplay', onCanPlay);
+                audioPlayer.removeEventListener('error', onError);
+                reject(new Error('Direct audio load timed out'));
+            }, 5000);
+        });
+        
+        await loadPromise;
+        console.log("Direct audio load successful");
+        return true;
+    } catch (error) {
+        console.warn("Direct audio load failed, trying proxies:", error);
+        
+        // Try each proxy in sequence
+        for (const proxy of CORS_PROXIES) {
+            try {
+                const proxyUrl = `${proxy}${encodeURIComponent(url)}`;
+                console.log("Attempting to load audio via proxy:", proxyUrl);
+                
+                audioPlayer.src = proxyUrl;
+                
+                // Create a promise for the proxy attempt
+                const proxyPromise = new Promise((resolve, reject) => {
+                    const onCanPlay = () => {
+                        audioPlayer.removeEventListener('canplay', onCanPlay);
+                        audioPlayer.removeEventListener('error', onError);
+                        resolve('proxy');
+                    };
+                    
+                    const onError = (e) => {
+                        audioPlayer.removeEventListener('canplay', onCanPlay);
+                        audioPlayer.removeEventListener('error', onError);
+                        reject(new Error(`Proxy audio load failed: ${e.message || 'Unknown error'}`));
+                    };
+                    
+                    audioPlayer.addEventListener('canplay', onCanPlay);
+                    audioPlayer.addEventListener('error', onError);
+                    
+                    // Add a timeout for each proxy attempt
+                    setTimeout(() => {
+                        audioPlayer.removeEventListener('canplay', onCanPlay);
+                        audioPlayer.removeEventListener('error', onError);
+                        reject(new Error('Proxy audio load timed out'));
+                    }, 8000);
+                });
+                
+                await proxyPromise;
+                console.log("Proxy audio load successful");
+                return true;
+            } catch (proxyError) {
+                console.warn(`Proxy ${proxy} failed:`, proxyError);
+                // Continue to next proxy
+            }
+        }
+        
+        // If we get here, all proxies failed
+        throw new Error("All audio loading methods failed. The audio may be inaccessible due to CORS restrictions.");
+    }
+}
+
 export function getAudioIntensity(currentAnalyser, currentDataArray, currentAudioContext) {
     if (!currentAnalyser || !currentDataArray || !currentAudioContext) {
         return { average: 0, bass: 0, lowMid: 0, highMid: 0, treble: 0, overallIntensity: 0 };
     }
 
-    currentAnalyser.getByteFrequencyData(currentDataArray); // Fill dataArray with frequency data
+    try {
+        currentAnalyser.getByteFrequencyData(currentDataArray); // Fill dataArray with frequency data
+        
+        // Check if we're getting all zeroes (common with CORS issues)
+        const allZeroes = currentDataArray.every(value => value === 0);
+        if (allZeroes) {
+            // If we detect zeroes and the audio is playing, it might be a CORS issue
+            // Return some fake dynamic data based on time to keep the game running
+            if (currentAudioContext.state === 'running') {
+                const time = performance.now() / 1000;
+                const fakeBass = (Math.sin(time * 0.5) * 0.5 + 0.5) * 0.8;
+                const fakeMid = (Math.sin(time * 0.8) * 0.5 + 0.5) * 0.7;
+                const fakeHigh = (Math.sin(time * 1.2) * 0.5 + 0.5) * 0.6;
+                return {
+                    average: (fakeBass + fakeMid + fakeHigh) / 3,
+                    bass: fakeBass,
+                    lowMid: fakeMid,
+                    highMid: fakeMid,
+                    treble: fakeHigh,
+                    overallIntensity: (fakeBass * 0.4 + fakeMid * 0.3 + fakeHigh * 0.3)
+                };
+            }
+        }
+    } catch (e) {
+        console.error("Error getting frequency data:", e);
+        // Return zeros if there's an error
+        return { average: 0, bass: 0, lowMid: 0, highMid: 0, treble: 0, overallIntensity: 0 };
+    }
 
     const bufferLength = currentAnalyser.frequencyBinCount; // analyser.fftSize / 2
     const sampleRate = currentAudioContext.sampleRate || 44100; // Get sample

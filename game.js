@@ -287,24 +287,7 @@ function gameLoop(timestamp) {
 
 // Use recorded audio data during replay
 function updateAudioFromReplayData(currentTime) {
-    if (!state.recordedAudioData || state.recordedAudioData.length === 0) {
-        // If no recorded data, generate some fallback values
-        state.audioData = state.audioData || {};
-        state.audioData.smoothedIntensity = 0.3 + (Math.sin(currentTime * 0.2) * 0.1);
-        state.audioData.smoothedBass = 0.3 + (Math.sin(currentTime * 0.3) * 0.15);
-        state.audioData.smoothedTreble = 0.3 + (Math.sin(currentTime * 0.4) * 0.1);
-        state.audioData.smoothedLowMid = 0.3 + (Math.sin(currentTime * 0.25) * 0.1);
-        state.audioData.smoothedHighMid = 0.3 + (Math.sin(currentTime * 0.35) * 0.1);
-        
-        // Same for raw values
-        state.audioData.average = 0.3 + (Math.sin(currentTime * 0.2) * 0.1);
-        state.audioData.bass = 0.3 + (Math.sin(currentTime * 0.3) * 0.15);
-        state.audioData.lowMid = 0.3 + (Math.sin(currentTime * 0.25) * 0.1);
-        state.audioData.highMid = 0.3 + (Math.sin(currentTime * 0.35) * 0.1);
-        state.audioData.treble = 0.3 + (Math.sin(currentTime * 0.4) * 0.1);
-        state.audioData.overallIntensity = 0.3 + (Math.sin(currentTime * 0.3) * 0.15);
-        return;
-    }
+    if (!state.recordedAudioData || state.recordedAudioData.length === 0) return;
     
     // Find the right data point
     let index = 0;
