@@ -188,11 +188,6 @@ function gameLoop(timestamp) {
             // Update player position
             MP.updatePlayerPosition();
             
-            // If host, update boss target
-            if (MP.mpState.isHost) {
-                MP.updateBossTarget();
-            }
-            
             // Don't handle collisions if spectator
             if (state.multiplayerSpectator) {
                 // Ensure player is semi-transparent if spectator
@@ -255,7 +250,7 @@ function gameLoop(timestamp) {
         }
 
         // Collision Detection only in normal mode and not as spectator
-        if (!state.multiplayerSpectator) {
+        if (!state.replayMode && !state.multiplayerSpectator) {
             checkCollisions();
         }
     }

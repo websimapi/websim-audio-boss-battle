@@ -17,7 +17,6 @@ import {
 import { availablePatterns, getEnabledPatternNames } from './config.js';
 import { state } from './game.js'; // Access game state
 import { shakeCamera, seededRandom } from './utils.js'; // For pattern effects and seeded random
-import { mpState, syncBullets } from './multiplayer.js'; // Import for multiplayer syncing
 
 // --- Shader Definitions ---
 const bulletVertexShader = `
@@ -98,13 +97,8 @@ const bulletFragmentShader = `
 
 // --- Bullet Spawning ---
 export function spawnBullet(spawnConfig) {
-    const { boss, player, scene, difficultyFactor, settings, multiplayerMode } = state;
+    const { boss, player, scene, difficultyFactor, settings } = state;
     const { overallIntensity: intensity, bass, lowMid, highMid, treble, average } = state.audioData; // Use state audio data
-
-    // In multiplayer, only the host should spawn bullets to keep them synced
-    if (multiplayerMode && !mpState.isHost && !state.replayMode) {
-        return; // Non-host clients don't spawn bullets in multiplayer
-    }
 
     if (!boss || !boss.geometry.boundingSphere) {
          console.warn("Cannot spawn bullet: Boss or its geometry not ready.");
@@ -163,7 +157,8 @@ export function spawnBullet(spawnConfig) {
     
     // Determine target for multiplayer
     let targetPlayer = player;
-    if (state.multiplayerMode) {
+    if (state.multiplayerMode && !state.replayMode) {
+        // Import mpState functions for targeting
         import('./multiplayer.js').then(MP => {
             // Get target player based on targeting strategy
             if (spawnConfig.targetPlayer) {
@@ -213,110 +208,21 @@ export function spawnBullet(spawnConfig) {
     const finalSpeed = (BULLET_BASE_SPEED + speedVariation + difficultySpeedBonus + (spawnConfig.speedBonus || 0)) * densitySpeedFactor;
 
     // --- Store Data and Add to Scene ---
-    // Create bullet ID for multiplayer syncing
-    const bulletId = state.multiplayerMode && mpState.isHost ? `bullet-${Date.now()}-${mpState.lastBulletId++}` : null;
-    
     bullet.userData = {
         velocity: direction.multiplyScalar(finalSpeed),
         spawnTime: performance.now(),
         damage: 5 + Math.floor(intensity * 5 + bass * 5 + lowMid * 3) + Math.floor(difficultyFactor * 4),
-        radius: bulletSize, // Store radius for collision
-        bulletId: bulletId // Store bullet ID for syncing
+        radius: bulletSize // Store radius for collision
     };
 
-    if (state.multiplayerMode && mpState.isHost) {
-        // Store in indexed object
-        state.bullets[bulletId] = bullet;
-    } else {
-        // Use array in single player
-        state.bullets.push(bullet);
-    }
-    
+    state.bullets.push(bullet); // Add to the global bullets array in state
     scene.add(bullet);
-    
-    // If in multiplayer as host, sync this new bullet immediately
-    if (state.multiplayerMode && mpState.isHost) {
-        syncNewBullet(bullet);
-    }
 }
 
-// Sync a newly created bullet to clients
-function syncNewBullet(bullet) {
-    if (!state.multiplayerMode || !mpState.isHost || !bullet || !bullet.userData || !bullet.userData.bulletId) return;
-    
-    // Create an immediate update for just this bullet
-    const bulletData = {
-        [bullet.userData.bulletId]: {
-            x: bullet.position.x,
-            y: bullet.position.y,
-            vx: bullet.userData.velocity.x,
-            vy: bullet.userData.velocity.y,
-            damage: bullet.userData.damage || 5,
-            radius: bullet.userData.radius || 0.1
-        }
-    };
-    
-    // Update room state with just this bullet
-    mpState.room.updateRoomState({
-        bulletSync: {
-            bullets: bulletData,
-            lastUpdate: performance.now()
-        }
-    });
-}
-
-// Create a bullet from synced data (non-host clients)
-export function createSyncedBullet(bulletId, bulletData) {
-    if (!state.scene || !bulletData) return;
-    
-    const { x, y, vx, vy, damage, radius } = bulletData;
-    
-    // Use audio data for visuals
-    const { overallIntensity, bass, treble } = state.audioData || { overallIntensity: 0.5, bass: 0.5, treble: 0.5 };
-    
-    // Calculate color based on current audio state
-    const hue = 0.0 + (treble - bass) * 0.18;
-    const bulletColor = new THREE.Color().setHSL(
-        (hue + 1.0) % 1.0,
-        0.8,
-        0.6
-    );
-    
-    // Create geometry and material
-    const bulletGeometry = new THREE.CircleGeometry(radius || 0.1, 16);
-    const bulletMaterial = new THREE.ShaderMaterial({
-        uniforms: {
-            u_color: { value: bulletColor },
-            u_time: { value: performance.now() / 1000 },
-            u_intensity: { value: overallIntensity },
-            u_bass: { value: bass },
-            u_treble: { value: treble }
-        },
-        vertexShader: bulletVertexShader,
-        fragmentShader: bulletFragmentShader,
-        transparent: true,
-        side: THREE.DoubleSide
-    });
-    
-    const bullet = new THREE.Mesh(bulletGeometry, bulletMaterial);
-    bullet.position.set(x, y, 0);
-    
-    bullet.userData = {
-        velocity: new THREE.Vector3(vx, vy, 0),
-        spawnTime: performance.now(),
-        damage: damage || 5,
-        radius: radius || 0.1,
-        bulletId: bulletId
-    };
-    
-    // Add to scene and state
-    state.scene.add(bullet);
-    state.bullets[bulletId] = bullet;
-}
 
 // --- Bullet Updating and Pattern Logic ---
 export function updateBullets(deltaTime, elapsedTime) {
-    const { renderer, camera, scene, bullets, settings, audioData, difficultyFactor, multiplayerMode } = state;
+    const { renderer, camera, scene, bullets, settings, audioData, difficultyFactor } = state;
     if (!audioData) return;
 
     const intensity = audioData.overallIntensity;
@@ -326,97 +232,96 @@ export function updateBullets(deltaTime, elapsedTime) {
     const treble = audioData.treble;
     const currentTime = performance.now() / 1000; // Current time in seconds for shader
 
-    // --- Pattern Switching Logic (Only host handles this in multiplayer)---
-    if (!multiplayerMode || (multiplayerMode && mpState.isHost)) {
-        const complexityIntervalMultiplier = 1.0 / Math.max(0.5, settings.patternComplexity);
-        const patternChangeInterval = Math.max(PATTERN_CHANGE_INTERVAL_BASE, PATTERN_CHANGE_INTERVAL_MIN - difficultyFactor * PATTERN_CHANGE_DIFFICULTY_FACTOR) * complexityIntervalMultiplier;
-        const enabledPatternNames = getEnabledPatternNames(); // Get currently enabled patterns
-    
-        if (elapsedTime - state.lastPatternChangeTime > patternChangeInterval && enabledPatternNames.length > 1) {
-            const effectiveDifficultyForPatterns = difficultyFactor * settings.patternComplexity;
-            let possibleNextPatterns = availablePatterns.filter(p =>
-                enabledPatternNames.includes(p.name) &&
-                p.name !== state.currentBulletPattern &&
-                effectiveDifficultyForPatterns >= (p.minDifficulty ?? 0) && // Check difficulty requirement
-                intensity >= (p.minIntensity ?? 0) // Check intensity requirement
-            );
-    
-            // Filter based on specific audio requirements (bass, mid)
-            possibleNextPatterns = possibleNextPatterns.filter(p => {
-                if (p.requires === 'bass') return bass > 0.65;
-                if (p.requires === 'mid') return lowMid > 0.6 || highMid > 0.5;
-                return true; // No specific audio requirement
-            });
-    
-            if (possibleNextPatterns.length > 0) {
-                const nextPatternMeta = possibleNextPatterns[Math.floor(seededRandom() * possibleNextPatterns.length)]; // USE SEEDED RANDOM
-                state.currentBulletPattern = nextPatternMeta.name;
-                console.log(`Time: ${elapsedTime.toFixed(1)}s, Diff: ${difficultyFactor.toFixed(2)}, EffPatternDiff: ${effectiveDifficultyForPatterns.toFixed(2)}, Int: ${intensity.toFixed(2)}, Pattern: ${state.currentBulletPattern}`);
-                state.lastPatternChangeTime = elapsedTime;
-                // Reset pattern-specific state if necessary
-                if (state.currentBulletPattern === 'spiralOut') state.spiralAngle = 0;
-                if (state.currentBulletPattern === 'wallSweep') state.wallDirection = seededRandom() > 0.5 ? 1 : -1; // USE SEEDED RANDOM
-            } else {
-                // Fallback if no suitable pattern found
-                const fallbackPattern = enabledPatternNames.includes('randomSpread') ? 'randomSpread' : enabledPatternNames[0];
-                if (fallbackPattern && state.currentBulletPattern !== fallbackPattern) {
-                     state.currentBulletPattern = fallbackPattern;
-                     console.log(`Time: ${elapsedTime.toFixed(1)}s, Falling back to pattern: ${state.currentBulletPattern}`);
-                     state.lastPatternChangeTime = elapsedTime;
-                }
-            }
-        }
-    }
+    // --- Pattern Switching Logic ---
+    const complexityIntervalMultiplier = 1.0 / Math.max(0.5, settings.patternComplexity);
+    const patternChangeInterval = Math.max(PATTERN_CHANGE_INTERVAL_BASE, PATTERN_CHANGE_INTERVAL_MIN - difficultyFactor * PATTERN_CHANGE_DIFFICULTY_FACTOR) * complexityIntervalMultiplier;
+    const enabledPatternNames = getEnabledPatternNames(); // Get currently enabled patterns
 
-    // --- Bullet Spawning Logic (Only host spawns bullets in multiplayer) ---
-    if (!multiplayerMode || (multiplayerMode && mpState.isHost)) {
-        const timeSinceLastSpawn = elapsedTime - state.lastBulletSpawnTime;
-        const difficultySpawnMultiplier = 1.0 - difficultyFactor * BULLET_SPAWN_DIFFICULTY_FACTOR;
-        const densityIntervalMultiplier = 1.0 / Math.max(0.5, settings.bulletDensity); // Faster spawn with higher density
-        // Calculate dynamic spawn interval based on intensity and difficulty
-        const maxSpawnInterval = BULLET_SPAWN_INTERVAL_MAX_BASE * difficultySpawnMultiplier * densityIntervalMultiplier;
-        const minSpawnInterval = BULLET_SPAWN_INTERVAL_MIN_BASE * Math.max(0.45, difficultySpawnMultiplier) * densityIntervalMultiplier;
-        const dynamicSpawnInterval = Math.max(minSpawnInterval, maxSpawnInterval - (maxSpawnInterval - minSpawnInterval) * Math.pow(intensity, BULLET_SPAWN_INTENSITY_POWER));
-    
-        let shouldSpawn = false;
-        if (timeSinceLastSpawn >= dynamicSpawnInterval) {
-            shouldSpawn = true;
-        }
-    
-        // Allow specific patterns to trigger spawns based on audio peaks, even if interval isn't met yet
-        const activePatternMeta = availablePatterns.find(p => p.name === state.currentBulletPattern);
-        if (activePatternMeta) {
-            const audioTriggerThreshold = 0.08; // Minimum time between audio-triggered spawns
-            const randomTriggerFactor = (0.5 - difficultyFactor * 0.3); // Probability factor
-            if (activePatternMeta.requires === 'bass' && bass > 0.7 && timeSinceLastSpawn > audioTriggerThreshold && seededRandom() > randomTriggerFactor) { // USE SEEDED RANDOM
-                 shouldSpawn = true;
-            } else if (activePatternMeta.requires === 'mid' && (lowMid > 0.6 || highMid > 0.5) && timeSinceLastSpawn > audioTriggerThreshold && seededRandom() > (randomTriggerFactor + 0.1)) { // Slightly less likely than bass // USE SEEDED RANDOM
-                 shouldSpawn = true;
-            } else if (state.currentBulletPattern === 'shotgun' && intensity > 0.6 && timeSinceLastSpawn > 0.25 && seededRandom() > 0.3) { // Shotgun needs a small cooldown // USE SEEDED RANDOM
-                 shouldSpawn = true;
-            }
-        }
-    
-        // Calculate max bullets based on difficulty and density
-        const MAX_BULLETS = Math.floor((MAX_BULLETS_BASE + difficultyFactor * MAX_BULLETS_DIFFICULTY_FACTOR) * settings.bulletDensity);
-    
-        // Execute spawn if conditions met
-        const bulletCount = multiplayerMode ? Object.keys(bullets).length : bullets.length;
-        if (shouldSpawn && bulletCount < MAX_BULLETS && enabledPatternNames.length > 0) {
-             // Ensure the current pattern is actually enabled before executing
-            if (enabledPatternNames.includes(state.currentBulletPattern)) {
-                 executeBulletPattern(state.currentBulletPattern, elapsedTime); // Pass elapsedTime for pattern logic
-                 state.lastBulletSpawnTime = elapsedTime;
-            } else if (enabledPatternNames.length > 0) {
-                 // Switch to a random enabled pattern if the current one got disabled
-                 state.currentBulletPattern = enabledPatternNames[Math.floor(seededRandom() * enabledPatternNames.length)]; // USE SEEDED RANDOM
-                 console.warn("Current pattern was disabled, switching randomly to:", state.currentBulletPattern);
+    if (elapsedTime - state.lastPatternChangeTime > patternChangeInterval && enabledPatternNames.length > 1) {
+        const effectiveDifficultyForPatterns = difficultyFactor * settings.patternComplexity;
+        let possibleNextPatterns = availablePatterns.filter(p =>
+            enabledPatternNames.includes(p.name) &&
+            p.name !== state.currentBulletPattern &&
+            effectiveDifficultyForPatterns >= (p.minDifficulty ?? 0) && // Check difficulty requirement
+            intensity >= (p.minIntensity ?? 0) // Check intensity requirement
+        );
+
+        // Filter based on specific audio requirements (bass, mid)
+        possibleNextPatterns = possibleNextPatterns.filter(p => {
+            if (p.requires === 'bass') return bass > 0.65;
+            if (p.requires === 'mid') return lowMid > 0.6 || highMid > 0.5;
+            return true; // No specific audio requirement
+        });
+
+        if (possibleNextPatterns.length > 0) {
+            const nextPatternMeta = possibleNextPatterns[Math.floor(seededRandom() * possibleNextPatterns.length)]; // USE SEEDED RANDOM
+            state.currentBulletPattern = nextPatternMeta.name;
+            console.log(`Time: ${elapsedTime.toFixed(1)}s, Diff: ${difficultyFactor.toFixed(2)}, EffPatternDiff: ${effectiveDifficultyForPatterns.toFixed(2)}, Int: ${intensity.toFixed(2)}, Pattern: ${state.currentBulletPattern}`);
+            state.lastPatternChangeTime = elapsedTime;
+            // Reset pattern-specific state if necessary
+            if (state.currentBulletPattern === 'spiralOut') state.spiralAngle = 0;
+            if (state.currentBulletPattern === 'wallSweep') state.wallDirection = seededRandom() > 0.5 ? 1 : -1; // USE SEEDED RANDOM
+            // if (state.currentBulletPattern === 'wave') { /* reset wave state if needed */ }
+        } else {
+            // Fallback if no suitable pattern found
+            const fallbackPattern = enabledPatternNames.includes('randomSpread') ? 'randomSpread' : enabledPatternNames[0];
+            if (fallbackPattern && state.currentBulletPattern !== fallbackPattern) {
+                 state.currentBulletPattern = fallbackPattern;
+                 console.log(`Time: ${elapsedTime.toFixed(1)}s, Falling back to pattern: ${state.currentBulletPattern}`);
                  state.lastPatternChangeTime = elapsedTime; // Treat as a pattern change
                  executeBulletPattern(state.currentBulletPattern, elapsedTime);
                  state.lastBulletSpawnTime = elapsedTime;
             }
         }
     }
+
+    // --- Bullet Spawning Logic ---
+    const timeSinceLastSpawn = elapsedTime - state.lastBulletSpawnTime;
+    const difficultySpawnMultiplier = 1.0 - difficultyFactor * BULLET_SPAWN_DIFFICULTY_FACTOR;
+    const densityIntervalMultiplier = 1.0 / Math.max(0.5, settings.bulletDensity); // Faster spawn with higher density
+    // Calculate dynamic spawn interval based on intensity and difficulty
+    const maxSpawnInterval = BULLET_SPAWN_INTERVAL_MAX_BASE * difficultySpawnMultiplier * densityIntervalMultiplier;
+    const minSpawnInterval = BULLET_SPAWN_INTERVAL_MIN_BASE * Math.max(0.45, difficultySpawnMultiplier) * densityIntervalMultiplier;
+    const dynamicSpawnInterval = Math.max(minSpawnInterval, maxSpawnInterval - (maxSpawnInterval - minSpawnInterval) * Math.pow(intensity, BULLET_SPAWN_INTENSITY_POWER));
+
+    let shouldSpawn = false;
+    if (timeSinceLastSpawn >= dynamicSpawnInterval) {
+        shouldSpawn = true;
+    }
+
+    // Allow specific patterns to trigger spawns based on audio peaks, even if interval isn't met yet
+    const activePatternMeta = availablePatterns.find(p => p.name === state.currentBulletPattern);
+    if (activePatternMeta) {
+        const audioTriggerThreshold = 0.08; // Minimum time between audio-triggered spawns
+        const randomTriggerFactor = (0.5 - difficultyFactor * 0.3); // Probability factor
+        if (activePatternMeta.requires === 'bass' && bass > 0.7 && timeSinceLastSpawn > audioTriggerThreshold && seededRandom() > randomTriggerFactor) { // USE SEEDED RANDOM
+             shouldSpawn = true;
+        } else if (activePatternMeta.requires === 'mid' && (lowMid > 0.6 || highMid > 0.5) && timeSinceLastSpawn > audioTriggerThreshold && seededRandom() > (randomTriggerFactor + 0.1)) { // Slightly less likely than bass // USE SEEDED RANDOM
+             shouldSpawn = true;
+        } else if (state.currentBulletPattern === 'shotgun' && intensity > 0.6 && timeSinceLastSpawn > 0.25 && seededRandom() > 0.3) { // Shotgun needs a small cooldown // USE SEEDED RANDOM
+             shouldSpawn = true;
+        }
+    }
+
+    // Calculate max bullets based on difficulty and density
+    const MAX_BULLETS = Math.floor((MAX_BULLETS_BASE + difficultyFactor * MAX_BULLETS_DIFFICULTY_FACTOR) * settings.bulletDensity);
+
+    // Execute spawn if conditions met
+    if (shouldSpawn && bullets.length < MAX_BULLETS && enabledPatternNames.length > 0) {
+         // Ensure the current pattern is actually enabled before executing
+        if (enabledPatternNames.includes(state.currentBulletPattern)) {
+             executeBulletPattern(state.currentBulletPattern, elapsedTime); // Pass elapsedTime for pattern logic
+             state.lastBulletSpawnTime = elapsedTime;
+        } else if (enabledPatternNames.length > 0) {
+             // Switch to a random enabled pattern if the current one got disabled
+             state.currentBulletPattern = enabledPatternNames[Math.floor(seededRandom() * enabledPatternNames.length)]; // USE SEEDED RANDOM
+             console.warn("Current pattern was disabled, switching randomly to:", state.currentBulletPattern);
+             state.lastPatternChangeTime = elapsedTime; // Treat as a pattern change
+             executeBulletPattern(state.currentBulletPattern, elapsedTime);
+             state.lastBulletSpawnTime = elapsedTime;
+        }
+    }
+
 
     // --- Update Existing Bullets ---
     const removalMargin = 2; // Extra margin outside the screen to remove bullets
@@ -428,97 +333,42 @@ export function updateBullets(deltaTime, elapsedTime) {
     const removeY = camera.top + removalMargin;
     const removeYneg = camera.bottom - removalMargin;
 
-    // Handle different bullet storage in multiplayer vs single player
-    if (multiplayerMode) {
-        // In multiplayer, bullets are stored in an object with IDs
-        Object.entries(bullets).forEach(([bulletId, bullet]) => {
-            if (!bullet || !bullet.userData || !bullet.material) {
-                delete bullets[bulletId];
-                return;
-            }
-
-            // Update position
-            bullet.position.x += bullet.userData.velocity.x * deltaTime;
-            bullet.position.y += bullet.userData.velocity.y * deltaTime;
-
-            // Update shader uniforms
-            if (bullet.material instanceof THREE.ShaderMaterial && bullet.material.uniforms) {
-                bullet.material.uniforms.u_time.value = currentTime;
-                bullet.material.uniforms.u_intensity.value = intensity;
-                bullet.material.uniforms.u_bass.value = bass;
-                bullet.material.uniforms.u_treble.value = treble;
-            }
-
-            // Remove bullet if it's off-screen
-            if (bullet.position.x > removeX || bullet.position.x < removeXneg ||
-                bullet.position.y > removeY || bullet.position.y < removeYneg) {
-                    
-                // If host, mark bullet as removed in sync data
-                if (multiplayerMode && mpState.isHost) {
-                    mpState.room.updateRoomState({
-                        bulletSync: {
-                            bullets: { [bulletId]: null },
-                            lastUpdate: performance.now()
-                        }
-                    });
-                }
-                
-                // Dispose resources
-                if (bullet.material.uniforms) {
-                    Object.values(bullet.material.uniforms).forEach(uniform => {
-                        if (uniform.value && typeof uniform.value.dispose === 'function') {
-                            uniform.value.dispose();
-                        }
-                    });
-                }
-                if (bullet.parent) scene.remove(bullet);
-                if (bullet.geometry) bullet.geometry.dispose();
-                if (bullet.material) bullet.material.dispose();
-                delete bullets[bulletId];
-            }
-        });
-        
-        // If host, sync bullets periodically
-        if (mpState.isHost) {
-            syncBullets();
+    for (let i = bullets.length - 1; i >= 0; i--) {
+        const bullet = bullets[i];
+        if (!bullet || !bullet.userData || !bullet.material) { // Check material existence
+            bullets.splice(i, 1); // Remove invalid bullet entries
+            continue;
         }
-    } else {
-        // Single player - bullets stored in array
-        for (let i = bullets.length - 1; i >= 0; i--) {
-            const bullet = bullets[i];
-            if (!bullet || !bullet.userData || !bullet.material) {
-                bullets.splice(i, 1);
-                continue;
-            }
 
-            // Update position
-            bullet.position.x += bullet.userData.velocity.x * deltaTime;
-            bullet.position.y += bullet.userData.velocity.y * deltaTime;
+        // Update position
+        bullet.position.x += bullet.userData.velocity.x * deltaTime;
+        bullet.position.y += bullet.userData.velocity.y * deltaTime;
 
-            // Update shader uniforms
-            if (bullet.material instanceof THREE.ShaderMaterial && bullet.material.uniforms) {
-                bullet.material.uniforms.u_time.value = currentTime;
-                bullet.material.uniforms.u_intensity.value = intensity;
-                bullet.material.uniforms.u_bass.value = bass;
-                bullet.material.uniforms.u_treble.value = treble;
-            }
+        // Update shader uniforms if it's a ShaderMaterial
+        if (bullet.material instanceof THREE.ShaderMaterial && bullet.material.uniforms) {
+             bullet.material.uniforms.u_time.value = currentTime;
+             bullet.material.uniforms.u_intensity.value = intensity;
+             bullet.material.uniforms.u_bass.value = bass;
+             bullet.material.uniforms.u_treble.value = treble;
+        }
 
-            // Remove bullet if it's off-screen
-            if (bullet.position.x > removeX || bullet.position.x < removeXneg ||
-                bullet.position.y > removeY || bullet.position.y < removeYneg) {
-                // Dispose resources
-                if (bullet.material.uniforms) {
-                    Object.values(bullet.material.uniforms).forEach(uniform => {
-                        if (uniform.value && typeof uniform.value.dispose === 'function') {
-                            uniform.value.dispose();
-                        }
-                    });
-                }
-                if (bullet.parent) scene.remove(bullet);
-                if (bullet.geometry) bullet.geometry.dispose();
-                if (bullet.material) bullet.material.dispose();
-                bullets.splice(i, 1);
-            }
+        // Remove bullet if it's off-screen
+        if (bullet.position.x > removeX || bullet.position.x < removeXneg ||
+            bullet.position.y > removeY || bullet.position.y < removeYneg)
+        {
+            // Dispose of resources
+             if (bullet.material.uniforms) {
+                 Object.values(bullet.material.uniforms).forEach(uniform => {
+                     // Check if uniform value has a dispose method (like textures)
+                     if (uniform.value && typeof uniform.value.dispose === 'function') {
+                         uniform.value.dispose();
+                     }
+                 });
+             }
+            if (bullet.parent) scene.remove(bullet);
+            if (bullet.geometry) bullet.geometry.dispose();
+            if (bullet.material) bullet.material.dispose();
+            bullets.splice(i, 1); // Remove from array
         }
     }
 }
@@ -740,7 +590,7 @@ function executeBulletPattern(patternName, elapsedTime) {
 
 // --- Bullet Collision Check ---
 export function checkBulletCollisions() {
-    const { player, playerHealth, bullets, replayMode, multiplayerMode } = state;
+    const { player, playerHealth, bullets, replayMode } = state;
     // Skip collision checks entirely in replay mode
     if (replayMode || !player || !player.visible || playerHealth <= 0) return 0;
 
@@ -748,81 +598,37 @@ export function checkBulletCollisions() {
     const playerCenter = player.position;
     let totalDamage = 0;
 
-    // Handle different bullet storage in multiplayer vs single player
-    if (multiplayerMode) {
-        // In multiplayer, bullets are stored in an object with IDs
-        Object.entries(bullets).forEach(([bulletId, bullet]) => {
-            if (!bullet || !bullet.userData) return;
-            
-            const bulletRadius = bullet.userData.radius || 0.1;
-            const bulletCenter = bullet.position;
-            
-            const distanceSq = playerCenter.distanceToSquared(bulletCenter);
-            const radiiSumSq = Math.pow(playerRadius + bulletRadius, 2);
-            
-            if (distanceSq <= radiiSumSq) {
-                // Collision detected!
-                const damage = bullet.userData.damage || 5;
-                totalDamage += damage;
-                
-                // If host, mark bullet as removed in sync data
-                if (mpState.isHost) {
-                    mpState.room.updateRoomState({
-                        bulletSync: {
-                            bullets: { [bulletId]: null },
-                            lastUpdate: performance.now()
-                        }
-                    });
-                }
-                
-                // Clean up the collided bullet
-                if (bullet.material && bullet.material.uniforms) {
-                    Object.values(bullet.material.uniforms).forEach(uniform => {
-                        if (uniform.value && typeof uniform.value.dispose === 'function') {
-                            uniform.value.dispose();
-                        }
-                    });
-                }
-                if (bullet.parent) state.scene.remove(bullet);
-                if (bullet.geometry) bullet.geometry.dispose();
-                if (bullet.material) bullet.material.dispose();
-                delete bullets[bulletId];
+    for (let i = bullets.length - 1; i >= 0; i--) {
+        const bullet = bullets[i];
+        // Use stored radius or default
+        const bulletRadius = (bullet.userData && typeof bullet.userData.radius === 'number') ? bullet.userData.radius : 0.1;
+        const bulletCenter = bullet.position;
+
+        const distanceSq = playerCenter.distanceToSquared(bulletCenter);
+        const radiiSumSq = Math.pow(playerRadius + bulletRadius, 2);
+
+        if (distanceSq <= radiiSumSq) {
+            // Collision detected!
+            const damage = (bullet.userData && typeof bullet.userData.damage === 'number') ? bullet.userData.damage : 5; // Get damage
+            totalDamage += damage;
+
+            // Clean up the collided bullet
+            if (bullet.material.uniforms) {
+                Object.values(bullet.material.uniforms).forEach(uniform => {
+                    if (uniform.value && typeof uniform.value.dispose === 'function') {
+                        uniform.value.dispose();
+                    }
+                });
             }
-        });
-    } else {
-        // Single player - bullets stored in array
-        for (let i = bullets.length - 1; i >= 0; i--) {
-            const bullet = bullets[i];
-            // Use stored radius or default
-            const bulletRadius = (bullet.userData && typeof bullet.userData.radius === 'number') ? bullet.userData.radius : 0.1;
-            const bulletCenter = bullet.position;
-    
-            const distanceSq = playerCenter.distanceToSquared(bulletCenter);
-            const radiiSumSq = Math.pow(playerRadius + bulletRadius, 2);
-    
-            if (distanceSq <= radiiSumSq) {
-                // Collision detected!
-                const damage = (bullet.userData && typeof bullet.userData.damage === 'number') ? bullet.userData.damage : 5; // Get damage
-                totalDamage += damage;
-    
-                // Clean up the collided bullet
-                if (bullet.material && bullet.material.uniforms) {
-                    Object.values(bullet.material.uniforms).forEach(uniform => {
-                        if (uniform.value && typeof uniform.value.dispose === 'function') {
-                            uniform.value.dispose();
-                        }
-                    });
-                }
-                if (bullet.parent) state.scene.remove(bullet);
-                if (bullet.geometry) bullet.geometry.dispose();
-                if (bullet.material) bullet.material.dispose();
-                bullets.splice(i, 1); // Remove from state array
-            }
+            if (bullet.parent) state.scene.remove(bullet);
+            if (bullet.geometry) bullet.geometry.dispose();
+            if (bullet.material) bullet.material.dispose();
+            bullets.splice(i, 1); // Remove from state array
         }
     }
     
     // Also check bullet collisions with other players in multiplayer
-    if (multiplayerMode) {
+    if (state.multiplayerMode) {
         import('./multiplayer.js').then(MP => {
             const otherPlayers = MP.mpState.otherPlayerMeshes;
             
@@ -833,89 +639,40 @@ export function checkBulletCollisions() {
                 const otherPlayerRadius = 0.15;
                 const otherPlayerCenter = playerInfo.mesh.position;
                 
-                // Handle different bullet storage in multiplayer
-                if (multiplayerMode) {
-                    // In multiplayer, bullets are stored in an object with IDs
-                    Object.entries(bullets).forEach(([bulletId, bullet]) => {
-                        if (!bullet || !bullet.userData) return;
+                for (let i = bullets.length - 1; i >= 0; i--) {
+                    const bullet = bullets[i];
+                    if (!bullet) continue;
+                    
+                    const bulletRadius = (bullet.userData && typeof bullet.userData.radius === 'number') 
+                        ? bullet.userData.radius : 0.1;
+                    const bulletCenter = bullet.position;
+                    
+                    const distanceSq = otherPlayerCenter.distanceToSquared(bulletCenter);
+                    const radiiSumSq = Math.pow(otherPlayerRadius + bulletRadius, 2);
+                    
+                    if (distanceSq <= radiiSumSq) {
+                        // Collision detected with other player!
+                        const damage = (bullet.userData && typeof bullet.userData.damage === 'number') 
+                            ? bullet.userData.damage : 5;
                         
-                        const bulletRadius = bullet.userData.radius || 0.1;
-                        const bulletCenter = bullet.position;
+                        // Request presence update for the hit player
+                        MP.mpState.room.requestPresenceUpdate(clientId, {
+                            type: 'damage',
+                            amount: damage
+                        });
                         
-                        const distanceSq = otherPlayerCenter.distanceToSquared(bulletCenter);
-                        const radiiSumSq = Math.pow(otherPlayerRadius + bulletRadius, 2);
-                        
-                        if (distanceSq <= radiiSumSq) {
-                            // Collision detected with other player!
-                            const damage = bullet.userData.damage || 5;
-                            
-                            // Request presence update for the hit player
-                            MP.mpState.room.requestPresenceUpdate(clientId, {
-                                type: 'damage',
-                                amount: damage
+                        // Clean up the collided bullet
+                        if (bullet.material.uniforms) {
+                            Object.values(bullet.material.uniforms).forEach(uniform => {
+                                if (uniform.value && typeof uniform.value.dispose === 'function') {
+                                    uniform.value.dispose();
+                                }
                             });
-                            
-                            // If host, mark bullet as removed in sync data
-                            if (mpState.isHost) {
-                                mpState.room.updateRoomState({
-                                    bulletSync: {
-                                        bullets: { [bulletId]: null },
-                                        lastUpdate: performance.now()
-                                    }
-                                });
-                            }
-                            
-                            // Clean up the collided bullet
-                            if (bullet.material && bullet.material.uniforms) {
-                                Object.values(bullet.material.uniforms).forEach(uniform => {
-                                    if (uniform.value && typeof uniform.value.dispose === 'function') {
-                                        uniform.value.dispose();
-                                    }
-                                });
-                            }
-                            if (bullet.parent) state.scene.remove(bullet);
-                            if (bullet.geometry) bullet.geometry.dispose();
-                            if (bullet.material) bullet.material.dispose();
-                            delete bullets[bulletId];
                         }
-                    });
-                } else {
-                    // Single player - bullets stored in array
-                    for (let i = bullets.length - 1; i >= 0; i--) {
-                        const bullet = bullets[i];
-                        if (!bullet) continue;
-                        
-                        const bulletRadius = (bullet.userData && typeof bullet.userData.radius === 'number') 
-                            ? bullet.userData.radius : 0.1;
-                        const bulletCenter = bullet.position;
-                        
-                        const distanceSq = otherPlayerCenter.distanceToSquared(bulletCenter);
-                        const radiiSumSq = Math.pow(otherPlayerRadius + bulletRadius, 2);
-                        
-                        if (distanceSq <= radiiSumSq) {
-                            // Collision detected with other player!
-                            const damage = (bullet.userData && typeof bullet.userData.damage === 'number') 
-                                ? bullet.userData.damage : 5;
-                            
-                            // Request presence update for the hit player
-                            MP.mpState.room.requestPresenceUpdate(clientId, {
-                                type: 'damage',
-                                amount: damage
-                            });
-                            
-                            // Clean up the collided bullet
-                            if (bullet.material && bullet.material.uniforms) {
-                                Object.values(bullet.material.uniforms).forEach(uniform => {
-                                    if (uniform.value && typeof uniform.value.dispose === 'function') {
-                                        uniform.value.dispose();
-                                    }
-                                });
-                            }
-                            if (bullet.parent) state.scene.remove(bullet);
-                            if (bullet.geometry) bullet.geometry.dispose();
-                            if (bullet.material) bullet.material.dispose();
-                            bullets.splice(i, 1); // Remove from state array
-                        }
+                        if (bullet.parent) state.scene.remove(bullet);
+                        if (bullet.geometry) bullet.geometry.dispose();
+                        if (bullet.material) bullet.material.dispose();
+                        bullets.splice(i, 1); // Remove from state array
                     }
                 }
             });
@@ -927,38 +684,17 @@ export function checkBulletCollisions() {
 
 // --- Cleanup Bullets ---
 export function cleanupBullets() {
-    const { multiplayerMode, bullets, scene } = state;
-    
-    if (multiplayerMode) {
-        // In multiplayer, bullets are stored in an object with IDs
-        Object.values(bullets).forEach(bullet => {
-            if (bullet.material && bullet.material.uniforms) {
-                Object.values(bullet.material.uniforms).forEach(uniform => {
-                    if (uniform.value && typeof uniform.value.dispose === 'function') {
-                        uniform.value.dispose();
-                    }
-                });
-            }
-            if (bullet.parent) scene.remove(bullet);
-            if (bullet.geometry) bullet.geometry.dispose();
-            if (bullet.material) bullet.material.dispose();
-        });
-        // Clear the bullets object
-        state.bullets = {};
-    } else {
-        // Single player - bullets stored in array
-        bullets.forEach(bullet => {
-            if (bullet.material && bullet.material.uniforms) {
-                Object.values(bullet.material.uniforms).forEach(uniform => {
-                    if (uniform.value && typeof uniform.value.dispose === 'function') {
-                        uniform.value.dispose();
-                    }
-                });
-            }
-            if (bullet.parent) scene.remove(bullet);
-            if (bullet.geometry) bullet.geometry.dispose();
-            if (bullet.material) bullet.material.dispose();
-        });
-        state.bullets = []; // Clear the array
-    }
+    state.bullets.forEach(bullet => {
+        if (bullet.material?.uniforms) {
+            Object.values(bullet.material.uniforms).forEach(uniform => {
+                if (uniform.value && typeof uniform.value.dispose === 'function') {
+                    uniform.value.dispose();
+                }
+            });
+        }
+        if (bullet.parent) state.scene.remove(bullet);
+        if (bullet.geometry) bullet.geometry.dispose();
+        if (bullet.material) bullet.material.dispose();
+    });
+    state.bullets = []; // Clear the array
 }
