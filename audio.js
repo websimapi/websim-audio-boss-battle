@@ -3,6 +3,11 @@
 let audioContext, analyser, source, dataArray;
 
 export function setupAudioContext(audioPlayer, startButton, overlayMessage) {
+    // Ensure audio has crossOrigin attribute set
+    if (audioPlayer && audioPlayer.src && audioPlayer.src.includes('api.websim.ai')) {
+        audioPlayer.crossOrigin = "anonymous";
+    }
+    
     // Attempt to close existing context if it's broken or needs replacing
     if (audioContext) {
         if (audioContext.state === 'closed') {
@@ -63,6 +68,30 @@ export function setupAudioContext(audioPlayer, startButton, overlayMessage) {
 
     } catch (e) {
         console.error("Error setting up new AudioContext:", e);
+        
+        // Special handling for CORS errors
+        if (e.name === 'MediaElementAudioSourceNode' || e.message?.includes('CORS') || e.message?.includes('cross-origin')) {
+            console.warn("CORS issue detected with audio source. Using fallback replay mode with recorded audio data.");
+            if (overlayMessage) overlayMessage.textContent = "CORS restriction on audio. Using limited replay mode.";
+            
+            // We'll set up a minimal context for replay without audio analysis
+            try {
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                // Don't create MediaElementSource, just create an analyzer for our recorded data
+                analyser = audioContext.createAnalyser();
+                analyser.fftSize = 1024;
+                const bufferLength = analyser.frequencyBinCount;
+                dataArray = new Uint8Array(bufferLength);
+                
+                // Note: We're not connecting the audio element to the analyzer
+                // Instead, we'll rely completely on the recorded audio data
+                console.log("Created fallback AudioContext for replay (no audio analysis)");
+                return { audioContext: audioContext, analyser: analyser, source: null, dataArray: dataArray };
+            } catch (fallbackError) {
+                console.error("Even fallback AudioContext failed:", fallbackError);
+            }
+        }
+        
         alert("Could not initialize audio processing. Your browser might not support the Web Audio API or there was an issue with the audio source.");
         audioContext = null; // Ensure it's null on failure
         if (startButton) startButton.disabled = true;
