@@ -1,1 +1,115 @@
-aa1!QqAqQQA�11�QQQa!�Q��AqqAQaaa1q1A!A��AAA!AqQQ!qaQq�aAA1A1qqq�!�A�A�aQ!��a�qaQA�Qa1!a�q�AQ��QqqQ��qa1��A!!qqA�qQaQ!!!�qQq!�q1aQ�aa1A!�!!q�1a��a�aqQ!1�QQ1a��qQ�1qqqQ!�Q1�qA!��!q�aQ�1a�a11A!A�aQaaA�!Q!1�1�!Aa���1AQQ1A�qQQ!1QQq!���!!!Q�q!11�aQaQA1��qqq��!!!qQQ111��AA1�aQqaa!��1AqQQ�AaAaa11q!111A��q!Q�!Aaa�q�!q!�Q1�QQA�!�A1q��!qq11�qAQ!�1QqQ�a1A1��A��AAa�qq�!��1!Aa!�1Aa���A�Q��1a�qqa�1q�q!QQ��!�QQQQa111qq1�!aq!Q1Aq1a�A!A1QaQ!AQQ1�11A�Qa�1��a���Q����qQqAQ�q!QqA!a��Q!qQA1!�a�q!Aq1�!�q��1AQ!�A�Aqqq�QaaaaaAA1A�A1a1aa��!�q��Q�a�A11q1aaa1�q!��a�Qa1!!A1!A1q�Aa1!�AA!�AqQaAAQ1qA�Q��!�qa�QQAQ1Q!q�a!a!Q�1QQ�A1q1!!q!�!Qa!!AQ1��!Q�a!Qa�Qa1Q!!!1�1!�A�Q1!1!�!a1a���A!aQAAq!aq�!qAq���Qa!Qaaqaq1Aqa!QQqQA1!!AQaQa�1Aq�a�a�Aa�aAaq�Aq1!Q!!q�AaA��q1�!A!1��qq�A!�A�QQQ��aqQ1�Q1�a1qA11A!aQQ1�!�aq11����Qq�!A1aAqaq1AA�q��A�A�q1QqQAq1A1�1��Qqqaaa!q�!!a1A�1�q�a!a1qQQ���q!A���1aq!aQ��a�q�aqA��aA�qaqaAaA�!qq�!Q��AQaa1��q��!1AA�qa!�a1���1qA�AQaa�a1�1Q�QqAaa�qA1����AA�aa1AQ�Q��aa!��AQ!Qa��A��qqqq�1qa��A���aqqQA��Q�!11aAaqqq1!��q�!Q1qQ�qQ!�QAQ11���q�Qq�qQ�Q11AaQq!A!AAQ�QQa�a!aQ�Qq�Aa!aqAQ�qA!!q1���q��1�1��Q�aA!�q1�QqAQ�!!aq�1�qa11�!A��Q�qaq!Q�AaQ!Q�1qa1�AqaQa���Q!Q1q1Q�Aq11Q!1!a��AQqaq�QAQaA!1���!a1qAAQ�AA�1Q!qAaq�!aAq�q��1aQq!Q�qAqqA1!!!1qQ!1!q11qAqQA�a!!�q�!�Q1aAAa�AAAqaA11Qa!1!!qA�Qa�!q!QA!Q��Q1�q�aA1!!qAqqq�!A�aaqAQq1a!QQa��qAaqqQ!�Aq�Q1�a!A�QAQaA!q��!���QqqAAQQQqqQ���Aq�aQqAQ1a!�A��!a1!a1!!a1q!�1Q!QaaQqAq1!1�AQ!��Aq�Q1��1Aa�QQ�Q1q1�1�!1qA!�Q!Q��a�qAq���aA!QaQa1Q1��1qa�1Q��qQ11Qqq!A�1��a�!qaAa�qQ��Q�a1Q1A�QqA�!Aq�1!!Qq11!1!!!qq�qqaAaQqq1�Qqa1�11�Q�1q1qqA��AA!�Q11aaQqqQ!�a�A1�!�aqQA!q1�QA1AAA�1a�q1aq11!aq�Aa�qQqqAaaAQ!q1A����a1!qQ!�!qa1Q!1�qA!aQQ�!Qaq�a1�1a1�q�Q�1�a��q�A��q!1Q!AQ�q1Q!A!aA!1�A!Qaq��a!�!�aa!aA1�a!qqQQq1qQqAAA�AQ!a�A�qaq!AaQ!1QA�1A!��qAa�a��Q�QQqA!A�qQqA��qAAaQ1�1�a�!A1�QaA�aQ��A!!�a����A�!!1A�Qq�AaQaA11!�a!1��a1q�aqQq1a����Q�q!AAq�Q1�aQQ�a11qQQAQ1q!�qQ�Q!QqqqqaQ!1q!aQ1q!�A�Aq�!Q!a
+// --- Database Management for Audio Boss Battle ---
+// Handles storing and retrieving replay data
+
+let dbRoom = null;
+
+/**
+ * Initialize database connection
+ */
+export function initDatabase() {
+    try {
+        console.log("Initializing database connection...");
+        dbRoom = new WebsimSocket();
+        console.log("Database connection established successfully");
+        return true;
+    } catch (error) {
+        console.error("Error initializing database:", error);
+        return false;
+    }
+}
+
+/**
+ * Get the database connection
+ * @returns {WebsimSocket|null} The database connection
+ */
+export function getRoom() {
+    return dbRoom;
+}
+
+/**
+ * Save a replay to the database
+ * @param {Object} replayData - Object containing all replay information
+ * @returns {Promise<Object>} The saved replay object
+ */
+export async function saveReplay(replayData) {
+    try {
+        if (!dbRoom) {
+            throw new Error("Database not initialized");
+        }
+        
+        // Create a record in the 'audioboss_replay' collection
+        const replay = await dbRoom.collection('audioboss_replay').create({
+            songName: replayData.songName || "Unknown Song",
+            audioUrl: replayData.audioUrl,
+            duration: replayData.duration || 0,
+            score: replayData.score || 0,
+            settings: replayData.settings || {},
+            playerData: replayData.playerData || [],
+            bulletEvents: replayData.bulletEvents || [],
+            audioData: replayData.audioData || [],
+            gameSeed: replayData.gameSeed || 0,
+            created_at: new Date().toISOString()
+        });
+        
+        console.log("Replay saved successfully:", replay.id);
+        return replay;
+    } catch (error) {
+        console.error("Error saving replay:", error);
+        throw error;
+    }
+}
+
+/**
+ * Get a replay by ID
+ * @param {string} replayId - The ID of the replay to fetch
+ * @returns {Promise<Object>} The replay object
+ */
+export async function getReplayById(replayId) {
+    try {
+        if (!dbRoom) {
+            throw new Error("Database not initialized");
+        }
+        
+        // Use a promise to wait for the replay to be found
+        return new Promise((resolve, reject) => {
+            // Set a timeout to prevent hanging
+            const timeout = setTimeout(() => {
+                unsubscribe();
+                reject(new Error("Timed out waiting for replay"));
+            }, 5000);
+            
+            // Subscribe to get all replays
+            const unsubscribe = dbRoom.collection('audioboss_replay').subscribe(replays => {
+                const replay = replays.find(r => r.id === replayId);
+                if (replay) {
+                    clearTimeout(timeout);
+                    unsubscribe();
+                    resolve(replay);
+                }
+            });
+        });
+    } catch (error) {
+        console.error("Error getting replay:", error);
+        throw error;
+    }
+}
+
+/**
+ * Delete a replay by ID
+ * @param {string} replayId - The ID of the replay to delete
+ * @returns {Promise<boolean>} True if deleted successfully
+ */
+export async function deleteReplay(replayId) {
+    try {
+        if (!dbRoom) {
+            throw new Error("Database not initialized");
+        }
+        
+        await dbRoom.collection('audioboss_replay').delete(replayId);
+        console.log("Replay deleted successfully:", replayId);
+        return true;
+    } catch (error) {
+        console.error("Error deleting replay:", error);
+        return false;
+    }
+}
