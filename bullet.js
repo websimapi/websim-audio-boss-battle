@@ -94,7 +94,6 @@ const bulletFragmentShader = `
     }
 `;
 
-
 // --- Bullet Spawning ---
 export function spawnBullet(spawnConfig) {
     const { boss, player, scene, difficultyFactor, settings } = state;
@@ -202,7 +201,6 @@ export function spawnBullet(spawnConfig) {
     scene.add(bullet);
 }
 
-
 // --- Bullet Updating and Pattern Logic ---
 export function updateBullets(deltaTime, elapsedTime) {
     const { renderer, camera, scene, bullets, settings, audioData, difficultyFactor } = state;
@@ -302,7 +300,6 @@ export function updateBullets(deltaTime, elapsedTime) {
              state.lastBulletSpawnTime = elapsedTime;
         }
     }
-
 
     // --- Update Existing Bullets ---
     const removalMargin = 2; // Extra margin outside the screen to remove bullets
@@ -569,17 +566,175 @@ function executeBulletPattern(patternName, elapsedTime) {
     }
 }
 
-// --- Bullet Collision Check ---
+// New function to update bullets during replay mode
+export function updateReplayBullets(deltaTime, elapsedTime) {
+    // Clean up any existing bullets that should be removed
+    cleanupOutdatedReplayBullets();
+    
+    // Find the relevant bullet snapshot for the current time
+    if (!state.bulletReplayData || state.bulletReplayData.length === 0) return;
+    
+    // Advance the index to the right time frame
+    while (state.currentBulletReplayIndex < state.bulletReplayData.length - 1 && 
+           elapsedTime >= state.bulletReplayData[state.currentBulletReplayIndex + 1].t) {
+        state.currentBulletReplayIndex++;
+    }
+    
+    // Get current snapshot
+    const currentSnapshot = state.bulletReplayData[state.currentBulletReplayIndex];
+    if (!currentSnapshot) return;
+    
+    // If we have a next snapshot, interpolate bullet positions
+    if (state.currentBulletReplayIndex < state.bulletReplayData.length - 1) {
+        const nextSnapshot = state.bulletReplayData[state.currentBulletReplayIndex + 1];
+        const alpha = (elapsedTime - currentSnapshot.t) / (nextSnapshot.t - currentSnapshot.t);
+        
+        // Update existing bullets or create new ones as needed
+        updateOrCreateReplayBullets(currentSnapshot, nextSnapshot, alpha);
+    } else {
+        // For the last snapshot, just use the exact positions
+        updateOrCreateReplayBullets(currentSnapshot, null, 0);
+    }
+    
+    // Update shader uniforms for all active replay bullets
+    const currentTime = performance.now() / 1000;
+    state.replayActiveBullets.forEach(bullet => {
+        if (bullet.material instanceof THREE.ShaderMaterial && bullet.material.uniforms) {
+            bullet.material.uniforms.u_time.value = currentTime;
+            // Use recorded audio data or reasonable values
+            bullet.material.uniforms.u_intensity.value = state.audioData.smoothedIntensity || 0.5;
+            bullet.material.uniforms.u_bass.value = state.audioData.smoothedBass || 0.5;
+            bullet.material.uniforms.u_treble.value = state.audioData.smoothedTreble || 0.5;
+        }
+    });
+}
+
+// Helper function to update or create bullets based on replay data
+function updateOrCreateReplayBullets(currentSnapshot, nextSnapshot, alpha) {
+    // Get existing active bullets and their IDs
+    const activeBulletIds = state.replayActiveBullets.map(b => b.userData.replayId);
+    
+    // Process each bullet in the current snapshot
+    currentSnapshot.bullets.forEach((bulletData, index) => {
+        // Generate a unique ID for this bullet based on snapshot and index
+        const bulletId = `${state.currentBulletReplayIndex}-${index}`;
+        
+        // Check if this bullet already exists in our active bullets
+        const existingIndex = activeBulletIds.indexOf(bulletId);
+        let bullet;
+        
+        if (existingIndex >= 0) {
+            // Update existing bullet
+            bullet = state.replayActiveBullets[existingIndex];
+        } else {
+            // Create new bullet
+            bullet = createReplayBullet(bulletData);
+            bullet.userData.replayId = bulletId;
+            state.replayActiveBullets.push(bullet);
+            state.scene.add(bullet);
+        }
+        
+        // Update position (interpolate if we have a next snapshot)
+        if (nextSnapshot && alpha > 0) {
+            const nextBulletData = nextSnapshot.bullets[index];
+            if (nextBulletData) {
+                bullet.position.x = THREE.MathUtils.lerp(bulletData.position.x, nextBulletData.position.x, alpha);
+                bullet.position.y = THREE.MathUtils.lerp(bulletData.position.y, nextBulletData.position.y, alpha);
+                bullet.position.z = THREE.MathUtils.lerp(bulletData.position.z, nextBulletData.position.z, alpha);
+            } else {
+                // If bullet doesn't exist in next snapshot, use current position
+                bullet.position.set(bulletData.position.x, bulletData.position.y, bulletData.position.z);
+            }
+        } else {
+            // Use exact position from current snapshot
+            bullet.position.set(bulletData.position.x, bulletData.position.y, bulletData.position.z);
+        }
+    });
+}
+
+// Create a new bullet for replay based on recorded data
+function createReplayBullet(bulletData) {
+    const bulletGeometry = new THREE.CircleGeometry(bulletData.radius, 16);
+    const bulletColor = new THREE.Color(bulletData.color.r, bulletData.color.g, bulletData.color.b);
+    
+    const bulletMaterial = new THREE.ShaderMaterial({
+        uniforms: {
+            u_color: { value: bulletColor },
+            u_time: { value: performance.now() / 1000 },
+            u_intensity: { value: 0.5 }, // Default values
+            u_bass: { value: 0.5 },
+            u_treble: { value: 0.5 }
+        },
+        vertexShader: bulletVertexShader,
+        fragmentShader: bulletFragmentShader,
+        transparent: true,
+        side: THREE.DoubleSide
+    });
+    
+    const bullet = new THREE.Mesh(bulletGeometry, bulletMaterial);
+    bullet.position.set(bulletData.position.x, bulletData.position.y, bulletData.position.z);
+    
+    // Store original data for collision detection
+    bullet.userData = {
+        velocity: new THREE.Vector3(bulletData.velocity.x, bulletData.velocity.y, bulletData.velocity.z),
+        damage: bulletData.damage,
+        radius: bulletData.radius
+    };
+    
+    return bullet;
+}
+
+// Remove bullets that should no longer be visible
+function cleanupOutdatedReplayBullets() {
+    if (!state.scene) return;
+    
+    // Calculate screen boundaries
+    const renderer = state.renderer;
+    const camera = state.camera;
+    if (!renderer || !camera) return;
+    
+    const removalMargin = 2;
+    const aspect = renderer.domElement.width / renderer.domElement.height;
+    const frustumHeight = camera.top - camera.bottom;
+    const frustumWidth = frustumHeight * aspect;
+    const removeX = camera.right + removalMargin;
+    const removeXneg = camera.left - removalMargin;
+    const removeY = camera.top + removalMargin;
+    const removeYneg = camera.bottom - removalMargin;
+    
+    // Remove bullets that are off-screen
+    for (let i = state.replayActiveBullets.length - 1; i >= 0; i--) {
+        const bullet = state.replayActiveBullets[i];
+        if (!bullet) {
+            state.replayActiveBullets.splice(i, 1);
+            continue;
+        }
+        
+        // Check if bullet is off-screen
+        if (bullet.position.x > removeX || bullet.position.x < removeXneg ||
+            bullet.position.y > removeY || bullet.position.y < removeYneg) {
+            if (bullet.parent) state.scene.remove(bullet);
+            if (bullet.geometry) bullet.geometry.dispose();
+            if (bullet.material) bullet.material.dispose();
+            state.replayActiveBullets.splice(i, 1);
+        }
+    }
+}
+
+// Modified collision check function to work with both normal and replay bullets
 export function checkBulletCollisions() {
-    const { player, playerHealth, bullets, scene, replayMode } = state;
+    const { player, playerHealth, bullets, replayActiveBullets, scene, replayMode } = state;
     // Skip collision checks if player is not valid or is dead
     if (!player || !player.visible || playerHealth <= 0) return 0;
 
     const playerRadius = state.settings.PLAYER_RADIUS ?? 0.15; // Use configured radius
     const playerCenter = player.position;
-
-    for (let i = bullets.length - 1; i >= 0; i--) {
-        const bullet = bullets[i];
+    
+    // Determine which bullet array to use based on game mode
+    const activeBullets = replayMode ? replayActiveBullets : bullets;
+    
+    for (let i = activeBullets.length - 1; i >= 0; i--) {
+        const bullet = activeBullets[i];
         // Use stored radius or default
         const bulletRadius = (bullet.userData && typeof bullet.userData.radius === 'number') ? bullet.userData.radius : 0.1;
         const bulletCenter = bullet.position;
@@ -601,7 +756,7 @@ export function checkBulletCollisions() {
                 if (bullet.parent) scene.remove(bullet);
                 if (bullet.geometry) bullet.geometry.dispose();
                 if (bullet.material) bullet.material.dispose();
-                bullets.splice(i, 1); // Remove from state array
+                activeBullets.splice(i, 1); // Remove from state array
                 return 0; // No damage in replay mode
             }
 
@@ -619,7 +774,7 @@ export function checkBulletCollisions() {
             if (bullet.parent) scene.remove(bullet);
             if (bullet.geometry) bullet.geometry.dispose();
             if (bullet.material) bullet.material.dispose();
-            bullets.splice(i, 1); // Remove from state array
+            activeBullets.splice(i, 1); // Remove from state array
 
             return damage; // Return damage amount for the first hit detected
         }
@@ -627,8 +782,9 @@ export function checkBulletCollisions() {
     return 0; // No collision detected this frame
 }
 
-
+// Modified cleanup to handle both normal and replay bullets
 export function cleanupBullets() {
+    // Clean up regular bullets
     state.bullets.forEach(bullet => {
         if (bullet.material?.uniforms) {
             Object.values(bullet.material.uniforms).forEach(uniform => {
@@ -642,4 +798,19 @@ export function cleanupBullets() {
         if (bullet.material) bullet.material.dispose();
     });
     state.bullets = []; // Clear the array
+    
+    // Clean up replay bullets
+    state.replayActiveBullets.forEach(bullet => {
+        if (bullet.material?.uniforms) {
+            Object.values(bullet.material.uniforms).forEach(uniform => {
+                if (uniform.value && typeof uniform.value.dispose === 'function') {
+                    uniform.value.dispose();
+                }
+            });
+        }
+        if (bullet.parent) state.scene.remove(bullet);
+        if (bullet.geometry) bullet.geometry.dispose();
+        if (bullet.material) bullet.material.dispose();
+    });
+    state.replayActiveBullets = []; // Clear the array
 }
