@@ -1,5 +1,6 @@
 // --- Gallery Management ---
 import { state } from './game.js';
+import { getEnabledPatternNames } from './config.js';
 
 // Initialize WebsimSocket connection at module level
 const room = new WebsimSocket();
@@ -19,6 +20,9 @@ export async function submitReplay() {
         const finalTime = ((state.replayData[state.replayData.length - 1]?.t || 0)).toFixed(2);
         const finalScore = parseFloat(finalTime);
 
+        // Get enabled pattern names using the imported function
+        const enabledPatterns = getEnabledPatternNames();
+
         // Create the replay record using room.collection().create()
         const replayRecord = await room.collection('replay').create({
             audioUrl,
@@ -26,7 +30,7 @@ export async function submitReplay() {
             gameSeed: state.gameSeed,
             settings: state.settings,
             score: finalScore,
-            patterns: state.availablePatterns.filter(p => p.enabled).map(p => p.name)
+            patterns: enabledPatterns
         });
 
         console.log("Replay submitted successfully:", replayRecord);
