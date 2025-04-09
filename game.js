@@ -400,141 +400,6 @@ export function startReplay() {
     proceedWithStart(); // Use the same start logic
 }
 
-// Load and play a shared replay from the database
-export async function loadSharedReplay(replayData) {
-    try {
-        console.log("Loading shared replay:", replayData.id);
-        
-        // First, let's validate that we have all required data
-        if (!replayData.audioUrl || !replayData.playerData || !replayData.bulletEvents || !replayData.gameSeed) {
-            throw new Error("Shared replay data is incomplete");
-        }
-        
-        // Load the audio from the URL
-        const { audioPlayer } = UI.uiElements;
-        if (!audioPlayer) {
-            throw new Error("Audio player not found");
-        }
-        
-        // Set up a promise to wait for audio to load
-        const audioLoadPromise = new Promise((resolve, reject) => {
-            audioPlayer.onloadedmetadata = () => resolve();
-            audioPlayer.onerror = () => reject(new Error("Failed to load audio file"));
-            
-            // Set a timeout in case loading hangs
-            setTimeout(() => reject(new Error("Audio loading timed out")), 30000);
-        });
-        
-        // Set the audio source
-        audioPlayer.src = replayData.audioUrl;
-        
-        // Wait for audio to load
-        await audioLoadPromise;
-        
-        // Set up audio context
-        const audioSetupResult = AUDIO.setupAudioContext(audioPlayer, UI.uiElements.startButton, UI.uiElements.overlayMessage);
-        if (!audioSetupResult) {
-            throw new Error("Failed to set up audio context");
-        }
-        
-        // Update state with audio context
-        state.audioContext = audioSetupResult.audioContext;
-        state.analyser = audioSetupResult.analyser;
-        state.source = audioSetupResult.source;
-        state.dataArray = audioSetupResult.dataArray;
-        
-        // Apply settings from the replay
-        if (replayData.settings) {
-            state.settings = { ...replayData.settings };
-        }
-        
-        // Set replay data
-        state.replayData = replayData.playerData;
-        state.bulletReplayEvents = replayData.bulletEvents;
-        state.recordedAudioData = replayData.audioData;
-        state.gameSeed = replayData.gameSeed;
-        
-        // Start replay mode
-        state.replayMode = true;
-        
-        // Now use the existing replay start function
-        proceedWithStart();
-        
-        return true;
-    } catch (error) {
-        console.error("Error loading shared replay:", error);
-        UI.showOverlay(`Error loading replay: ${error.message}`);
-        return false;
-    }
-}
-
-function proceedWithStart() {
-    console.log("Proceeding with game start...", state.replayMode ? "(Replay Mode)" : "(Normal Mode)");
-
-    // Add explicit cleanup of any leftover bullets
-    BULLET.cleanupBullets();
-
-    // Make sure arrays are empty
-    if (state.replayMode) {
-        state.bullets = [];
-    } else {
-        state.bullets = [];
-        state.replayActiveBullets = [];
-    }
-
-    // Generate and set seed only for a normal game start
-    if (!state.replayMode) {
-        state.gameSeed = Date.now(); // Use timestamp as a simple seed
-        UTILS.setSeed(state.gameSeed);
-        console.log("New Game Seed:", state.gameSeed);
-    } else {
-        // For replay, use the stored seed
-        UTILS.setSeed(state.gameSeed);
-    }
-
-    readAndApplySettings(); // Apply settings from UI just before start
-
-    if (CONFIG.getEnabledPatternNames().length === 0) {
-         console.error("Cannot start game: No bullet patterns selected.");
-         UI.showOverlay("Please enable at least one bullet pattern in the settings.");
-         return; // Prevent starting
-    }
-
-    console.log("Starting game with settings:", state.settings);
-    resetGameState(); // Reset all game variables to initial state (handles replay mode internally)
-    UI.hideOverlay(); // Hide the start menu/overlay
-    if (state.replayMode) {
-        UI.showReplayControls(); // Show replay controls overlay
-    } else {
-        UI.hideReplayControls(); // Ensure replay controls are hidden for normal game
-    }
-    onWindowResize(); // Ensure layout is correct
-
-    state.gameRunning = true;
-    state.startTime = performance.now();
-    state.lastRegenTime = state.startTime; // Start regen timer
-    state.lastFrameTime = 0; // Reset last frame time for deltaTime calculation
-
-    // Play Audio
-    const { audioPlayer } = UI.uiElements;
-    if (audioPlayer) {
-        audioPlayer.currentTime = 0; // Ensure starting from the beginning
-        audioPlayer.play().then(() => {
-            console.log("Audio playback started.");
-            // Start the game loop *after* audio starts playing
-            if (state.animationFrameId) cancelAnimationFrame(state.animationFrameId);
-            state.animationFrameId = requestAnimationFrame(gameLoop);
-        }).catch(e => {
-            console.error("Error playing audio:", e);
-            alert(`Could not start audio playback: ${e.message}. Please try again.`);
-            stopGame("Audio Playback Error"); // Stop if audio fails to play
-        });
-    } else {
-        console.error("Audio player not found, cannot start game loop.");
-        stopGame("Audio Player Missing");
-    }
-}
-
 export function stopGame(reason = "Game Over") {
     console.log(`Stopping game: ${reason}`);
     const wasRunning = state.gameRunning;
@@ -549,8 +414,14 @@ export function stopGame(reason = "Game Over") {
     
     // Complete bullet cleanup before changing replay mode
     BULLET.cleanupBullets();
-    
-    state.replayMode = false; // Turn off replay mode after cleanup
+
+    // Make sure arrays are empty
+    if (state.replayMode) {
+        state.bullets = [];
+    } else {
+        state.bullets = [];
+        state.replayActiveBullets = [];
+    }
 
     // Stop the animation loop
     if (state.animationFrameId) {
@@ -871,6 +742,73 @@ function resetObjectPositions() {
     // Update boss light position
     if (state.bossLight && state.boss) {
          state.bossLight.position.copy(state.boss.position).setZ(2);
+    }
+}
+
+function proceedWithStart() {
+    console.log("Proceeding with game start...", state.replayMode ? "(Replay Mode)" : "(Normal Mode)");
+
+    // Add explicit cleanup of any leftover bullets
+    BULLET.cleanupBullets();
+
+    // Make sure arrays are empty
+    if (state.replayMode) {
+        state.bullets = [];
+    } else {
+        state.bullets = [];
+        state.replayActiveBullets = [];
+    }
+
+    // Generate and set seed only for a normal game start
+    if (!state.replayMode) {
+        state.gameSeed = Date.now(); // Use timestamp as a simple seed
+        UTILS.setSeed(state.gameSeed);
+        console.log("New Game Seed:", state.gameSeed);
+    } else {
+        // For replay, use the stored seed
+        UTILS.setSeed(state.gameSeed);
+    }
+
+    readAndApplySettings(); // Apply settings from UI just before start
+
+    if (CONFIG.getEnabledPatternNames().length === 0) {
+         console.error("Cannot start game: No bullet patterns selected.");
+         UI.showOverlay("Please enable at least one bullet pattern in the settings.");
+         return; // Prevent starting
+    }
+
+    console.log("Starting game with settings:", state.settings);
+    resetGameState(); // Reset all game variables to initial state (handles replay mode internally)
+    UI.hideOverlay(); // Hide the start menu/overlay
+    if (state.replayMode) {
+        UI.showReplayControls(); // Show replay controls overlay
+    } else {
+        UI.hideReplayControls(); // Ensure replay controls are hidden for normal game
+    }
+    onWindowResize(); // Ensure layout is correct
+
+    state.gameRunning = true;
+    state.startTime = performance.now();
+    state.lastRegenTime = state.startTime; // Start regen timer
+    state.lastFrameTime = 0; // Reset last frame time for deltaTime calculation
+
+    // Play Audio
+    const { audioPlayer } = UI.uiElements;
+    if (audioPlayer) {
+        audioPlayer.currentTime = 0; // Ensure starting from the beginning
+        audioPlayer.play().then(() => {
+            console.log("Audio playback started.");
+            // Start the game loop *after* audio starts playing
+            if (state.animationFrameId) cancelAnimationFrame(state.animationFrameId);
+            state.animationFrameId = requestAnimationFrame(gameLoop);
+        }).catch(e => {
+            console.error("Error playing audio:", e);
+            alert(`Could not start audio playback: ${e.message}. Please try again.`);
+            stopGame("Audio Playback Error"); // Stop if audio fails to play
+        });
+    } else {
+        console.error("Audio player not found, cannot start game loop.");
+        stopGame("Audio Player Missing");
     }
 }
 
