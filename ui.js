@@ -1,7 +1,7 @@
 // --- UI Interactions and Element Management ---
 import * as THREE from 'three';
 import { availablePatterns, setPatternEnabled, getEnabledPatternNames } from './config.js';
-import { setupAudioContext as initializeAudio, closeAudioContext } from './audio.js';
+import { setupAudioContext as initializeAudio, closeAudioContext, loadAudioWithCorsSupport } from './audio.js';
 import { state, startGame, stopGame, resetGameState, startReplay, loadSharedReplay } from './game.js';
 import * as DB from './db.js'; // Import our database module
 
@@ -695,6 +695,67 @@ async function handleShareReplay() {
     }
 }
 
+async function playSharedReplay(replayId) {
+    try {
+        // Show loading
+        uiElements.replayList.innerHTML = `
+            <div class="replay-list-loading">
+                <div class="spinner"></div>
+                <div>Loading replay data...</div>
+            </div>
+        `;
+        
+        // Get room instance
+        const room = DB.getRoom();
+        if (!room) {
+            throw new Error("Database connection not available");
+        }
+        
+        // Get the replay directly from the collection using the ID
+        console.log("Fetching specific replay:", replayId);
+        
+        // Subscribe temporarily to get the specific replay
+        let replay = null;
+        const tempUnsubscribe = room.collection('audioboss_replay').subscribe(replays => {
+            replay = replays.find(r => r.id === replayId);
+            if (replay) {
+                console.log("Found replay in subscription:", replay.id);
+            }
+        });
+        
+        // Wait a bit for the subscription to work
+        await new Promise(resolve => setTimeout(resolve, 500));
+        tempUnsubscribe();
+        
+        if (!replay) {
+            throw new Error("Replay not found");
+        }
+        
+        // Hide gallery and show loading
+        hideReplayGallery();
+        uiElements.overlayMessage.textContent = "Loading shared replay...";
+        
+        // Use the imported loadSharedReplay from game.js
+        const success = await loadSharedReplay(replay);
+        if (!success) {
+            throw new Error("Failed to start replay");
+        }
+        
+    } catch (error) {
+        console.error("Error playing shared replay:", error);
+        alert("Error loading replay: " + (error.message || "Please try again"));
+        
+        // Refresh the list to remove loading state
+        refreshReplayList();
+    }
+}
+
+function formatTime(seconds) {
+    const mins = Math.floor(seconds / 60);
+    const secs = Math.floor(seconds % 60);
+    return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
 async function refreshReplayList() {
     if (!uiElements.replayList) return;
     
@@ -819,64 +880,6 @@ async function refreshReplayList() {
     }
 }
 
-function formatTime(seconds) {
-    const mins = Math.floor(seconds / 60);
-    const secs = Math.floor(seconds % 60);
-    return `${mins}:${secs.toString().padStart(2, '0')}`;
-}
-
-async function playSharedReplay(replayId) {
-    try {
-        // Show loading
-        uiElements.replayList.innerHTML = `
-            <div class="replay-list-loading">
-                <div class="spinner"></div>
-                <div>Loading replay data...</div>
-            </div>
-        `;
-        
-        // Get room instance
-        const room = DB.getRoom();
-        if (!room) {
-            throw new Error("Database connection not available");
-        }
-        
-        // Get the replay directly from the collection using the ID
-        console.log("Fetching specific replay:", replayId);
-        
-        // Subscribe temporarily to get the specific replay
-        let replay = null;
-        const tempUnsubscribe = room.collection('audioboss_replay').subscribe(replays => {
-            replay = replays.find(r => r.id === replayId);
-            if (replay) {
-                console.log("Found replay in subscription:", replay.id);
-            }
-        });
-        
-        // Wait a bit for the subscription to work
-        await new Promise(resolve => setTimeout(resolve, 500));
-        tempUnsubscribe();
-        
-        if (!replay) {
-            throw new Error("Replay not found");
-        }
-        
-        // Hide gallery and show loading
-        hideReplayGallery();
-        uiElements.overlayMessage.textContent = "Loading shared replay...";
-        
-        // Load and start the replay
-        await loadSharedReplay(replay);
-        
-    } catch (error) {
-        console.error("Error playing shared replay:", error);
-        alert("Error loading replay: " + (error.message || "Please try again"));
-        
-        // Refresh the list to remove loading state
-        refreshReplayList();
-    }
-}
-
 function showReplayGallery() {
     if (uiElements.galleryOverlay) {
         uiElements.galleryOverlay.style.display = 'flex';
@@ -897,70 +900,5 @@ function hideReplayGallery() {
             uiElements.replayList._unsubscribe();
             uiElements.replayList._unsubscribe = null;
         }
-    }
-}
-
-async function loadSharedReplay(replayData) {
-    try {
-        console.log("Loading shared replay:", replayData.id);
-        
-        // First, let's validate that we have all required data
-        if (!replayData.audioUrl || !replayData.playerData || !replayData.bulletEvents || !replayData.gameSeed) {
-            throw new Error("Shared replay data is incomplete");
-        }
-        
-        // Load the audio from the URL
-        const { audioPlayer } = uiElements;
-        if (!audioPlayer) {
-            throw new Error("Audio player not found");
-        }
-        
-        if (uiElements.overlayMessage) {
-            uiElements.overlayMessage.textContent = "Loading audio file (may take a moment)...";
-        }
-        
-        // Use our new CORS-supporting function instead of directly setting src
-        try {
-            await AUDIO.loadAudioWithCorsSupport(audioPlayer, replayData.audioUrl);
-            console.log("Audio loaded successfully with CORS support");
-        } catch (audioError) {
-            console.error("Failed to load audio with CORS support:", audioError);
-            throw new Error(`Audio loading failed: ${audioError.message}`);
-        }
-        
-        // Set up audio context
-        const audioSetupResult = initializeAudio(audioPlayer, uiElements.startButton, uiElements.overlayMessage);
-        if (!audioSetupResult) {
-            throw new Error("Failed to set up audio context");
-        }
-        
-        // Update state with audio context
-        state.audioContext = audioSetupResult.audioContext;
-        state.analyser = audioSetupResult.analyser;
-        state.source = audioSetupResult.source;
-        state.dataArray = audioSetupResult.dataArray;
-        
-        // Apply settings from the replay
-        if (replayData.settings) {
-            state.settings = { ...replayData.settings };
-        }
-        
-        // Set replay data
-        state.replayData = replayData.playerData;
-        state.bulletReplayEvents = replayData.bulletEvents;
-        state.recordedAudioData = replayData.audioData;
-        state.gameSeed = replayData.gameSeed;
-        
-        // Start replay mode
-        state.replayMode = true;
-        
-        // Now use the existing replay start function
-        proceedWithStart();
-        
-        return true;
-    } catch (error) {
-        console.error("Error loading shared replay:", error);
-        UI.showOverlay(`Error loading replay: ${error.message}`);
-        return false;
     }
 }
