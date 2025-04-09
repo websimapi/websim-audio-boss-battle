@@ -1,7 +1,8 @@
 // --- Gallery Management ---
 import { state } from './game.js';
 
-const room = new WebsimSocket();
+// Initialize WebsimSocket connection at module level
+const room = await window.websim.connect();
 
 export async function submitReplay() {
     if (!state.replayData || !state.replayData.length) {
@@ -18,8 +19,8 @@ export async function submitReplay() {
         const finalTime = ((state.replayData[state.replayData.length - 1]?.t || 0)).toFixed(2);
         const finalScore = parseFloat(finalTime);
 
-        // Create the replay record
-        const replayRecord = await room.collection('replay').create({
+        // Create the replay record using room.create() directly
+        const replayRecord = await room.create('replay', {
             audioUrl,
             replayData: state.replayData,
             gameSeed: state.gameSeed,
@@ -75,8 +76,8 @@ export async function loadTopScores(settings, patterns) {
     });
 
     try {
-        // Get all replays and filter by matching configuration
-        const replays = await room.collection('replay').getList();
+        // Get all replays using room.list() directly
+        const replays = await room.list('replay');
         const matchingReplays = replays.filter(replay => {
             const replayConfig = JSON.stringify({
                 settings: replay.settings,
@@ -97,11 +98,12 @@ export async function loadTopScores(settings, patterns) {
 
 export async function loadReplay(replayId) {
     try {
-        const replay = await room.collection('replay').filter({ id: replayId }).getList();
-        if (!replay.length) {
+        // Get specific replay by ID using room.get() directly
+        const replay = await room.get('replay', replayId);
+        if (!replay) {
             throw new Error("Replay not found");
         }
-        return replay[0];
+        return replay;
     } catch (error) {
         console.error("Error loading replay:", error);
         return null;
