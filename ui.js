@@ -693,103 +693,113 @@ async function refreshReplayList() {
     `;
     
     try {
-        // Get replays using our db.js module
-        console.log("Fetching replays from database...");
-        let replays = DB.getAllReplays();
-        
-        // Wait a bit for data to load if empty
-        if (replays.length === 0) {
-            await new Promise(resolve => setTimeout(resolve, 1000));
-            replays = DB.getAllReplays();
+        // Get database room
+        const room = DB.getRoom();
+        if (!room) {
+            throw new Error("Database connection not available");
         }
         
-        console.log(`Found ${replays.length} replays in database`);
+        console.log("Setting up subscription to replay collection...");
         
-        // Get sort option
-        const sortOption = uiElements.sortSelect ? uiElements.sortSelect.value : 'newest';
-        
-        // Get search term
-        const searchTerm = uiElements.usernameSearch ? uiElements.usernameSearch.value.trim() : '';
-        
-        // Apply filters if needed
-        if (searchTerm) {
-            replays = replays.filter(replay => 
-                replay.username && replay.username.toLowerCase().includes(searchTerm.toLowerCase())
-            );
-        }
-        
-        // Apply sorting
-        switch (sortOption) {
-            case 'highest':
-                replays.sort((a, b) => (b.score || 0) - (a.score || 0));
-                break;
-            case 'longest':
-                replays.sort((a, b) => (b.duration || 0) - (a.duration || 0));
-                break;
-            case 'newest':
-            default:
-                // Already sorted by newest by default
-                break;
-        }
-        
-        // Render list
-        if (replays.length === 0) {
-            uiElements.replayList.innerHTML = `
-                <div class="replay-list-empty">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="currentColor"><path d="M20 3H4c-1.103 0-2 .897-2 2v14c0 1.103.897 2 2 2h16c1.103 0 2-.897 2-2V5c0-1.103-.897-2-2-2zM4 19V5h16l.002 14H4z"></path><path d="M13 7h-2v6h6v-2h-4z"></path></svg>
-                    <div>No replays found. Be the first to share one!</div>
-                </div>
-            `;
-            return;
-        }
-        
-        let html = '';
-        for (const replay of replays) {
-            const date = new Date(replay.created_at);
-            const formattedDate = `${date.toLocaleDateString()} ${date.toLocaleTimeString()}`;
-            const duration = replay.duration ? formatTime(replay.duration) : "?";
-            const score = replay.score || 0;
+        // Use subscription to properly handle async data loading
+        const unsubscribe = room.collection('audioboss_replay').subscribe(replays => {
+            console.log(`Received ${replays.length} replays from database subscription`);
             
-            html += `
-                <div class="replay-item" data-id="${replay.id}">
-                    <div class="replay-info">
-                        <div class="replay-title">${replay.songName || 'Unnamed Song'}</div>
-                        <div class="replay-details">
-                            <span><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M9 7h2v5h5v2H9V7zm1-5C4.48 2 0 6.48 0 12s4.48 10 10 10 10-4.48 10-10S15.52 2 10 2zM12 20c-4.411 0-8-3.589-8-8s3.567-8 7.953-8C16.391 4 20 7.589 20 12s-3.589 8-8 8z"></path><path d="M11 7h2v7h-2zm0 8h2v2h-2z"></path></svg> ${duration}</span>
-                            <span><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M19 22V4c0-1.103-.897-2-2-2H7c-1.103 0-2 .897-2 2v18l7-4.666L19 22zM8.006 8h7.988v2H8.006V8zm0 4h7.988v2H8.006v-2z"></path></svg> ${score}</span>
-                            <span><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.486 2 2 6.486 2 12s4.486 10 10 10 10-4.486 10-10S17.514 2 12 2zm0 18c-4.411 0-8-3.589-8-8s3.589-8 8-8 8 3.589 8 8-3.589 8-8 8z"></path><path d="M13 7h-2v6h6v-2h-4z"></path></svg> ${formattedDate}</span>
+            // Get sort option
+            const sortOption = uiElements.sortSelect ? uiElements.sortSelect.value : 'newest';
+            
+            // Get search term
+            const searchTerm = uiElements.usernameSearch ? uiElements.usernameSearch.value.trim() : '';
+            
+            // Make a copy to avoid modifying the original array
+            let displayReplays = [...replays];
+            
+            // Apply filters if needed
+            if (searchTerm) {
+                displayReplays = displayReplays.filter(replay => 
+                    replay.username && replay.username.toLowerCase().includes(searchTerm.toLowerCase())
+                );
+            }
+            
+            // Apply sorting
+            switch (sortOption) {
+                case 'highest':
+                    displayReplays.sort((a, b) => (b.score || 0) - (a.score || 0));
+                    break;
+                case 'longest':
+                    displayReplays.sort((a, b) => (b.duration || 0) - (a.duration || 0));
+                    break;
+                case 'newest':
+                default:
+                    // Already sorted by newest first by default
+                    break;
+            }
+            
+            // Render list
+            if (displayReplays.length === 0) {
+                uiElements.replayList.innerHTML = `
+                    <div class="replay-list-empty">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="currentColor"><path d="M20 3H4c-1.103 0-2 .897-2 2v14c0 1.103.897 2 2 2h16c1.103 0 2-.897 2-2V5c0-1.103-.897-2-2-2zM4 19V5h16l.002 14H4z"></path><path d="M13 7h-2v6h6v-2h-4z"></path></svg>
+                        <div>No replays found. Be the first to share one!</div>
+                    </div>
+                `;
+                return;
+            }
+            
+            let html = '';
+            for (const replay of displayReplays) {
+                const date = new Date(replay.created_at);
+                const formattedDate = `${date.toLocaleDateString()} ${date.toLocaleTimeString()}`;
+                const duration = replay.duration ? formatTime(replay.duration) : "?";
+                const score = replay.score || 0;
+                
+                html += `
+                    <div class="replay-item" data-id="${replay.id}">
+                        <div class="replay-info">
+                            <div class="replay-title">${replay.songName || 'Unnamed Song'}</div>
+                            <div class="replay-details">
+                                <span><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M9 7h2v5h5v2H9V7zm1-5C4.48 2 0 6.48 0 12s4.48 10 10 10 10-4.48 10-10S15.52 2 10 2zM12 20c-4.411 0-8-3.589-8-8s3.567-8 7.953-8C16.391 4 20 7.589 20 12s-3.589 8-8 8z"></path><path d="M11 7h2v7h-2zm0 8h2v2h-2z"></path></svg> ${duration}</span>
+                                <span><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M19 22V4c0-1.103-.897-2-2-2H7c-1.103 0-2 .897-2 2v18l7-4.666L19 22zM8.006 8h7.988v2H8.006V8zm0 4h7.988v2H8.006v-2z"></path></svg> ${score}</span>
+                                <span><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.486 2 2 6.486 2 12s4.486 10 10 10 10-4.486 10-10S17.514 2 12 2zm0 18c-4.411 0-8-3.589-8-8s3.589-8 8-8 8 3.589 8 8-3.589 8-8 8z"></path><path d="M13 7h-2v6h6v-2h-4z"></path></svg> ${formattedDate}</span>
+                            </div>
+                        </div>
+                        <div class="replay-user">
+                            <img src="https://images.websim.ai/avatar/${replay.username}" alt="${replay.username}'s avatar">
+                            <span>${replay.username}</span>
+                        </div>
+                        <div class="replay-actions">
+                            <button class="button primary-action play-replay-btn" data-id="${replay.id}">
+                                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M7 6v12l10-6z"></path></svg>
+                                Play Replay
+                            </button>
                         </div>
                     </div>
-                    <div class="replay-user">
-                        <img src="https://images.websim.ai/avatar/${replay.username}" alt="${replay.username}'s avatar">
-                        <span>${replay.username}</span>
-                    </div>
-                    <div class="replay-actions">
-                        <button class="button primary-action play-replay-btn" data-id="${replay.id}">
-                            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M7 6v12l10-6z"></path></svg>
-                            Play Replay
-                        </button>
-                    </div>
-                </div>
-            `;
-        }
-        
-        uiElements.replayList.innerHTML = html;
-        
-        // Add event listeners to play buttons
-        document.querySelectorAll('.play-replay-btn').forEach(button => {
-            button.addEventListener('click', () => {
-                const replayId = button.getAttribute('data-id');
-                playSharedReplay(replayId);
+                `;
+            }
+            
+            uiElements.replayList.innerHTML = html;
+            
+            // Add event listeners to play buttons
+            document.querySelectorAll('.play-replay-btn').forEach(button => {
+                button.addEventListener('click', () => {
+                    const replayId = button.getAttribute('data-id');
+                    playSharedReplay(replayId);
+                });
             });
+            
+            // Store the unsubscribe function for cleanup
+            uiElements.replayList.dataset.unsubscribe = "active";
         });
+        
+        // Store the unsubscribe function on the element for cleanup
+        uiElements.replayList._unsubscribe = unsubscribe;
         
     } catch (error) {
         console.error("Error loading replays:", error);
         uiElements.replayList.innerHTML = `
             <div class="replay-list-empty">
                 <svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="currentColor"><path d="M11.953 2C6.465 2 2 6.486 2 12s4.486 10 10 10 10-4.486 10-10S17.493 2 11.953 2zM12 20c-4.411 0-8-3.589-8-8s3.567-8 7.953-8C16.391 4 20 7.589 20 12s-3.589 8-8 8z"></path><path d="M11 7h2v7h-2zm0 8h2v2h-2z"></path></svg>
-                <div>Error loading replays. Please try again later.</div>
+                <div>Error loading replays: ${error.message || "Please try again later."}</div>
             </div>
         `;
     }
@@ -811,14 +821,27 @@ async function playSharedReplay(replayId) {
             </div>
         `;
         
-        // Initialize WebsimSocket if not already done
-        if (!window.room) {
-            window.room = new WebsimSocket();
+        // Get room instance
+        const room = DB.getRoom();
+        if (!room) {
+            throw new Error("Database connection not available");
         }
         
-        // Get all replays and find the specific one by ID
-        const replays = DB.getAllReplays();
-        const replay = replays.find(r => r.id === replayId);
+        // Get the replay directly from the collection using the ID
+        console.log("Fetching specific replay:", replayId);
+        
+        // Subscribe temporarily to get the specific replay
+        let replay = null;
+        const tempUnsubscribe = room.collection('audioboss_replay').subscribe(replays => {
+            replay = replays.find(r => r.id === replayId);
+            if (replay) {
+                console.log("Found replay in subscription:", replay.id);
+            }
+        });
+        
+        // Wait a bit for the subscription to work
+        await new Promise(resolve => setTimeout(resolve, 500));
+        tempUnsubscribe();
         
         if (!replay) {
             throw new Error("Replay not found");
@@ -833,7 +856,7 @@ async function playSharedReplay(replayId) {
         
     } catch (error) {
         console.error("Error playing shared replay:", error);
-        alert("Error loading replay. Please try again.");
+        alert("Error loading replay: " + (error.message || "Please try again"));
         
         // Refresh the list to remove loading state
         refreshReplayList();
@@ -854,5 +877,11 @@ function hideReplayGallery() {
     if (uiElements.galleryOverlay) {
         uiElements.galleryOverlay.style.display = 'none';
         uiElements.overlay.style.display = 'flex';
+        
+        // Clean up subscription when hiding the gallery
+        if (uiElements.replayList && uiElements.replayList._unsubscribe) {
+            uiElements.replayList._unsubscribe();
+            uiElements.replayList._unsubscribe = null;
+        }
     }
 }
