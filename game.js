@@ -7,7 +7,6 @@ import * as BULLET from './bullet.js';
 import * as AUDIO from './audio.js';
 import * as UI from './ui.js';
 import * as UTILS from './utils.js';
-import { submitReplay, loadTopScores, loadReplay } from './gallery.js';
 
 // --- Game State Object ---
 // Centralized state management
@@ -178,33 +177,22 @@ function gameLoop(timestamp) {
     if (state.replayMode) {
         // Find the correct segment in replay data based on elapsed time
         if (state.replayData && state.replayData.length > 0) {
-             // Ensure replayIndex is valid before starting the loop
-             if (state.replayIndex < 0 || state.replayIndex >= state.replayData.length - 1) {
-                 state.replayIndex = 0;
-             }
-             // Advance replay index
-            while (state.replayIndex < state.replayData.length - 2 && state.elapsedTime >= state.replayData[state.replayIndex + 1].t) {
+            // Ensure replayIndex is valid
+            if (state.replayIndex < 0) state.replayIndex = 0;
+            
+            // Advance replay index while ensuring we don't go past the end
+            while (state.replayIndex < state.replayData.length - 2 && 
+                   state.elapsedTime >= state.replayData[state.replayIndex + 1].t) {
                 state.replayIndex++;
             }
 
-            // Update player health based on the *start* of the current replay segment
-            // This reflects the health *at* that point in recorded time.
-            const dataPoint1 = state.replayData[state.replayIndex];
-            if (dataPoint1 && typeof dataPoint1.health === 'number') {
-                state.playerHealth = dataPoint1.health;
-                // Ensure health doesn't exceed max (just in case replay data is weird)
+            // Ensure we're not reading past the array bounds
+            const currentPoint = state.replayData[state.replayIndex];
+            if (currentPoint) {
+                state.playerHealth = currentPoint.health;
+                // Ensure health doesn't exceed max
                 state.playerHealth = Math.min(state.playerHealth, state.maxHealth);
-            } else if (state.replayData.length > 0 && typeof state.replayData[0].health === 'number') {
-                // Fallback for the very beginning or if data point is missing health
-                state.playerHealth = state.replayData[0].health;
-                state.playerHealth = Math.min(state.playerHealth, state.maxHealth);
-            } else {
-                 // Absolute fallback if no health data found at all
-                 state.playerHealth = state.maxHealth;
             }
-        } else {
-            // No replay data, set to max health? Or should this not happen?
-            state.playerHealth = state.maxHealth;
         }
     } else {
         // Record Player State (if not in replay mode and player exists)
@@ -213,15 +201,16 @@ function gameLoop(timestamp) {
                 t: state.elapsedTime,
                 x: state.player.position.x,
                 y: state.player.position.y,
-                health: state.playerHealth // Record health along with position
+                health: state.playerHealth
             });
         }
+        
         // Handle regeneration only in normal mode
         PLAYER.handleRegeneration(currentTime);
-
-        // Collision Detection only in normal mode
-        checkCollisions();
     }
+
+    // Always check collisions (bullet explosion visuals work in both modes now)
+    checkCollisions();
 
     // --- Visual Updates (Run in both modes) ---
     UI.updateGameStatsUI(); // Update health display, time, etc.
@@ -321,31 +310,6 @@ export function startReplay() {
     proceedWithStart(); // Use the same start logic
 }
 
-export async function startReplayFromGallery(replayRecord) {
-    try {
-        // Load audio from URL
-        const audioPlayer = UI.uiElements.audioPlayer;
-        audioPlayer.src = replayRecord.audioUrl;
-        
-        // Wait for audio to load
-        await new Promise((resolve, reject) => {
-            audioPlayer.onloadeddata = resolve;
-            audioPlayer.onerror = reject;
-        });
-
-        // Setup game state for replay
-        state.replayData = replayRecord.replayData;
-        state.gameSeed = replayRecord.gameSeed;
-        state.settings = replayRecord.settings;
-        
-        // Start replay
-        startReplay();
-    } catch (error) {
-        console.error("Error starting gallery replay:", error);
-        alert("Failed to load replay. Please try again.");
-    }
-}
-
 function proceedWithStart() {
     console.log("Proceeding with game start...", state.replayMode ? "(Replay Mode)" : "(Normal Mode)");
 
@@ -438,34 +402,24 @@ export function stopGame(reason = "Game Over") {
     // Display Overlay with message
     let message = reason;
     let showReplayOption = false;
-    if (wasRunning && !wasReplay && reason === "Player defeated" || reason === "Song Finished") {
-        // Show submit score button in overlay
-        UI.showSubmitScoreOverlay(async () => {
-            const replayRecord = await submitReplay();
-            if (replayRecord) {
-                alert("Score submitted successfully!");
-                UI.showGalleryOverlay(); // Show gallery after submission
-            }
-        });
-    } else {
-        if (wasRunning && !wasReplay && (reason === "Player defeated" || reason === "Song Finished")) {
-            const finalTime = ((performance.now() - state.startTime) / 1000).toFixed(2);
-            message = `${reason}! You survived for ${finalTime} seconds. Try again or watch the replay!`;
-            showReplayOption = true; // Allow showing replay button
-        } else if (reason === "Replay Finished" || reason === "Replay Exited") {
-             message = `${reason}. Return to settings or start a new game.`;
-             showReplayOption = true; // Allow watching the same replay again
-        } else if (reason === "Audio Playback Error" || reason === "Audio Resume Failed") {
-            message = `${reason}. Please check the audio file or browser permissions.`;
-        } else if (reason === "Player defeated" || reason === "Song Finished") {
-            // Handle cases where game ended but wasn't running properly or was a replay stopping early
-            message = `${reason}! Try again!`;
-            showReplayOption = state.replayData && state.replayData.length > 0; // Allow replay if data exists
-        } else {
-             message = `${reason}. Upload audio, adjust settings, and click Start.`;
-        }
-        UI.showOverlay(message, showReplayOption); // Pass flag to UI function
+    if (wasRunning && !wasReplay && state.startTime > 0 && (reason === "Player defeated" || reason === "Song Finished")) {
+        const finalTime = ((performance.now() - state.startTime) / 1000).toFixed(2);
+        message = `${reason}! You survived for ${finalTime} seconds. Try again or watch the replay!`;
+        showReplayOption = true; // Allow showing replay button
+    } else if (reason === "Replay Finished" || reason === "Replay Exited") {
+         message = `${reason}. Return to settings or start a new game.`;
+         showReplayOption = true; // Allow watching the same replay again
+    } else if (reason === "Audio Playback Error" || reason === "Audio Resume Failed") {
+        message = `${reason}. Please check the audio file or browser permissions.`;
+    } else if (reason === "Player defeated" || reason === "Song Finished") {
+        // Handle cases where game ended but wasn't running properly or was a replay stopping early
+        message = `${reason}! Try again!`;
+        showReplayOption = state.replayData && state.replayData.length > 0; // Allow replay if data exists
     }
+     else {
+         message = `${reason}. Upload audio, adjust settings, and click Start.`;
+    }
+    UI.showOverlay(message, showReplayOption); // Pass flag to UI function
     UI.hideReplayControls(); // Ensure replay controls are hidden
 
     // Reset visuals immediately (health bar, vignette)
@@ -578,19 +532,15 @@ function readAndApplySettings() {
 
 // --- Collision Handling ---
 function checkCollisions() {
-    // Collision checks are skipped if state.replayMode is true inside the functions
-    // checkBulletCollisions and checkBossCollision
-
-    // Check Bullet -> Player Collisions
-    const bulletDamage = BULLET.checkBulletCollisions(); // Returns damage amount or 0
-    if (bulletDamage > 0) {
+    // Always check bullet collisions (now handles replay mode internally)
+    const bulletDamage = BULLET.checkBulletCollisions();
+    if (bulletDamage > 0 && !state.replayMode) {
         applyDamage(bulletDamage, 'bullet');
-        // No immediate return needed, let the game loop check health
     }
 
-    // Check Boss -> Player Collisions (only if player still alive)
-    if (state.playerHealth > 0) {
-        PLAYER.checkBossCollision(state.player, state.boss); // Handles damage internally via applyDamage
+    // Check Boss -> Player Collisions (only if player still alive and not in replay)
+    if (state.playerHealth > 0 && !state.replayMode) {
+        PLAYER.checkBossCollision(state.player, state.boss);
     }
 }
 

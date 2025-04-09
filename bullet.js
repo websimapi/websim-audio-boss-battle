@@ -571,9 +571,9 @@ function executeBulletPattern(patternName, elapsedTime) {
 
 // --- Bullet Collision Check ---
 export function checkBulletCollisions() {
-    const { player, playerHealth, bullets, replayMode } = state;
-    // Skip collision checks entirely in replay mode
-    if (replayMode || !player || !player.visible || playerHealth <= 0) return 0;
+    const { player, playerHealth, bullets, scene, replayMode } = state;
+    // Skip collision checks if player is not valid or is dead
+    if (!player || !player.visible || playerHealth <= 0) return 0;
 
     const playerRadius = state.settings.PLAYER_RADIUS ?? 0.15; // Use configured radius
     const playerCenter = player.position;
@@ -588,29 +588,45 @@ export function checkBulletCollisions() {
         const radiiSumSq = Math.pow(playerRadius + bulletRadius, 2);
 
         if (distanceSq <= radiiSumSq) {
-            // Collision detected!
-            const damage = (bullet.userData && typeof bullet.userData.damage === 'number') ? bullet.userData.damage : 5; // Get damage
-            // applyDamage is handled in game.js to modify state
-            // hitDetected = true; // Not needed as we return damage immediately
+            // In replay mode, just remove the bullet visually without affecting health
+            if (replayMode) {
+                // Clean up the collided bullet visually
+                if (bullet.material.uniforms) {
+                    Object.values(bullet.material.uniforms).forEach(uniform => {
+                        if (uniform.value && typeof uniform.value.dispose === 'function') {
+                            uniform.value.dispose();
+                        }
+                    });
+                }
+                if (bullet.parent) scene.remove(bullet);
+                if (bullet.geometry) bullet.geometry.dispose();
+                if (bullet.material) bullet.material.dispose();
+                bullets.splice(i, 1); // Remove from state array
+                return 0; // No damage in replay mode
+            }
 
+            // Normal game mode collision handling
+            const damage = (bullet.userData && typeof bullet.userData.damage === 'number') ? bullet.userData.damage : 5;
+            
             // Clean up the collided bullet
-             if (bullet.material.uniforms) {
-                 Object.values(bullet.material.uniforms).forEach(uniform => {
-                     if (uniform.value && typeof uniform.value.dispose === 'function') {
-                         uniform.value.dispose();
-                     }
-                 });
-             }
-            if (bullet.parent) state.scene.remove(bullet);
+            if (bullet.material.uniforms) {
+                Object.values(bullet.material.uniforms).forEach(uniform => {
+                    if (uniform.value && typeof uniform.value.dispose === 'function') {
+                        uniform.value.dispose();
+                    }
+                });
+            }
+            if (bullet.parent) scene.remove(bullet);
             if (bullet.geometry) bullet.geometry.dispose();
             if (bullet.material) bullet.material.dispose();
             bullets.splice(i, 1); // Remove from state array
 
-             return damage; // Return damage amount for the first hit detected
+            return damage; // Return damage amount for the first hit detected
         }
     }
     return 0; // No collision detected this frame
 }
+
 
 export function cleanupBullets() {
     state.bullets.forEach(bullet => {

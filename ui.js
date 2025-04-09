@@ -3,7 +3,6 @@ import * as THREE from 'three';
 import { availablePatterns, setPatternEnabled, getEnabledPatternNames } from './config.js';
 import { setupAudioContext as initializeAudio, closeAudioContext } from './audio.js';
 import { state, startGame, stopGame, resetGameState, startReplay } from './game.js';
-import { showGalleryOverlay, hideGalleryOverlay, updateTopScores } from './gallery.js';
 
 // --- DOM Element References ---
 // Make uiElements exportable so other modules could potentially access it if needed (though prefer passing elements)
@@ -43,11 +42,10 @@ export function cacheUIElements() {
         // Replay Elements
         replayControlsContainer: document.getElementById('replay-controls'), 
         exitReplayButton: document.getElementById('exit-replay-button'),     
-        openGalleryButton: document.getElementById('open-gallery'),
     };
     // Add a check to ensure essential elements were found
-    if (!uiElements.canvas || !uiElements.overlay || !uiElements.gameContainer || !uiElements.replayButton || !uiElements.openGalleryButton) {
-        console.error("Essential UI elements (canvas, overlay, gameContainer, replayButton, openGalleryButton) not found! Check HTML IDs.");
+    if (!uiElements.canvas || !uiElements.overlay || !uiElements.gameContainer || !uiElements.replayButton) {
+        console.error("Essential UI elements (canvas, overlay, gameContainer, replayButton) not found! Check HTML IDs.");
     }
 }
 
@@ -105,9 +103,6 @@ export function setupUIEventListeners() {
         // showOverlay is called by stopGame, which should handle showing the regular overlay
     });
 
-    document.getElementById('open-gallery')?.addEventListener('click', () => {
-        showGalleryOverlay();
-    });
 
     // Control Scheme Selection
     uiElements.controlSchemeRadios?.forEach(radio => {
@@ -383,26 +378,21 @@ export function updateGameStatsUI() {
 }
 
 export function showOverlay(message, showReplayOption = false) {
-     const { overlay, overlayMessage, gameContainer, replayButton, startButton, audioUpload, openGalleryButton } = uiElements;
-     const statusMessageElement = overlay?.querySelector('.status-message');
+     const { overlay, overlayMessage, gameContainer, replayButton, startButton, audioUpload } = uiElements;
+     const statusMessageElement = overlay?.querySelector('.status-message'); // Use specific class
 
      if (overlay) overlay.style.display = 'flex';
-     if (statusMessageElement) statusMessageElement.textContent = message;
+     if (statusMessageElement) statusMessageElement.textContent = message; // Update the correct paragraph
      if (gameContainer) gameContainer.style.display = 'none';
-     setSettingsEnabled(true);
+     setSettingsEnabled(true); // Enable settings when overlay is shown
 
      // Show/hide replay button based on flag and if data exists
      if (replayButton) {
-         replayButton.style.display = (showReplayOption && state.replayData && state.replayData.length > 0) ? 'inline-flex' : 'none';
+         replayButton.style.display = (showReplayOption && state.replayData && state.replayData.length > 0) ? 'inline-flex' : 'none'; // Use inline-flex
      }
-    
-     // Ensure gallery button container remains visible
-     const galleryButtonContainer = document.getElementById('gallery-button-container');
-     if (galleryButtonContainer) {
-         galleryButtonContainer.style.display = 'block';
-     }
+     hideReplayControls(); // Ensure replay controls are hidden when main overlay shows
 
-     hideReplayControls();
+     // Ensure start button state is correct based on audio readiness and pattern validity
      validatePatternSelection();
 }
 
@@ -532,53 +522,4 @@ export function updateEnvironmentVisuals(deltaTime) {
     }
 }
 
-export function showSubmitScoreOverlay(onSubmit) {
-    // Get references
-    const { overlay, overlayMessage } = uiElements;
-    if (!overlay || !overlayMessage) return;
-
-    // Calculate final score
-    const finalTime = ((performance.now() - state.startTime) / 1000).toFixed(2);
-
-    // Update overlay content
-    overlay.style.display = 'flex';
-    overlayMessage.textContent = `Great run! You survived for ${finalTime} seconds!`;
-
-    // Create submit score button if not exists
-    let submitButton = document.getElementById('submit-score-button');
-    if (!submitButton) {
-        submitButton = document.createElement('button');
-        submitButton.id = 'submit-score-button';
-        submitButton.className = 'button primary-action';
-        submitButton.innerHTML = `
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18">
-                <path d="M11 11V5H13V11H19V13H13V19H11V13H5V11H11Z"/>
-            </svg>
-            Submit Score
-        `;
-        // Insert before gallery button container
-        const galleryButtonContainer = document.getElementById('gallery-button-container');
-        if (galleryButtonContainer) {
-            galleryButtonContainer.parentNode.insertBefore(submitButton, galleryButtonContainer);
-        } else {
-            // Fallback: append to main controls
-            const mainControls = document.getElementById('main-controls');
-            if (mainControls) mainControls.appendChild(submitButton);
-        }
-    }
-
-    // Update button event listener
-    submitButton.onclick = async () => {
-        submitButton.disabled = true;
-        submitButton.textContent = 'Submitting...';
-        await onSubmit();
-        submitButton.remove(); // Remove after submission
-    };
-
-    // Show replay button
-    if (uiElements.replayButton) {
-        uiElements.replayButton.style.display = 'inline-flex';
-    }
-
-    setSettingsEnabled(true);
-}
+// Make sure uiElements is accessible if needed elsewhere, though it's mostly used internally here.
