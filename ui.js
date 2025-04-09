@@ -378,36 +378,30 @@ export function updateGameStatsUI() {
 }
 
 export function showOverlay(message, showReplayOption = false) {
-    const { overlay, overlayMessage, gameContainer, replayButton, startButton, audioUpload } = uiElements;
-    const statusMessageElement = overlay?.querySelector('.status-message');
+     const { overlay, overlayMessage, gameContainer, replayButton, startButton, audioUpload } = uiElements;
+     const statusMessageElement = overlay?.querySelector('.status-message'); // Use specific class
 
-    if (overlay) {
-        overlay.style.display = 'flex';
-        // Reset any scaling when showing overlay
-        document.documentElement.style.removeProperty('--game-scale');
-    }
-    if (statusMessageElement) statusMessageElement.textContent = message;
-    if (gameContainer) gameContainer.style.display = 'none';
-    setSettingsEnabled(true);
+     if (overlay) overlay.style.display = 'flex';
+     if (statusMessageElement) statusMessageElement.textContent = message; // Update the correct paragraph
+     if (gameContainer) gameContainer.style.display = 'none';
+     setSettingsEnabled(true); // Enable settings when overlay is shown
 
-    if (replayButton) {
-        replayButton.style.display = (showReplayOption && state.replayData && state.replayData.length > 0) ? 'inline-flex' : 'none';
-    }
-    hideReplayControls();
+     // Show/hide replay button based on flag and if data exists
+     if (replayButton) {
+         replayButton.style.display = (showReplayOption && state.replayData && state.replayData.length > 0) ? 'inline-flex' : 'none'; // Use inline-flex
+     }
+     hideReplayControls(); // Ensure replay controls are hidden when main overlay shows
 
-    validatePatternSelection();
+     // Ensure start button state is correct based on audio readiness and pattern validity
+     validatePatternSelection();
 }
 
 export function hideOverlay() {
-    const { overlay, gameContainer, replayButton } = uiElements;
-    if (overlay) overlay.style.display = 'none';
-    if (gameContainer) {
-        gameContainer.style.display = 'block';
-        // Trigger resize to calculate proper scaling
-        window.dispatchEvent(new Event('resize'));
-    }
-    setSettingsEnabled(false);
-    if (replayButton) replayButton.style.display = 'none';
+     const { overlay, gameContainer, replayButton } = uiElements;
+     if (overlay) overlay.style.display = 'none';
+     if (gameContainer) gameContainer.style.display = 'block';
+     setSettingsEnabled(false); // Disable settings when game starts
+     if (replayButton) replayButton.style.display = 'none'; // Always hide replay button when overlay is hidden
 }
 
 // Functions to control replay UI visibility

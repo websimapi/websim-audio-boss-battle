@@ -66,8 +66,8 @@ export const state = {
     // Settings (initialized with defaults, updated from UI)
     settings: { ...CONFIG.defaultSettings },
 
-    // Replay State
-    replayMode: false,      // Are we currently watching a replay?
+    // Enhanced replay state
+    replayMode: false,      
     replayData: [],         // Array to store {t, x, y, health} player state
     replayIndex: 0,         // Current index being read in replayData
     gameSeed: 0,            // Seed used for the last/current game run
@@ -136,13 +136,13 @@ function init() {
 
 // --- Game Loop ---
 function gameLoop(timestamp) {
-    if (!state.gameRunning) return; // Stop loop if game isn't running
+    if (!state.gameRunning) return;
 
-    state.animationFrameId = requestAnimationFrame(gameLoop); // Continue the loop
+    state.animationFrameId = requestAnimationFrame(gameLoop);
 
     // --- Time Calculation ---
     const currentTime = performance.now();
-    const deltaTime = (state.lastFrameTime > 0) ? Math.min((currentTime - state.lastFrameTime) / 1000, 0.1) : 0.016; // Cap delta time
+    const deltaTime = (state.lastFrameTime > 0) ? Math.min((currentTime - state.lastFrameTime) / 1000, 0.1) : 0.016;
     state.lastFrameTime = currentTime;
     state.elapsedTime = (state.startTime > 0) ? (currentTime - state.startTime) / 1000 : 0;
 
@@ -635,25 +635,16 @@ function onWindowResize() {
     const container = UI.uiElements.gameContainer;
     if (!container || !state.renderer || !state.camera) return;
 
-    // Calculate scaling factor to fit screen while maintaining aspect ratio
-    const baseWidth = 640;
-    const baseHeight = 480;
-    const windowWidth = window.innerWidth;
-    const windowHeight = window.innerHeight;
-    
-    // Calculate scale factor to fit either width or height
-    const scaleX = windowWidth / baseWidth;
-    const scaleY = windowHeight / baseHeight;
-    const scale = Math.min(scaleX, scaleY) * 0.95; // 95% of max scale to ensure margins
-    
-    // Set the scale as a CSS variable
-    document.documentElement.style.setProperty('--game-scale', scale);
+    // Set fixed size if game is running
+    const width = state.gameRunning ? 640 : container.clientWidth;
+    const height = state.gameRunning ? 480 : container.clientHeight;
 
-    // Keep renderer size at base resolution
-    state.renderer.setSize(baseWidth, baseHeight);
+    if (!width || !height) return; // Avoid resizing if dimensions are invalid
 
-    // Update camera for base resolution
-    const aspect = baseWidth / baseHeight;
+    state.renderer.setSize(width, height);
+
+    // Update Orthographic Camera parameters
+    const aspect = width / height;
     const frustumSize = 12; // Keep consistent frustum size
     state.camera.left = frustumSize * aspect / -2;
     state.camera.right = frustumSize * aspect / 2;
@@ -666,7 +657,7 @@ function onWindowResize() {
 
     // Update original camera pos used for shake reset
     originalCameraPos.set(state.camera.position.x, state.camera.position.y, state.camera.position.z);
-    console.log("Window resized, maintaining base resolution:", baseWidth, "x", baseHeight, "with scale:", scale);
+    console.log("Window resized, camera updated to:", width, "x", height);
 }
 
 function resetObjectPositions() {
