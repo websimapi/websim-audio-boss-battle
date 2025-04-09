@@ -18,6 +18,11 @@ import { availablePatterns, getEnabledPatternNames } from './config.js';
 import { state } from './game.js'; // Access game state
 import { shakeCamera, seededRandom } from './utils.js'; // For pattern effects and seeded random
 
+// Track bullet sequence for deterministic targeting
+let bulletSequenceCounter = 0;
+let lastPatternStartTime = 0;
+let lastTargetPlayerIndex = -1;
+
 // --- Shader Definitions ---
 const bulletVertexShader = `
     varying vec2 vUv;
@@ -105,6 +110,9 @@ export function spawnBullet(spawnConfig) {
         return;
     }
 
+    // Increment bullet sequence counter for deterministic targeting
+    bulletSequenceCounter++;
+
     const densitySpawnMultiplier = settings.bulletDensity;
     const difficultyMultiplier = 1.0 + difficultyFactor * 1.2; // General difficulty influence
 
@@ -155,27 +163,59 @@ export function spawnBullet(spawnConfig) {
     // --- Calculate Direction ---
     let direction;
     
-    // Determine target for multiplayer
+    // Deterministic multiplayer targeting
     let targetPlayer = player;
     if (state.multiplayerMode && !state.multiplayerSpectator) {
-        // Import mpState functions for targeting
-        import('./multiplayer.js').then(MP => {
-            // Get target player based on targeting strategy
-            if (spawnConfig.targetPlayer) {
-                if (Math.random() > 0.7) { // 30% chance to use random targeting
-                    targetPlayer = MP.getRandomTargetPlayer();
-                } else { // 70% chance to use round-robin targeting
-                    targetPlayer = MP.getNextTargetPlayer();
+        // We'll use a more deterministic approach for multiplayer targeting
+        if (spawnConfig.targetPlayer) {
+            // Get the list of valid players synchronously
+            import('./multiplayer.js').then(MP => {
+                const players = MP.getValidTargetPlayers();
+                
+                if (players.length <= 1) {
+                    // If only one player, target them
+                    targetPlayer = players[0] || player;
+                } else {
+                    // Determine target based on pattern type and bullet sequence
+                    if (state.currentBulletPattern === 'targetedStream' || 
+                        state.currentBulletPattern === 'shotgun') {
+                        // For targeted patterns, use round-robin targeting with sequence counter
+                        const targetIndex = bulletSequenceCounter % players.length;
+                        targetPlayer = players[targetIndex];
+                        
+                        // Record for debug
+                        lastTargetPlayerIndex = targetIndex;
+                    } 
+                    else if (state.currentBulletPattern === 'crossfire' || 
+                             state.currentBulletPattern === 'bassPulse') {
+                        // For burst patterns, alternate targets in bursts
+                        // Change target every N bullets, using a deterministic approach
+                        const burstSize = Math.max(2, Math.floor(5 * settings.bulletDensity));
+                        const targetIndex = Math.floor(bulletSequenceCounter / burstSize) % players.length;
+                        targetPlayer = players[targetIndex];
+                        
+                        // Record for debug
+                        lastTargetPlayerIndex = targetIndex;
+                    }
+                    else {
+                        // For other patterns, use seeded random targeting
+                        // Use seededRandom to ensure all clients pick the same target
+                        const targetIndex = Math.floor(seededRandom() * players.length);
+                        targetPlayer = players[targetIndex];
+                        
+                        // Record for debug
+                        lastTargetPlayerIndex = targetIndex;
+                    }
                 }
-            }
-        });
+            });
+        }
     }
     
     if (spawnConfig.targetPlayer && targetPlayer) {
         direction = new THREE.Vector3().subVectors(targetPlayer.position, bullet.position);
         if (direction.lengthSq() > 0.001) { // Avoid normalizing zero vector
             direction.normalize();
-            // Apply inaccuracy based on audio, difficulty, and randomness
+            // Apply inaccuracy based on audio, difficulty, and seeded randomness
             const inaccuracyFactor = (intensity * 0.6 + treble * 0.4) * Math.pow(difficultyFactor, 1.3) * (Math.PI / 9);
             const inaccuracyAngle = (seededRandom() - 0.5) * inaccuracyFactor; // USE SEEDED RANDOM
             direction.applyAxisAngle(new THREE.Vector3(0, 0, 1), inaccuracyAngle);
@@ -258,10 +298,12 @@ export function updateBullets(deltaTime, elapsedTime) {
             state.currentBulletPattern = nextPatternMeta.name;
             console.log(`Time: ${elapsedTime.toFixed(1)}s, Diff: ${difficultyFactor.toFixed(2)}, EffPatternDiff: ${effectiveDifficultyForPatterns.toFixed(2)}, Int: ${intensity.toFixed(2)}, Pattern: ${state.currentBulletPattern}`);
             state.lastPatternChangeTime = elapsedTime;
-            // Reset pattern-specific state if necessary
+            // Reset pattern-specific state
             if (state.currentBulletPattern === 'spiralOut') state.spiralAngle = 0;
             if (state.currentBulletPattern === 'wallSweep') state.wallDirection = seededRandom() > 0.5 ? 1 : -1; // USE SEEDED RANDOM
-            // if (state.currentBulletPattern === 'wave') { /* reset wave state if needed */ }
+            // Reset bullet sequence counter when pattern changes
+            bulletSequenceCounter = 0;
+            lastPatternStartTime = elapsedTime;
         } else {
             // Fallback if no suitable pattern found
             const fallbackPattern = enabledPatternNames.includes('randomSpread') ? 'randomSpread' : enabledPatternNames[0];
@@ -269,6 +311,9 @@ export function updateBullets(deltaTime, elapsedTime) {
                  state.currentBulletPattern = fallbackPattern;
                  console.log(`Time: ${elapsedTime.toFixed(1)}s, Falling back to pattern: ${state.currentBulletPattern}`);
                  state.lastPatternChangeTime = elapsedTime;
+                 // Reset bullet sequence counter
+                 bulletSequenceCounter = 0;
+                 lastPatternStartTime = elapsedTime;
             }
         }
     }
@@ -320,7 +365,6 @@ export function updateBullets(deltaTime, elapsedTime) {
         }
     }
 
-
     // --- Update Existing Bullets ---
     const removalMargin = 2; // Extra margin outside the screen to remove bullets
     const aspect = renderer.domElement.width / renderer.domElement.height;
@@ -369,6 +413,13 @@ export function updateBullets(deltaTime, elapsedTime) {
             bullets.splice(i, 1); // Remove from array
         }
     }
+}
+
+// --- Reset bullet targeting state for game reset ---
+export function resetBulletTargeting() {
+    bulletSequenceCounter = 0;
+    lastPatternStartTime = 0;
+    lastTargetPlayerIndex = -1;
 }
 
 // --- Pattern Execution Logic ---
@@ -695,4 +746,7 @@ export function cleanupBullets() {
         if (bullet.material) bullet.material.dispose();
     });
     state.bullets = []; // Clear the array
+    
+    // Reset targeting state when cleaning up bullets
+    resetBulletTargeting();
 }

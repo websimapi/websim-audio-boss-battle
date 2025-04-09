@@ -535,7 +535,7 @@ export function resetGameState() {
     }
 
     // Reset Bullets
-    BULLET.cleanupBullets(); // Use the dedicated cleanup function
+    BULLET.cleanupBullets(); // This now resets the bullet targeting state too
 
     // Reset Lighting
     if (state.bossLight) {

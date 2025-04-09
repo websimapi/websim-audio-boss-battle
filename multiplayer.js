@@ -715,21 +715,29 @@ export function getValidTargetPlayers() {
         }
     });
     
+    // Sort players by client ID to ensure consistent order across all clients
+    players.sort((a, b) => {
+        const aId = a === state.player ? mpState.room.clientId : 
+                   Object.entries(mpState.otherPlayerMeshes).find(([_, info]) => info.mesh === a)?.[0] || '';
+        const bId = b === state.player ? mpState.room.clientId : 
+                   Object.entries(mpState.otherPlayerMeshes).find(([_, info]) => info.mesh === b)?.[0] || '';
+        return aId.localeCompare(bId);
+    });
+    
     return players;
 }
 
-// Get a random target player
+// These functions are kept for compatibility but aren't used directly in the new targeting system
 export function getRandomTargetPlayer() {
     const players = getValidTargetPlayers();
     
     // If no valid targets, return self as fallback
     if (players.length === 0) return state.player;
     
-    // Pick a random player from the list
-    return players[Math.floor(Math.random() * players.length)];
+    // Use seeded random for consistent selection across all clients
+    return players[Math.floor(seededRandom() * players.length)];
 }
 
-// Get the next target player using round-robin approach
 export function getNextTargetPlayer() {
     const players = getValidTargetPlayers();
     
@@ -739,19 +747,17 @@ export function getNextTargetPlayer() {
     // If just one player, return that player
     if (players.length === 1) return players[0];
     
-    // Check if it's time to update target (every 0.5-2 seconds)
-    const now = performance.now();
-    if (now - mpState.lastTargetUpdate > (500 + Math.random() * 1500)) {
-        mpState.lastTargetUpdate = now;
-        mpState.currentTargetIndex = (mpState.currentTargetIndex + 1) % players.length;
+    // No longer using time-based updates - will be handled by the bullet system
+    if (typeof mpState.currentTargetIndex === 'undefined' || 
+        mpState.currentTargetIndex >= players.length || 
+        mpState.currentTargetIndex < 0) {
+        mpState.currentTargetIndex = 0;
     }
     
-    // If currentTargetIndex is undefined, initialize it
-    if (typeof mpState.currentTargetIndex === 'undefined') {
-        mpState.currentTargetIndex = Math.floor(Math.random() * players.length);
-    }
+    const player = players[mpState.currentTargetIndex];
+    mpState.currentTargetIndex = (mpState.currentTargetIndex + 1) % players.length;
     
-    return players[mpState.currentTargetIndex];
+    return player;
 }
 
 // Clean up resources when leaving a game
