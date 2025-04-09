@@ -781,33 +781,67 @@ export function checkBulletCollisions() {
 
 // Modified cleanup function
 export function cleanupBullets() {
-    // Clean up regular bullets
-    state.bullets.forEach(bullet => {
-        if (bullet.material?.uniforms) {
-            Object.values(bullet.material.uniforms).forEach(uniform => {
-                if (uniform.value && typeof uniform.value.dispose === 'function') {
-                    uniform.value.dispose();
-                }
-            });
-        }
-        if (bullet.parent) state.scene.remove(bullet);
-        if (bullet.geometry) bullet.geometry.dispose();
-        if (bullet.material) bullet.material.dispose();
-    });
-    state.bullets = [];
+    const { scene } = state;
     
-    // Clean up replay bullets
-    state.replayActiveBullets.forEach(bullet => {
-        if (bullet.material?.uniforms) {
-            Object.values(bullet.material.uniforms).forEach(uniform => {
-                if (uniform.value && typeof uniform.value.dispose === 'function') {
-                    uniform.value.dispose();
-                }
-            });
+    // Clean up regular bullets
+    if (state.bullets && state.bullets.length > 0) {
+        for (let i = state.bullets.length - 1; i >= 0; i--) {
+            const bullet = state.bullets[i];
+            if (!bullet) continue;
+            
+            // Properly dispose shader uniforms if they exist
+            if (bullet.material && bullet.material.uniforms) {
+                Object.values(bullet.material.uniforms).forEach(uniform => {
+                    if (uniform.value && typeof uniform.value.dispose === 'function') {
+                        uniform.value.dispose();
+                    }
+                });
+            }
+            
+            // Remove from scene and dispose resources
+            if (bullet.parent) scene.remove(bullet);
+            if (bullet.geometry) bullet.geometry.dispose();
+            if (bullet.material) bullet.material.dispose();
         }
-        if (bullet.parent) state.scene.remove(bullet);
-        if (bullet.geometry) bullet.geometry.dispose();
-        if (bullet.material) bullet.material.dispose();
-    });
-    state.replayActiveBullets = [];
+        state.bullets = [];
+    }
+    
+    // Clean up replay bullets 
+    if (state.replayActiveBullets && state.replayActiveBullets.length > 0) {
+        for (let i = state.replayActiveBullets.length - 1; i >= 0; i--) {
+            const bullet = state.replayActiveBullets[i];
+            if (!bullet) continue;
+            
+            // Properly dispose shader uniforms if they exist
+            if (bullet.material && bullet.material.uniforms) {
+                Object.values(bullet.material.uniforms).forEach(uniform => {
+                    if (uniform.value && typeof uniform.value.dispose === 'function') {
+                        uniform.value.dispose();
+                    }
+                });
+            }
+            
+            // Remove from scene and dispose resources
+            if (bullet.parent) scene.remove(bullet);
+            if (bullet.geometry) bullet.geometry.dispose();
+            if (bullet.material) bullet.material.dispose();
+        }
+        state.replayActiveBullets = [];
+    }
+
+    // Verify the scene doesn't have any leftover bullets
+    if (scene) {
+        scene.children = scene.children.filter(child => {
+            // Check if this is an orphaned bullet object
+            if (child.userData && (child.userData.velocity || child.userData.spawnTime)) {
+                // It appears to be a bullet - dispose and filter out
+                if (child.geometry) child.geometry.dispose();
+                if (child.material) child.material.dispose();
+                return false;
+            }
+            return true;
+        });
+    }
+    
+    console.log("All bullets completely cleaned up");
 }

@@ -399,6 +399,17 @@ export function startReplay() {
 function proceedWithStart() {
     console.log("Proceeding with game start...", state.replayMode ? "(Replay Mode)" : "(Normal Mode)");
 
+    // Add explicit cleanup of any leftover bullets
+    BULLET.cleanupBullets();
+
+    // Make sure arrays are empty
+    if (state.replayMode) {
+        state.bullets = [];
+    } else {
+        state.bullets = [];
+        state.replayActiveBullets = [];
+    }
+
     // Generate and set seed only for a normal game start
     if (!state.replayMode) {
         state.gameSeed = Date.now(); // Use timestamp as a simple seed
@@ -463,7 +474,11 @@ export function stopGame(reason = "Game Over") {
     }
 
     state.gameRunning = false; // Set flag to stop the loop
-    state.replayMode = false; // Always turn off replay mode when stopping
+    
+    // Complete bullet cleanup before changing replay mode
+    BULLET.cleanupBullets();
+    
+    state.replayMode = false; // Turn off replay mode after cleanup
 
     // Stop the animation loop
     if (state.animationFrameId) {
@@ -531,12 +546,18 @@ export function resetGameState() {
     state.replayIndex = 0;
     state.nextBulletEventIndex = 0;
 
+    // Ensure a thorough bullet cleanup regardless of mode
+    BULLET.cleanupBullets();
+
+    // Make sure the bullets array is completely empty
+    state.bullets = [];
+    state.replayActiveBullets = [];
+
     // Clear replay data only if NOT starting a replay
     if (!state.replayMode) {
         state.replayData = [];
         state.bulletReplayEvents = [];
         state.recordedAudioData = [];
-        state.replayActiveBullets = [];
         console.log("Replay data cleared.");
     } else {
         console.log("Keeping existing replay data for replay mode.");
@@ -568,7 +589,7 @@ export function resetGameState() {
     }
 
     // Reset Bullets
-    BULLET.cleanupBullets(); // Use the dedicated cleanup function
+    // BULLET.cleanupBullets(); // Use the dedicated cleanup function
 
     // Reset Lighting
     if (state.bossLight) {
