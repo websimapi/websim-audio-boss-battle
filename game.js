@@ -182,29 +182,44 @@ function gameLoop(timestamp) {
     // --- Multiplayer Updates ---
     if (state.multiplayerMode && !state.replayMode) {
         import('./multiplayer.js').then(MP => {
-            // Update other players meshes
-            MP.updateOtherPlayers();
-            
-            // Update player position
-            MP.updatePlayerPosition();
-            
-            // Sync bullets both ways - from host to clients and clients to host
-            MP.syncBulletsToClients();
-            
-            // Don't handle collisions if spectator
-            if (state.multiplayerSpectator) {
-                // Ensure player is semi-transparent if spectator
-                if (state.player && state.player.material) {
-                    state.player.material.transparent = true;
-                    state.player.material.opacity = 0.4;
+            // Fix: Make sure MP.mpState exists before accessing its properties
+            if (MP && MP.mpState) {
+                // Update other players meshes
+                if (MP.updateOtherPlayers) {
+                    MP.updateOtherPlayers();
                 }
-            } else {
-                // For multiplayer, use the dedicated multiplayer collision check
-                MP.checkMultiplayerCollisions();
+                
+                // Update player position
+                if (MP.updatePlayerPosition) {
+                    MP.updatePlayerPosition();
+                }
+                
+                // Sync bullets both ways - from host to clients and clients to host
+                if (MP.syncBulletsToClients) {
+                    MP.syncBulletsToClients();
+                }
+                
+                // Don't handle collisions if spectator
+                if (state.multiplayerSpectator) {
+                    // Ensure player is semi-transparent if spectator
+                    if (state.player && state.player.material) {
+                        state.player.material.transparent = true;
+                        state.player.material.opacity = 0.4;
+                    }
+                } else {
+                    // For multiplayer, use the dedicated multiplayer collision check
+                    if (MP.checkMultiplayerCollisions) {
+                        MP.checkMultiplayerCollisions();
+                    }
+                }
+                
+                // Update multiplayer display
+                if (MP.mpState.room && MP.mpState.room.presence && UI.updateMultiplayerDisplay) {
+                    UI.updateMultiplayerDisplay(MP.mpState.room.presence);
+                }
             }
-            
-            // Update multiplayer display
-            UI.updateMultiplayerDisplay(MP.mpState.room.presence);
+        }).catch(err => {
+            console.warn("Failed to import multiplayer module for game loop:", err);
         });
     }
 
