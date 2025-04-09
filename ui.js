@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { availablePatterns, setPatternEnabled, getEnabledPatternNames } from './config.js';
 import { setupAudioContext as initializeAudio, closeAudioContext } from './audio.js';
-import { state, startGame, stopGame, resetGameState, startReplay } from './game.js';
+import { state, startGame, stopGame, resetGameState, startReplay, loadSharedReplay } from './game.js';
 
 // --- DOM Element References ---
 // Make uiElements exportable so other modules could potentially access it if needed (though prefer passing elements)
@@ -42,6 +42,17 @@ export function cacheUIElements() {
         // Replay Elements
         replayControlsContainer: document.getElementById('replay-controls'), 
         exitReplayButton: document.getElementById('exit-replay-button'),     
+        galleryOverlay: document.getElementById('replay-gallery-overlay'),
+        replayList: document.getElementById('replay-list'),
+        closeGalleryButton: document.getElementById('close-gallery-button'),
+        sortSelect: document.getElementById('sort-select'),
+        usernameSearch: document.getElementById('username-search'),
+        searchButton: document.getElementById('search-button'),
+        browseReplaysButton: document.getElementById('browse-replays-button'),
+        shareReplayButton: document.getElementById('share-replay-button'),
+        uploadProgressOverlay: document.getElementById('upload-progress-overlay'),
+        uploadStatus: document.getElementById('upload-status'),
+        uploadProgressBar: document.getElementById('upload-progress-bar'),
     };
     // Add a check to ensure essential elements were found
     if (!uiElements.canvas || !uiElements.overlay || !uiElements.gameContainer || !uiElements.replayButton) {
@@ -103,7 +114,6 @@ export function setupUIEventListeners() {
         // showOverlay is called by stopGame, which should handle showing the regular overlay
     });
 
-
     // Control Scheme Selection
     uiElements.controlSchemeRadios?.forEach(radio => {
         radio.addEventListener('change', handleControlSchemeChange);
@@ -118,6 +128,13 @@ export function setupUIEventListeners() {
 
     // Pattern Selection Checkboxes
     uiElements.patternListElement?.addEventListener('change', handlePatternSelectionChange);
+
+    // Gallery Buttons
+    uiElements.browseReplaysButton?.addEventListener('click', showReplayGallery);
+    uiElements.closeGalleryButton?.addEventListener('click', hideReplayGallery);
+    uiElements.sortSelect?.addEventListener('change', refreshReplayList);
+    uiElements.searchButton?.addEventListener('click', refreshReplayList);
+    uiElements.shareReplayButton?.addEventListener('click', handleShareReplay);
 
     // Initial Population
     populatePatternList();
@@ -377,8 +394,8 @@ export function updateGameStatsUI() {
      if (playerHealthDisplay) playerHealthDisplay.textContent = Math.max(0, Math.round(playerHealth)).toString();
 }
 
-export function showOverlay(message, showReplayOption = false) {
-     const { overlay, overlayMessage, gameContainer, replayButton, startButton, audioUpload } = uiElements;
+export function showOverlay(message, showReplayOption = false, showShareOption = false) {
+     const { overlay, overlayMessage, gameContainer, replayButton, shareReplayButton, startButton, audioUpload } = uiElements;
      const statusMessageElement = overlay?.querySelector('.status-message'); // Use specific class
 
      if (overlay) overlay.style.display = 'flex';
@@ -390,6 +407,12 @@ export function showOverlay(message, showReplayOption = false) {
      if (replayButton) {
          replayButton.style.display = (showReplayOption && state.replayData && state.replayData.length > 0) ? 'inline-flex' : 'none'; // Use inline-flex
      }
+     
+     // Show/hide share button based on flag and if data exists
+     if (shareReplayButton) {
+         shareReplayButton.style.display = (showShareOption && state.replayData && state.replayData.length > 0) ? 'inline-flex' : 'none';
+     }
+     
      hideReplayControls(); // Ensure replay controls are hidden when main overlay shows
 
      // Ensure start button state is correct based on audio readiness and pattern validity
@@ -522,4 +545,301 @@ export function updateEnvironmentVisuals(deltaTime) {
     }
 }
 
-// Make sure uiElements is accessible if needed elsewhere, though it's mostly used internally here.
+// --- Replay Gallery Functions ---
+function showReplayGallery() {
+    if (uiElements.galleryOverlay) {
+        uiElements.galleryOverlay.style.display = 'flex';
+        uiElements.overlay.style.display = 'none';
+        
+        // Load replays when gallery is opened
+        refreshReplayList();
+    }
+}
+
+function hideReplayGallery() {
+    if (uiElements.galleryOverlay) {
+        uiElements.galleryOverlay.style.display = 'none';
+        uiElements.overlay.style.display = 'flex';
+    }
+}
+
+async function refreshReplayList() {
+    if (!uiElements.replayList) return;
+    
+    // Show loading state
+    uiElements.replayList.innerHTML = `
+        <div class="replay-list-loading">
+            <div class="spinner"></div>
+            <div>Loading replays...</div>
+        </div>
+    `;
+    
+    try {
+        // Initialize WebsimSocket if not already done
+        if (!window.room) {
+            window.room = new WebsimSocket();
+        }
+        
+        // Get sort option
+        const sortOption = uiElements.sortSelect ? uiElements.sortSelect.value : 'newest';
+        
+        // Get search term
+        const searchTerm = uiElements.usernameSearch ? uiElements.usernameSearch.value.trim() : '';
+        
+        // Get replays from database
+        let replays = window.room.collection('audioboss_replay').getList();
+        
+        // Wait a bit for data to load if empty
+        if (replays.length === 0) {
+            await new Promise(resolve => setTimeout(resolve, 1000));
+            replays = window.room.collection('audioboss_replay').getList();
+        }
+        
+        // Apply filters if needed
+        if (searchTerm) {
+            replays = replays.filter(replay => 
+                replay.username.toLowerCase().includes(searchTerm.toLowerCase())
+            );
+        }
+        
+        // Apply sorting
+        switch (sortOption) {
+            case 'highest':
+                replays.sort((a, b) => (b.score || 0) - (a.score || 0));
+                break;
+            case 'longest':
+                replays.sort((a, b) => (b.duration || 0) - (a.duration || 0));
+                break;
+            case 'newest':
+            default:
+                // Already sorted by newest by default
+                break;
+        }
+        
+        // Render list
+        if (replays.length === 0) {
+            uiElements.replayList.innerHTML = `
+                <div class="replay-list-empty">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="currentColor"><path d="M20 3H4c-1.103 0-2 .897-2 2v14c0 1.103.897 2 2 2h16c1.103 0 2-.897 2-2V5c0-1.103-.897-2-2-2zM4 19V5h16l.002 14H4z"></path><path d="M6 7h12v2H6zm0 4h12v2H6zm0 4h6v2H6z"></path></svg>
+                    <div>No replays found. Be the first to share one!</div>
+                </div>
+            `;
+            return;
+        }
+        
+        let html = '';
+        for (const replay of replays) {
+            const date = new Date(replay.created_at);
+            const formattedDate = `${date.toLocaleDateString()} ${date.toLocaleTimeString()}`;
+            const duration = replay.duration ? formatTime(replay.duration) : "?";
+            const score = replay.score || 0;
+            
+            html += `
+                <div class="replay-item" data-id="${replay.id}">
+                    <div class="replay-info">
+                        <div class="replay-title">${replay.songName || 'Unnamed Song'}</div>
+                        <div class="replay-details">
+                            <span><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M9 7h2v5h5v2H9V7zm1-5C4.48 2 0 6.48 0 12s4.48 10 10 10 10-4.48 10-10S15.52 2 10 2zM12 20c-4.411 0-8-3.589-8-8s3.567-8 7.953-8C16.391 4 20 7.589 20 12s-3.589 8-8 8z"></path></svg> ${duration}</span>
+                            <span><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M19 22V4c0-1.103-.897-2-2-2H7c-1.103 0-2 .897-2 2v18l7-4.666L19 22zM8.006 8h7.988v2H8.006V8zm0 4h7.988v2H8.006v-2z"></path></svg> ${score}</span>
+                            <span><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.486 2 2 6.486 2 12s4.486 10 10 10 10-4.486 10-10S17.514 2 12 2zm0 18c-4.411 0-8-3.589-8-8s3.589-8 8-8 8 3.589 8 8-3.589 8-8 8z"></path><path d="M13 7h-2v6h6v-2h-4z"></path></svg> ${formattedDate}</span>
+                        </div>
+                    </div>
+                    <div class="replay-user">
+                        <img src="https://images.websim.ai/avatar/${replay.username}" alt="${replay.username}'s avatar">
+                        <span>${replay.username}</span>
+                    </div>
+                    <div class="replay-actions">
+                        <button class="button primary-action play-replay-btn" data-id="${replay.id}">
+                            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M7 6v12l10-6z"></path></svg>
+                            Play Replay
+                        </button>
+                    </div>
+                </div>
+            `;
+        }
+        
+        uiElements.replayList.innerHTML = html;
+        
+        // Add event listeners to play buttons
+        document.querySelectorAll('.play-replay-btn').forEach(button => {
+            button.addEventListener('click', () => {
+                const replayId = button.getAttribute('data-id');
+                playSharedReplay(replayId);
+            });
+        });
+        
+    } catch (error) {
+        console.error("Error loading replays:", error);
+        uiElements.replayList.innerHTML = `
+            <div class="replay-list-empty">
+                <svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="currentColor"><path d="M11.953 2C6.465 2 2 6.486 2 12s4.486 10 10 10 10-4.486 10-10S17.493 2 11.953 2zM12 20c-4.411 0-8-3.589-8-8s3.567-8 7.953-8C16.391 4 20 7.589 20 12s-3.589 8-8 8z"></path><path d="M11 7h2v7h-2zm0 8h2v2h-2z"></path></svg>
+                <div>Error loading replays. Please try again later.</div>
+            </div>
+        `;
+    }
+}
+
+function formatTime(seconds) {
+    const mins = Math.floor(seconds / 60);
+    const secs = Math.floor(seconds % 60);
+    return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+async function playSharedReplay(replayId) {
+    try {
+        // Show loading
+        uiElements.replayList.innerHTML = `
+            <div class="replay-list-loading">
+                <div class="spinner"></div>
+                <div>Loading replay data...</div>
+            </div>
+        `;
+        
+        // Initialize WebsimSocket if not already done
+        if (!window.room) {
+            window.room = new WebsimSocket();
+        }
+        
+        // Get all replays and find the specific one by ID
+        const replays = window.room.collection('audioboss_replay').getList();
+        const replay = replays.find(r => r.id === replayId);
+        
+        if (!replay) {
+            throw new Error("Replay not found");
+        }
+        
+        // Hide gallery and show loading
+        hideReplayGallery();
+        uiElements.overlayMessage.textContent = "Loading shared replay...";
+        
+        // Load and start the replay
+        await loadSharedReplay(replay);
+        
+    } catch (error) {
+        console.error("Error playing shared replay:", error);
+        alert("Error loading replay. Please try again.");
+        
+        // Refresh the list to remove loading state
+        refreshReplayList();
+    }
+}
+
+async function handleShareReplay() {
+    if (!state.replayData || state.replayData.length === 0 || !state.bulletReplayEvents || !state.recordedAudioData) {
+        alert("No replay data available to share. Please play a game first.");
+        return;
+    }
+    
+    try {
+        // Show upload progress overlay
+        if (uiElements.uploadProgressOverlay) {
+            uiElements.uploadProgressOverlay.style.display = 'flex';
+        }
+        
+        if (uiElements.uploadStatus) {
+            uiElements.uploadStatus.textContent = "Uploading audio file...";
+        }
+        
+        if (uiElements.uploadProgressBar) {
+            uiElements.uploadProgressBar.style.width = "10%";
+        }
+        
+        // Get audio file
+        const audioPlayer = uiElements.audioPlayer;
+        if (!audioPlayer || !audioPlayer.src || audioPlayer.readyState < audioPlayer.HAVE_METADATA) {
+            throw new Error("Audio not loaded properly");
+        }
+        
+        // Convert blob URL to actual Blob object
+        const response = await fetch(audioPlayer.src);
+        const blob = await response.blob();
+        
+        // Create a File object from the Blob
+        const fileName = audioPlayer.src.split('/').pop() || "audio-file";
+        const audioFile = new File([blob], fileName, { type: blob.type });
+        
+        // Update progress
+        if (uiElements.uploadProgressBar) {
+            uiElements.uploadProgressBar.style.width = "30%";
+        }
+        
+        // Upload the file to get a URL
+        if (uiElements.uploadStatus) {
+            uiElements.uploadStatus.textContent = "Processing audio...";
+        }
+        
+        const audioUrl = await window.websim.upload(audioFile);
+        
+        // Update progress
+        if (uiElements.uploadProgressBar) {
+            uiElements.uploadProgressBar.style.width = "60%";
+        }
+        
+        if (uiElements.uploadStatus) {
+            uiElements.uploadStatus.textContent = "Saving replay data...";
+        }
+        
+        // Get song name from file name
+        const songName = audioFile.name.replace(/\.[^/.]+$/, ""); // Remove extension
+        
+        // Prepare replay data for database
+        const replayData = {
+            songName: songName,
+            audioUrl: audioUrl,
+            duration: state.elapsedTime,
+            score: Math.round(state.elapsedTime * 10), // Simple score based on time survived
+            settings: state.settings,
+            playerData: state.replayData,
+            bulletEvents: state.bulletReplayEvents,
+            audioData: state.recordedAudioData,
+            gameSeed: state.gameSeed
+        };
+        
+        // Initialize WebsimSocket if not already done
+        if (!window.room) {
+            window.room = new WebsimSocket();
+        }
+        
+        // Update progress
+        if (uiElements.uploadProgressBar) {
+            uiElements.uploadProgressBar.style.width = "80%";
+        }
+        
+        // Save to database
+        await window.room.collection('audioboss_replay').create(replayData);
+        
+        // Update progress
+        if (uiElements.uploadProgressBar) {
+            uiElements.uploadProgressBar.style.width = "100%";
+        }
+        
+        if (uiElements.uploadStatus) {
+            uiElements.uploadStatus.textContent = "Replay shared successfully!";
+        }
+        
+        // Show success message and hide progress overlay after a delay
+        setTimeout(() => {
+            if (uiElements.uploadProgressOverlay) {
+                uiElements.uploadProgressOverlay.style.display = 'none';
+            }
+            
+            alert("Your replay has been shared successfully!");
+        }, 1500);
+        
+    } catch (error) {
+        console.error("Error sharing replay:", error);
+        
+        if (uiElements.uploadStatus) {
+            uiElements.uploadStatus.textContent = "Error: " + (error.message || "Failed to share replay");
+        }
+        
+        // Hide progress overlay after a delay
+        setTimeout(() => {
+            if (uiElements.uploadProgressOverlay) {
+                uiElements.uploadProgressOverlay.style.display = 'none';
+            }
+            
+            alert("Error sharing replay: " + (error.message || "Unknown error"));
+        }, 2000);
+    }
+}

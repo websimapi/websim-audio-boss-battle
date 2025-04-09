@@ -33,6 +33,14 @@
                      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M12 4C16.4183 4 20 7.58172 20 12C20 16.4183 16.4183 20 12 20C7.58172 20 4 16.4183 4 12C4 9.12613 5.4943 6.61796 7.6676 5.15625V7.5H9.6676V2.5H4.6676V4.5H6.36048C3.77639 6.20406 2 8.91027 2 12C2 17.5228 6.47715 22 12 22C17.5228 22 22 17.5228 22 12C22 6.47715 17.5228 2 12 2V4Z"></path></svg>
                     Watch Replay
                  </button>
+                <button id="share-replay-button" class="button accent-action" style="display: none;">
+                     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M13.12 17.023l-4.199-2.29a4 4 0 1 1 0-5.465l4.2-2.29a4 4 0 1 1 .959 1.755l-4.2 2.29a4.008 4.008 0 0 1 0 1.954l4.199 2.29a4 4 0 1 1-.959 1.755zM6 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm11-6a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"></path></svg>
+                    Share Replay
+                </button>
+                <button id="browse-replays-button" class="button accent-action">
+                     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M20 3H4c-1.103 0-2 .897-2 2v14c0 1.103.897 2 2 2h16c1.103 0 2-.897 2-2V5c0-1.103-.897-2-2-2zM4 19V5h16l.002 14H4z"></path><path d="M6 7h12v2H6zm0 4h12v2H6zm0 4h6v2H6z"></path></svg>
+                    Browse Replays
+                </button>
             </div>
 
             <div id="game-settings">
@@ -86,6 +94,59 @@
                 </div>
             </div>
         </div> <!-- End overlay-content -->
+    </div>
+
+    <!-- New Replay Gallery Overlay -->
+    <div id="replay-gallery-overlay" style="display: none;">
+        <div class="overlay-content">
+            <h1 class="section-title">REPLAY GALLERY</h1>
+            <p class="status-message">Browse and watch replays shared by the community!</p>
+            
+            <div class="gallery-filters">
+                <div class="filter-group">
+                    <label for="sort-select">Sort by:</label>
+                    <select id="sort-select">
+                        <option value="newest">Newest First</option>
+                        <option value="highest">Highest Score</option>
+                        <option value="longest">Longest Duration</option>
+                    </select>
+                </div>
+                <div class="search-group">
+                    <input type="text" id="username-search" placeholder="Search by username">
+                    <button id="search-button" class="button small">Search</button>
+                </div>
+            </div>
+            
+            <div class="replay-list-container">
+                <div id="replay-list">
+                    <!-- Replays will be loaded here -->
+                    <div class="replay-list-loading">
+                        <div class="spinner"></div> Loading replays...
+                    </div>
+                </div>
+            </div>
+            
+            <div class="gallery-controls">
+                <button id="close-gallery-button" class="button primary-action">
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18"><path d="M12 22C6.47715 22 2 17.5228 2 12C2 6.47715 6.47715 2 12 2C17.5228 2 22 6.47715 22 12C22 17.5228 17.5228 22 12 22ZM12 20C16.4183 20 20 16.4183 20 12C20 7.58172 16.4183 4 12 4C7.58172 4 4 7.58172 4 12C4 16.4183 7.58172 20 12 20ZM12 10.5858L14.8284 7.75736L16.2426 9.17157L13.4142 12L16.2426 14.8284L14.8284 16.2426L12 13.4142L9.17157 16.2426L7.75736 14.8284L10.5858 12L7.75736 9.17157L9.17157 7.75736L12 10.5858Z"></path></svg>
+                    Back to Main Menu
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Replay Upload Progress Overlay -->
+    <div id="upload-progress-overlay" style="display: none;">
+        <div class="overlay-content">
+            <h2>Sharing Replay</h2>
+            <div class="upload-progress">
+                <div class="spinner"></div>
+                <p id="upload-status">Uploading audio file...</p>
+                <div id="upload-progress-bar-container">
+                    <div id="upload-progress-bar"></div>
+                </div>
+            </div>
+        </div>
     </div>
 
     <!-- Add wrapper div around game container -->
