@@ -440,16 +440,19 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
     display: flex;
     justify-content: center;
     align-items: center;
-    width: 100%;
-    height: 100vh;
-    padding: 20px;
+    width: 100vw; /* Full viewport width */
+    height: 100vh; /* Full viewport height */
+    background-color: var(--background-dark); /* Match overlay background */
+    position: relative; /* For positioning game container */
+    margin: 0;
+    padding: 0;
 }
 
 #game-container {
     position: relative;
-    width: 640px; /* Fixed width */
-    height: 480px; /* Fixed height */
-    margin: 0 auto; /* Center horizontally */
+    width: 640px; /* Fixed base width */
+    height: 480px; /* Fixed base height */
+    margin: auto;
     border: 2px solid var(--primary-color);
     box-shadow: 0 0 15px rgba(0, 234, 255, 0.3), inset 0 0 10px rgba(0, 234, 255, 0.1);
     background-color: #020204;
@@ -459,24 +462,17 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
     --vignette-alpha: 0;
     overflow: hidden;
     border-radius: 5px;
-}
-
-#game-container::after {
-    content: '';
-    position: absolute;
-    top: 0; left: 0; right: 0; bottom: 0;
-    /* Enhanced vignette */
-    box-shadow: inset 0 0 var(--vignette-blur) var(--vignette-spread) rgba(220, 0, 0, var(--vignette-alpha));
-    pointer-events: none;
-    transition: box-shadow 0.4s ease-out;
-    z-index: 10;
-    border-radius: inherit;
+    /* Scale to fit screen while maintaining aspect ratio */
+    max-width: 100vw;
+    max-height: 100vh;
+    transform: scale(var(--game-scale, 1));
+    transform-origin: center center;
 }
 
 #game-canvas {
     display: block;
-    width: 100%;
-    height: 100%;
+    width: 640px; /* Fixed width */
+    height: 480px; /* Fixed height */
 }
 
 #stats {
@@ -492,6 +488,8 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
     z-index: 20;
     border: 1px solid rgba(0, 234, 255, 0.3); /* Subtle border */
     box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
+    transform-origin: top left;
+    transform: scale(var(--game-scale, 1));
 }
 
 #stats p {
@@ -505,55 +503,6 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
     display: inline-block;
     text-align: right;
     margin-left: 5px;
-}
-
-.stats-button {
-    background: transparent;
-    border: none;
-    color: var(--accent-color);
-    cursor: pointer;
-    padding: 4px;
-    margin-left: 8px;
-    border-radius: 4px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    transition: all 0.2s ease;
-}
-
-.stats-button:hover {
-    background-color: rgba(255, 255, 0, 0.15);
-    transform: scale(1.1);
-}
-
-/* Fullscreen mode styles */
-#game-container.fullscreen {
-    position: fixed;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    width: 640px !important;
-    height: 480px !important;
-    max-width: none !important;
-    max-height: none !important;
-    z-index: 1000;
-    background-color: black;
-}
-
-/* Create a backdrop when in fullscreen */
-.fullscreen-backdrop {
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    background-color: rgba(0, 0, 0, 0.9);
-    z-index: 999;
-    display: none;
-}
-
-.fullscreen-backdrop.active {
-    display: block;
 }
 
 /* --- Replay Controls --- */
@@ -573,7 +522,8 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
     position: absolute;
     bottom: 15px;
     left: 50%;
-    transform: translateX(-50%);
+    transform: translateX(-50%) scale(var(--game-scale, 1));
+    transform-origin: center bottom;
     background-color: rgba(10, 10, 15, 0.85);
     padding: 10px 20px;
     border-radius: 8px;
@@ -617,10 +567,9 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
 /* --- Responsive Adjustments --- */
 @media (max-width: 768px) {
     #game-container {
-        width: 100%; /* Allow container to be responsive only when screen is too small */
-        height: 75vh; /* Maintain aspect ratio approximately */
-        max-width: 640px;
-        max-height: 480px;
+        width: 640px; /* Keep fixed width */
+        height: 480px; /* Keep fixed height */
+        /* Scale will be handled by JavaScript */
     }
     .overlay-content {
         padding: 1.5em;

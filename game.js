@@ -635,16 +635,25 @@ function onWindowResize() {
     const container = UI.uiElements.gameContainer;
     if (!container || !state.renderer || !state.camera) return;
 
-    // Set fixed size if game is running
-    const width = state.gameRunning ? 640 : container.clientWidth;
-    const height = state.gameRunning ? 480 : container.clientHeight;
+    // Calculate scaling factor to fit screen while maintaining aspect ratio
+    const baseWidth = 640;
+    const baseHeight = 480;
+    const windowWidth = window.innerWidth;
+    const windowHeight = window.innerHeight;
+    
+    // Calculate scale factor to fit either width or height
+    const scaleX = windowWidth / baseWidth;
+    const scaleY = windowHeight / baseHeight;
+    const scale = Math.min(scaleX, scaleY) * 0.95; // 95% of max scale to ensure margins
+    
+    // Set the scale as a CSS variable
+    document.documentElement.style.setProperty('--game-scale', scale);
 
-    if (!width || !height) return; // Avoid resizing if dimensions are invalid
+    // Keep renderer size at base resolution
+    state.renderer.setSize(baseWidth, baseHeight);
 
-    state.renderer.setSize(width, height);
-
-    // Update Orthographic Camera parameters
-    const aspect = width / height;
+    // Update camera for base resolution
+    const aspect = baseWidth / baseHeight;
     const frustumSize = 12; // Keep consistent frustum size
     state.camera.left = frustumSize * aspect / -2;
     state.camera.right = frustumSize * aspect / 2;
@@ -657,7 +666,7 @@ function onWindowResize() {
 
     // Update original camera pos used for shake reset
     originalCameraPos.set(state.camera.position.x, state.camera.position.y, state.camera.position.z);
-    console.log("Window resized, camera updated to:", width, "x", height);
+    console.log("Window resized, maintaining base resolution:", baseWidth, "x", baseHeight, "with scale:", scale);
 }
 
 function resetObjectPositions() {
