@@ -575,18 +575,15 @@ function readAndApplySettings() {
 
 // --- Collision Handling ---
 function checkCollisions() {
-    // Collision checks are skipped if state.replayMode is true inside the functions
-    // checkBulletCollisions and checkBossCollision
-
-    // Check Bullet -> Player Collisions
+    // Check Bullet -> Player Collisions (including other players in multiplayer)
     const bulletDamage = BULLET.checkBulletCollisions(); // Returns damage amount or 0
+    
     if (bulletDamage > 0) {
         applyDamage(bulletDamage, 'bullet');
-        // No immediate return needed, let the game loop check health
     }
 
     // Check Boss -> Player Collisions (only if player still alive)
-    if (state.playerHealth > 0) {
+    if (state.playerHealth > 0 && !state.multiplayerSpectator) {
         PLAYER.checkBossCollision(state.player, state.boss); // Handles damage internally via applyDamage
     }
 }
@@ -597,7 +594,7 @@ export function applyDamage(amount, source) {
     if (state.replayMode || !state.player || state.playerHealth <= 0 || state.multiplayerSpectator) return;
 
     state.playerHealth -= amount;
-    state.playerHealth = Math.max(0, state.playerHealth); // Clamp health at 0
+    state.playerHealth = Math.max(0, Math.round(state.playerHealth)); // Round and clamp health at 0
 
     // In multiplayer, update presence
     if (state.multiplayerMode && mpState.isConnected) {
@@ -614,8 +611,10 @@ export function applyDamage(amount, source) {
     const shakeIntensity = (source === 'boss') ? CONFIG.CAMERA_SHAKE_BOSS_INTENSITY : CONFIG.CAMERA_SHAKE_BULLET_INTENSITY;
     const shakeDuration = (source === 'boss') ? CONFIG.CAMERA_SHAKE_BOSS_DURATION : CONFIG.CAMERA_SHAKE_BULLET_DURATION;
     UTILS.shakeCamera(shakeIntensity, shakeDuration);
-
-    // Game over check is now handled reliably in the main game loop
+    
+    // Update UI immediately
+    UI.updateGameStatsUI();
+    UI.updateHealthVisuals();
 }
 
 // --- Replay Function ---

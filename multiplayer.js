@@ -126,28 +126,43 @@ function handlePresenceUpdateRequest(updateRequest, fromClientId) {
     if (updateRequest.type === 'damage' && state.gameRunning && !state.replayMode) {
         // Apply damage to local player
         const clientPresence = mpState.room.presence[mpState.room.clientId];
-        if (clientPresence) {
+        if (clientPresence && !state.multiplayerSpectator) {
             // Get current health
             const currentHealth = state.playerHealth;
-            const newHealth = Math.max(0, currentHealth - updateRequest.amount);
+            const damageAmount = updateRequest.amount || 0;
             
-            // Update local state
-            state.playerHealth = newHealth;
-            
-            // Update presence for other players
-            mpState.room.updatePresence({
-                health: newHealth,
-                dead: newHealth <= 0
-            });
-            
-            // Handle player hit visuals
-            import('./player.js').then(PLAYER => {
-                PLAYER.handlePlayerHit();
-            });
-            
-            // If player died, handle game over
-            if (newHealth <= 0 && state.gameRunning) {
-                handlePlayerDeath();
+            if (damageAmount > 0) {
+                const newHealth = Math.max(0, currentHealth - damageAmount);
+                
+                // Update local state
+                state.playerHealth = newHealth;
+                
+                // Update presence for other players
+                mpState.room.updatePresence({
+                    health: newHealth,
+                    dead: newHealth <= 0
+                });
+                
+                // Handle player hit visuals
+                import('./player.js').then(PLAYER => {
+                    PLAYER.handlePlayerHit();
+                });
+                
+                // Apply camera shake
+                import('./utils.js').then(UTILS => {
+                    UTILS.shakeCamera(0.1, 120);
+                });
+                
+                // Update UI
+                import('./ui.js').then(UI => {
+                    UI.updateGameStatsUI();
+                    UI.updateHealthVisuals();
+                });
+                
+                // If player died, handle game over
+                if (newHealth <= 0 && state.gameRunning) {
+                    handlePlayerDeath();
+                }
             }
             
             // Acknowledge the damage (optional but helpful for debugging)
@@ -155,8 +170,8 @@ function handlePresenceUpdateRequest(updateRequest, fromClientId) {
                 type: "gameEvent",
                 event: "damageReceived",
                 fromClientId: fromClientId,
-                amount: updateRequest.amount,
-                newHealth: newHealth
+                amount: damageAmount,
+                newHealth: state.playerHealth
             });
         }
     }
@@ -791,10 +806,12 @@ function handleGameEvent(data) {
 export function requestDamageToPlayer(clientId, amount) {
     if (!mpState.isConnected || !state.gameRunning) return;
     
-    console.log(`Requesting damage of ${amount} to player ${clientId}`);
-    
-    mpState.room.requestPresenceUpdate(clientId, {
-        type: 'damage',
-        amount: amount
-    });
+    if (clientId && amount > 0) {
+        console.log(`Requesting damage of ${amount} to player ${clientId}`);
+        
+        mpState.room.requestPresenceUpdate(clientId, {
+            type: 'damage',
+            amount: amount
+        });
+    }
 }
