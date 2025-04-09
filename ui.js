@@ -126,6 +126,30 @@ export function setupUIEventListeners() {
     hideReplayControls(); // Ensure replay controls are hidden initially
 }
 
+export function handleMouseMove(event) {
+    if (state.replayMode) return;
+    if (state.settings.controlScheme === 'mouse' && state.gameRunning && state.camera && state.player) {
+        const rect = uiElements.gameContainer.getBoundingClientRect();
+        
+        // Calculate mouse position relative to fixed 640x480 size
+        state.mousePosition.x = ((event.clientX - rect.left) / 640) * 2 - 1;
+        state.mousePosition.y = -((event.clientY - rect.top) / 480) * 2 + 1;
+
+        const targetPosNDC = new THREE.Vector3(state.mousePosition.x, state.mousePosition.y, 0.5);
+        targetPosNDC.unproject(state.camera);
+
+        const playerRadius = CONFIG.PLAYER_RADIUS;
+        const minX = state.camera.left + playerRadius;
+        const maxX = state.camera.right - playerRadius;
+        const minY = state.camera.bottom + playerRadius;
+        const maxY = state.camera.top - playerRadius;
+
+        state.mouseTargetWorldPosition.x = Math.max(minX, Math.min(maxX, targetPosNDC.x));
+        state.mouseTargetWorldPosition.y = Math.max(minY, Math.min(maxY, targetPosNDC.y));
+        state.mouseTargetWorldPosition.z = state.player.position.z;
+    }
+}
+
 // --- Event Handlers ---
 
 function handleAudioUpload(event) {

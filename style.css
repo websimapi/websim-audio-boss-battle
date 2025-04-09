@@ -18,6 +18,7 @@
 
 body {
     margin: 0;
+    padding: 20px;
     font-family: var(--font-secondary);
     background-color: var(--background-dark);
     color: var(--text-light);
@@ -25,7 +26,7 @@ body {
     justify-content: center;
     align-items: center;
     min-height: 100vh;
-    overflow: hidden; /* Prevent scrollbars */
+    overflow: hidden;
     background: linear-gradient(135deg, var(--background-dark) 0%, #101018 100%);
 }
 
@@ -34,17 +35,18 @@ body {
     display: flex;
     justify-content: center;
     align-items: center;
-    position: fixed; /* Use fixed to cover the whole screen */
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    background-color: rgba(10, 10, 15, 0.9); /* Slightly transparent dark bg */
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 640px;
+    height: 480px;
+    background-color: rgba(10, 10, 15, 0.9);
     backdrop-filter: blur(5px);
     -webkit-backdrop-filter: blur(5px);
-    z-index: 100; /* Ensure it's on top */
+    z-index: 100;
     padding: 1em;
-    overflow-y: auto; /* Allow scrolling if content overflows */
+    overflow-y: auto;
 }
 
 .overlay-content {
@@ -52,9 +54,9 @@ body {
     border: 1px solid var(--background-light);
     border-radius: 15px;
     padding: 2em 2.5em;
-    max-width: 650px; /* Max width for the content box */
-    width: 90%; /* Responsive width */
-    box-shadow: 0 10px 30px rgba(0, 234, 255, 0.15), 0 0 15px rgba(255, 0, 255, 0.1); /* Neon glow effect */
+    max-width: 650px; 
+    width: 90%; 
+    box-shadow: 0 10px 30px rgba(0, 234, 255, 0.15), 0 0 15px rgba(255, 0, 255, 0.1); 
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -70,7 +72,7 @@ body {
 .game-title {
     font-family: var(--font-primary);
     font-weight: 700;
-    font-size: 2.5rem; /* Larger title */
+    font-size: 2.5rem; 
     margin-bottom: 0.5em;
     color: var(--primary-color);
     text-shadow: 0 0 5px var(--primary-color), 0 0 10px var(--primary-color);
@@ -89,21 +91,21 @@ body {
     align-items: center;
     justify-content: center;
     margin-bottom: 2em;
-    flex-wrap: wrap; /* Allow wrapping on smaller screens */
+    flex-wrap: wrap; 
 }
 
 /* --- Button Styles --- */
 .button {
-    padding: 12px 25px; /* Slightly larger padding */
-    border: 1px solid transparent; /* Base border */
+    padding: 12px 25px; 
+    border: 1px solid transparent; 
     border-radius: 8px;
     cursor: pointer;
     font-size: 1rem;
     font-weight: bold;
     transition: all 0.3s ease;
-    display: inline-flex; /* Align icon and text */
+    display: inline-flex; 
     align-items: center;
-    gap: 8px; /* Space between icon and text */
+    gap: 8px; 
     text-transform: uppercase;
     letter-spacing: 0.5px;
 }
@@ -128,7 +130,7 @@ body {
 }
 
 .button.secondary-action:hover:not(:disabled) {
-    background-color: rgba(68, 255, 136, 0.1); /* Light success background */
+    background-color: rgba(68, 255, 136, 0.1); 
     transform: translateY(-1px);
     box-shadow: 0 2px 8px rgba(68, 255, 136, 0.2);
 }
@@ -172,8 +174,8 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
 
 /* --- Loading Indicator --- */
 #loading-message {
-    margin-top: 0; /* Reset margin */
-    display: inline-flex; /* Use inline-flex */
+    margin-top: 0; 
+    display: inline-flex; 
     align-items: center;
     gap: 8px;
     color: var(--text-medium);
@@ -199,8 +201,8 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
     padding: 1.5em 2em;
     border: 1px solid var(--background-light);
     border-radius: 10px;
-    background-color: rgba(10, 10, 15, 0.5); /* Slightly darker than overlay content bg */
-    width: 100%; /* Take full width */
+    background-color: rgba(10, 10, 15, 0.5); 
+    width: 100%; 
     display: flex;
     flex-direction: column;
     gap: 1.5em;
@@ -219,17 +221,17 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
 
 .settings-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); /* Responsive grid */
-    gap: 1.2em 2em; /* Row and column gap */
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); 
+    gap: 1.2em 2em; 
 }
 
 .setting-row {
-    display: contents; /* Allow direct grid placement of children */
+    display: contents; 
 }
 
 /* Align label, input, value within grid columns */
 .settings-grid > .setting-row > label,
-.settings-grid > .setting-row > div, /* For radio buttons */
+.settings-grid > .setting-row > div, 
 .settings-grid > .setting-row > input[type="range"],
 .settings-grid > .setting-row > span {
     display: flex;
@@ -244,31 +246,31 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
 }
 
 .settings-grid > .setting-row > input[type="range"] {
-    flex-grow: 1; /* Allow slider to take space */
-    margin: 0 0.5em; /* Add some horizontal margin */
+    flex-grow: 1; 
+    margin: 0 0.5em; 
 }
 
 .settings-grid > .setting-row > span {
-    min-width: 40px; /* Ensure space for value */
+    min-width: 40px; 
     justify-self: end;
     text-align: right;
     font-weight: bold;
     color: var(--accent-color);
     font-size: 0.95rem;
-    font-family: var(--font-primary); /* Use tech font for values */
+    font-family: var(--font-primary); 
 }
 
 /* Specific alignment for radio buttons */
 .setting-row > label[for="control-scheme"] {
-    grid-column: 1 / 2; /* Force label to first column */
+    grid-column: 1 / 2; 
     justify-self: start;
 }
 #control-scheme-select {
-    grid-column: 2 / 4; /* Span across input and value columns */
+    grid-column: 2 / 4; 
     display: flex;
     gap: 1.5em;
     color: var(--text-medium);
-    justify-self: start; /* Align radio buttons to the start of their area */
+    justify-self: start; 
 }
 
 #control-scheme-select label {
@@ -289,27 +291,27 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
 .setting-row input[type="range"] {
     flex-grow: 1;
     cursor: pointer;
-    accent-color: var(--secondary-color); /* Use magenta for slider track */
-    height: 8px; /* Thicker track */
-    background: linear-gradient(to right, var(--background-light), var(--background-light) 50%, var(--background-light) 50%); /* Simple background */
+    accent-color: var(--secondary-color); 
+    height: 8px; 
+    background: linear-gradient(to right, var(--background-light), var(--background-light) 50%, var(--background-light) 50%); 
     border-radius: 4px;
     outline: none;
     -webkit-appearance: none;
     appearance: none;
-    transition: background 0.3s ease; /* Smooth background transition on hover */
+    transition: background 0.3s ease; 
 }
 .setting-row input[type="range"]:hover {
     background: linear-gradient(to right, var(--secondary-color), var(--primary-color));
 }
 
 .setting-row input[type="range"]::-webkit-slider-thumb {
-    -webkit-appearance: none; /* Override default */
+    -webkit-appearance: none; 
     appearance: none;
-    width: 18px; /* Larger thumb */
+    width: 18px; 
     height: 18px;
     background: var(--primary-color);
     border-radius: 50%;
-    border: 2px solid var(--background-medium); /* Border matching background */
+    border: 2px solid var(--background-medium); 
     cursor: pointer;
     transition: background 0.2s ease, transform 0.2s ease;
     box-shadow: 0 0 5px rgba(0, 234, 255, 0.5);
@@ -339,7 +341,7 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
 #pattern-selection {
     margin-top: 1.5em;
     padding-top: 1.5em;
-    border-top: 1px solid var(--background-light); /* Separator */
+    border-top: 1px solid var(--background-light); 
     width: 100%;
 }
 
@@ -353,14 +355,14 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
 
 #pattern-list {
     list-style: none;
-    padding: 0.8em; /* More padding inside list */
+    padding: 0.8em; 
     margin: 0;
-    max-height: 180px; /* Allow more height */
+    max-height: 180px; 
     overflow-y: auto;
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); /* Wider columns */
-    gap: 0.8em; /* More gap */
-    background-color: rgba(10, 10, 15, 0.6); /* Darker inner background */
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); 
+    gap: 0.8em; 
+    background-color: rgba(10, 10, 15, 0.6); 
     border-radius: 6px;
     border: 1px solid var(--background-light);
 }
@@ -368,11 +370,11 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
 #pattern-list li {
     display: flex;
     align-items: center;
-    padding: 0.6em 0.8em; /* More padding in list items */
+    padding: 0.6em 0.8em; 
     background-color: var(--background-medium);
     border-radius: 5px;
     cursor: default;
-    border: 1px solid transparent; /* Add border for hover effect */
+    border: 1px solid transparent; 
     transition: background-color 0.2s ease, border-color 0.2s ease;
 }
 #pattern-list li:hover {
@@ -381,10 +383,10 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
 }
 
 #pattern-list input[type="checkbox"] {
-    margin-right: 0.8em; /* More space */
+    margin-right: 0.8em; 
     cursor: pointer;
     accent-color: var(--primary-color);
-    transform: scale(1.2); /* Larger checkbox */
+    transform: scale(1.2); 
 }
 
 #pattern-list label {
@@ -396,7 +398,7 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
     transition: color 0.2s ease;
 }
 #pattern-list li:hover label {
-    color: var(--text-light); /* Lighten label text on hover */
+    color: var(--text-light); 
 }
 
 .pattern-note {
@@ -408,8 +410,8 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
 }
 
 /* Style for invalid pattern selection note */
-.pattern-note[style*="color: rgb(255, 102, 102)"] { /* Target the specific inline style */
-    color: var(--danger-color) !important; /* Use variable and !important */
+.pattern-note[style*="color: rgb(255, 102, 102)"] { 
+    color: var(--danger-color) !important; 
     font-weight: bold !important;
     text-shadow: 0 0 5px var(--danger-color);
 }
@@ -438,11 +440,11 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
 /* --- Game Container & Stats --- */
 #game-container {
     position: relative;
-    width: 95vw;
-    height: 95vh;
-    max-width: 1200px; /* Larger max width */
-    max-height: 900px; /* Larger max height */
-    border: 2px solid var(--primary-color); /* Neon border */
+    width: 640px !important;
+    height: 480px !important;
+    max-width: 640px !important;
+    max-height: 480px !important;
+    border: 2px solid var(--primary-color);
     box-shadow: 0 0 15px rgba(0, 234, 255, 0.3), inset 0 0 10px rgba(0, 234, 255, 0.1);
     background-color: #020204;
     transition: background-color 0.2s ease-out;
@@ -450,14 +452,14 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
     --vignette-spread: 0px;
     --vignette-alpha: 0;
     overflow: hidden;
-    border-radius: 5px; /* Slight rounding */
+    border-radius: 5px;
+    margin: 0 auto;
 }
 
 #game-container::after {
     content: '';
     position: absolute;
     top: 0; left: 0; right: 0; bottom: 0;
-    /* Enhanced vignette */
     box-shadow: inset 0 0 var(--vignette-blur) var(--vignette-spread) rgba(220, 0, 0, var(--vignette-alpha));
     pointer-events: none;
     transition: box-shadow 0.4s ease-out;
@@ -467,33 +469,33 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
 
 #game-canvas {
     display: block;
-    width: 100%;
-    height: 100%;
+    width: 640px !important;
+    height: 480px !important;
 }
 
 #stats {
     position: absolute;
-    top: 15px; /* More space from top */
-    left: 15px; /* More space from left */
-    background-color: rgba(10, 10, 15, 0.75); /* Darker, more opaque background */
-    padding: 8px 15px; /* More padding */
+    top: 15px; 
+    left: 15px; 
+    background-color: rgba(10, 10, 15, 0.75); 
+    padding: 8px 15px; 
     border-radius: 6px;
     color: #fff;
-    font-size: 0.95rem; /* Slightly larger font */
+    font-size: 0.95rem; 
     font-family: var(--font-secondary);
     z-index: 20;
-    border: 1px solid rgba(0, 234, 255, 0.3); /* Subtle border */
+    border: 1px solid rgba(0, 234, 255, 0.3); 
     box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
 }
 
 #stats p {
-    margin: 4px 0; /* More spacing between stats */
+    margin: 4px 0; 
 }
 #stats span {
     font-weight: bold;
-    color: var(--accent-color); /* Highlight values */
-    font-family: var(--font-primary); /* Use tech font */
-    min-width: 50px; /* Ensure alignment */
+    color: var(--accent-color); 
+    font-family: var(--font-primary); 
+    min-width: 50px; 
     display: inline-block;
     text-align: right;
     margin-left: 5px;
@@ -574,26 +576,26 @@ label[for="audio-upload"].button[style*="opacity: 0.6"] svg {
         gap: 1em;
     }
     .settings-grid {
-        grid-template-columns: 1fr; /* Stack settings vertically */
+        grid-template-columns: 1fr; 
         gap: 1em;
     }
     .settings-grid > .setting-row > label,
     .settings-grid > .setting-row > div,
     .settings-grid > .setting-row > input[type="range"],
     .settings-grid > .setting-row > span {
-        grid-column: auto / auto !important; /* Reset grid column spans */
-        justify-self: stretch; /* Stretch items */
-        text-align: center; /* Center text */
+        grid-column: auto / auto !important; 
+        justify-self: stretch; 
+        text-align: center; 
     }
      .settings-grid > .setting-row > label {
-         text-align: left; /* Keep labels left-aligned */
+         text-align: left; 
          margin-bottom: 0.3em;
      }
     #control-scheme-select {
-        justify-content: center; /* Center radio buttons */
+        justify-content: center; 
     }
     #pattern-list {
-        grid-template-columns: 1fr; /* Stack patterns vertically */
+        grid-template-columns: 1fr; 
     }
     #stats {
         font-size: 0.85rem;
