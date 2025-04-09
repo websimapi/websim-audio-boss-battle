@@ -629,6 +629,25 @@ export function applyDamage(amount, source) {
     // Game over check is now handled reliably in the main game loop
 }
 
+// --- Replay Function ---
+export function startReplay() {
+    console.log("Starting replay...");
+    
+    // Check if there's replay data
+    if (!state.replayData || state.replayData.length < 2) {
+        console.error("No replay data available to replay.");
+        UI.showOverlay("No replay data available. Play a game first.", false);
+        return;
+    }
+    
+    // Set replay mode to true before starting the game
+    state.replayMode = true;
+    state.replayIndex = 0; // Start from the beginning of replay data
+    
+    // Start the game in replay mode
+    startGame();
+}
+
 // --- Event Handlers ---
 function handleKeyDown(event) {
     // Ignore keyboard input during replay
