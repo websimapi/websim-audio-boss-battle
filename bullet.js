@@ -98,10 +98,17 @@ const bulletFragmentShader = `
 // --- Bullet Spawning ---
 export function spawnBullet(spawnConfig) {
     const { boss, player, scene, difficultyFactor, settings } = state;
-    const { overallIntensity: intensity, bass, lowMid, highMid, treble, average } = state.audioData; // Use state audio data
+    
+    // Check if audioData exists before destructuring it
+    if (!state.audioData) {
+        console.warn("Cannot spawn bullet: Audio data not available.");
+        return;
+    }
+    
+    const { overallIntensity: intensity, bass, lowMid, highMid, treble, average } = state.audioData;
 
-    if (!boss || !boss.geometry.boundingSphere) {
-         console.warn("Cannot spawn bullet: Boss or its geometry not ready.");
+    if (!boss || !boss.geometry || !boss.geometry.boundingSphere) {
+        console.warn("Cannot spawn bullet: Boss or its geometry not ready.");
         return;
     }
 
@@ -277,7 +284,11 @@ export function createSyncedBullet(config) {
 // --- Bullet Updating and Pattern Logic ---
 export function updateBullets(deltaTime, elapsedTime) {
     const { renderer, camera, scene, bullets, settings, audioData, difficultyFactor } = state;
-    if (!audioData) return;
+    
+    // Add proper checks before proceeding
+    if (!audioData || !scene || !bullets) {
+        return;
+    }
 
     const intensity = audioData.overallIntensity;
     const bass = audioData.bass;
@@ -439,7 +450,12 @@ export function updateBullets(deltaTime, elapsedTime) {
 // --- Pattern Execution Logic ---
 function executeBulletPattern(patternName, elapsedTime) {
     const { boss, renderer, camera, settings, difficultyFactor, audioData } = state;
-    if (!boss || !audioData) return;
+    
+    // Add checks for all required objects
+    if (!boss || !audioData || !renderer || !camera || !settings) {
+        console.warn("Cannot execute bullet pattern: Required game objects not ready.");
+        return;
+    }
 
     const intensity = audioData.overallIntensity;
     const bass = audioData.bass;
