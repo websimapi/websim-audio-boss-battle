@@ -42,6 +42,7 @@ export function cacheUIElements() {
         // Replay Elements
         replayControlsContainer: document.getElementById('replay-controls'), 
         exitReplayButton: document.getElementById('exit-replay-button'),     
+        fullscreenButton: document.getElementById('fullscreen-button'),
     };
     // Add a check to ensure essential elements were found
     if (!uiElements.canvas || !uiElements.overlay || !uiElements.gameContainer || !uiElements.replayButton) {
@@ -103,6 +104,8 @@ export function setupUIEventListeners() {
         // showOverlay is called by stopGame, which should handle showing the regular overlay
     });
 
+    // Fullscreen Button
+    uiElements.fullscreenButton?.addEventListener('click', toggleFullscreen);
 
     // Control Scheme Selection
     uiElements.controlSchemeRadios?.forEach(radio => {
@@ -125,6 +128,22 @@ export function setupUIEventListeners() {
     validatePatternSelection(); // Ensure button state is correct initially
     hideReplayControls(); // Ensure replay controls are hidden initially
 }
+
+document.addEventListener('fullscreenchange', () => {
+    const gameContainer = uiElements.gameContainer;
+    const backdrop = document.querySelector('.fullscreen-backdrop');
+    
+    if (!document.fullscreenElement && gameContainer?.classList.contains('fullscreen')) {
+        // User exited fullscreen using browser controls
+        gameContainer.classList.remove('fullscreen');
+        if (backdrop) backdrop.classList.remove('active');
+        
+        // Update button icon
+        if (uiElements.fullscreenButton) {
+            uiElements.fullscreenButton.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M20 3H4C3.44772 3 3 3.44772 3 4V20C3 20.5523 3.44772 21 4 21H20C20.5523 21 21 20.5523 21 20V4C21 3.44772 20.5523 3 20 3ZM19 19H5V5H19V19ZM8 17H10V14H13V12H10V9H8V12H5V14H8V17Z"></path></svg>';
+        }
+    }
+});
 
 // --- Event Handlers ---
 
@@ -254,6 +273,42 @@ function handlePatternSelectionChange(event) {
         const isEnabled = event.target.checked;
         setPatternEnabled(patternName, isEnabled);
         validatePatternSelection(); // Re-validate after change
+    }
+}
+
+function toggleFullscreen() {
+    const gameContainer = uiElements.gameContainer;
+    if (!gameContainer) return;
+
+    let backdrop = document.querySelector('.fullscreen-backdrop');
+    if (!backdrop) {
+        backdrop = document.createElement('div');
+        backdrop.className = 'fullscreen-backdrop';
+        document.body.appendChild(backdrop);
+    }
+
+    if (gameContainer.classList.contains('fullscreen')) {
+        // Exit fullscreen
+        gameContainer.classList.remove('fullscreen');
+        backdrop.classList.remove('active');
+        if (document.fullscreenElement) {
+            document.exitFullscreen().catch(err => console.error(err));
+        }
+    } else {
+        // Enter fullscreen
+        gameContainer.classList.add('fullscreen');
+        backdrop.classList.add('active');
+        if (gameContainer.requestFullscreen) {
+            gameContainer.requestFullscreen().catch(err => console.error(err));
+        }
+    }
+
+    // Update button icon
+    if (uiElements.fullscreenButton) {
+        const isFullscreen = gameContainer.classList.contains('fullscreen');
+        uiElements.fullscreenButton.innerHTML = isFullscreen ? 
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M18 7H22V9H16V3H18V7ZM8 9H2V7H6V3H8V9ZM18 17V21H16V15H22V17H18ZM8 15V21H6V17H2V15H8Z"></path></svg>' :
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M20 3H4C3.44772 3 3 3.44772 3 4V20C3 20.5523 3.44772 21 4 21H20C20.5523 21 21 20.5523 21 20V4C21 3.44772 20.5523 3 20 3ZM19 19H5V5H19V19ZM8 17H10V14H13V12H10V9H8V12H5V14H8V17Z"></path></svg>';
     }
 }
 
