@@ -699,16 +699,37 @@ export function updateMultiplayerDisplay(presence) {
     if (!mpDisplay || !playersList || !playerCount) return;
     
     // Update player count
-    const activePlayers = Object.values(presence).filter(p => !p.isSpectator).length;
-    const spectators = Object.values(presence).filter(p => p.isSpectator).length;
+    const activePlayers = Object.values(presence).filter(p => !p.isSpectator && !p.dead).length;
+    const spectators = Object.values(presence).filter(p => p.isSpectator || p.dead).length;
+    
     playerCount.textContent = `Players: ${activePlayers}${spectators > 0 ? ` (${spectators} spectators)` : ''}`;
     
     // Clear and rebuild players list
     playersList.innerHTML = '';
     
-    Object.entries(mpState.room.peers).forEach(([clientId, peerInfo]) => {
+    // Sort players: alive first, then spectators, then dead
+    const sortedPlayers = Object.entries(mpState.room.peers)
+        .sort(([idA, _a], [idB, _b]) => {
+            const playerA = presence[idA] || {};
+            const playerB = presence[idB] || {};
+            
+            // Alive players first
+            if (!playerA.dead && !playerA.isSpectator && (playerB.dead || playerB.isSpectator)) return -1;
+            if (!playerB.dead && !playerB.isSpectator && (playerA.dead || playerA.isSpectator)) return 1;
+            
+            // Then spectators
+            if (playerA.isSpectator && playerB.dead) return -1;
+            if (playerB.isSpectator && playerA.dead) return 1;
+            
+            return 0;
+        });
+    
+    sortedPlayers.forEach(([clientId, peerInfo]) => {
         const playerData = presence[clientId] || {};
-        if (playerData.isSpectator) return; // Skip spectators in the gameplay UI
+        const isHost = playerData.isHost || false;
+        const isSelf = clientId === mpState.room.clientId;
+        const isDead = playerData.dead || false;
+        const isSpectator = playerData.isSpectator || false;
         
         const playerItem = document.createElement('li');
         playerItem.className = 'mp-player-item';
@@ -730,8 +751,6 @@ export function updateMultiplayerDisplay(presence) {
         
         const nameSpan = document.createElement('span');
         nameSpan.className = 'mp-player-name';
-        const isHost = playerData.isHost || false;
-        const isSelf = clientId === mpState.room.clientId;
         nameSpan.textContent = `${peerInfo.username || 'Player'}${isSelf ? ' (You)' : ''}${isHost ? ' [Host]' : ''}`;
         
         // Health bar
@@ -744,13 +763,20 @@ export function updateMultiplayerDisplay(presence) {
         healthBar.style.width = `${healthPercent}%`;
         
         // If player is dead, show dead status
-        if (playerData.dead) {
+        if (isDead) {
             healthBar.style.backgroundColor = 'var(--danger-color)';
             
             const deadSpan = document.createElement('span');
             deadSpan.className = 'mp-spectator';
             deadSpan.textContent = '(Dead)';
             infoDiv.appendChild(deadSpan);
+        } else if (isSpectator) {
+            healthBar.style.backgroundColor = 'var(--text-medium)';
+            
+            const spectatorSpan = document.createElement('span');
+            spectatorSpan.className = 'mp-spectator';
+            spectatorSpan.textContent = '(Spectator)';
+            infoDiv.appendChild(spectatorSpan);
         }
         
         healthDiv.appendChild(healthBar);

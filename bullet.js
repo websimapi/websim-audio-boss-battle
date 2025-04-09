@@ -154,8 +154,25 @@ export function spawnBullet(spawnConfig) {
 
     // --- Calculate Direction ---
     let direction;
-    if (spawnConfig.targetPlayer && player) {
-        direction = new THREE.Vector3().subVectors(player.position, bullet.position);
+    
+    // Determine target for multiplayer
+    let targetPlayer = player;
+    if (state.multiplayerMode && !state.multiplayerSpectator) {
+        // Import mpState functions for targeting
+        import('./multiplayer.js').then(MP => {
+            // Get target player based on targeting strategy
+            if (spawnConfig.targetPlayer) {
+                if (Math.random() > 0.7) { // 30% chance to use random targeting
+                    targetPlayer = MP.getRandomTargetPlayer();
+                } else { // 70% chance to use round-robin targeting
+                    targetPlayer = MP.getNextTargetPlayer();
+                }
+            }
+        });
+    }
+    
+    if (spawnConfig.targetPlayer && targetPlayer) {
+        direction = new THREE.Vector3().subVectors(targetPlayer.position, bullet.position);
         if (direction.lengthSq() > 0.001) { // Avoid normalizing zero vector
             direction.normalize();
             // Apply inaccuracy based on audio, difficulty, and randomness
@@ -577,6 +594,7 @@ export function checkBulletCollisions() {
 
     const playerRadius = state.settings.PLAYER_RADIUS ?? 0.15; // Use configured radius
     const playerCenter = player.position;
+    let totalDamage = 0;
 
     for (let i = bullets.length - 1; i >= 0; i--) {
         const bullet = bullets[i];
@@ -590,28 +608,79 @@ export function checkBulletCollisions() {
         if (distanceSq <= radiiSumSq) {
             // Collision detected!
             const damage = (bullet.userData && typeof bullet.userData.damage === 'number') ? bullet.userData.damage : 5; // Get damage
-            // applyDamage is handled in game.js to modify state
-            // hitDetected = true; // Not needed as we return damage immediately
+            totalDamage += damage;
 
             // Clean up the collided bullet
-             if (bullet.material.uniforms) {
-                 Object.values(bullet.material.uniforms).forEach(uniform => {
-                     if (uniform.value && typeof uniform.value.dispose === 'function') {
-                         uniform.value.dispose();
-                     }
-                 });
-             }
+            if (bullet.material.uniforms) {
+                Object.values(bullet.material.uniforms).forEach(uniform => {
+                    if (uniform.value && typeof uniform.value.dispose === 'function') {
+                        uniform.value.dispose();
+                    }
+                });
+            }
             if (bullet.parent) state.scene.remove(bullet);
             if (bullet.geometry) bullet.geometry.dispose();
             if (bullet.material) bullet.material.dispose();
             bullets.splice(i, 1); // Remove from state array
-
-             return damage; // Return damage amount for the first hit detected
         }
     }
-    return 0; // No collision detected this frame
+    
+    // Also check bullet collisions with other players in multiplayer
+    if (state.multiplayerMode) {
+        import('./multiplayer.js').then(MP => {
+            const otherPlayers = MP.mpState.otherPlayerMeshes;
+            
+            // Check each other player against bullets
+            Object.entries(otherPlayers).forEach(([clientId, playerInfo]) => {
+                if (!playerInfo || !playerInfo.mesh || playerInfo.dead) return;
+                
+                const otherPlayerRadius = 0.15;
+                const otherPlayerCenter = playerInfo.mesh.position;
+                
+                for (let i = bullets.length - 1; i >= 0; i--) {
+                    const bullet = bullets[i];
+                    if (!bullet) continue;
+                    
+                    const bulletRadius = (bullet.userData && typeof bullet.userData.radius === 'number') 
+                        ? bullet.userData.radius : 0.1;
+                    const bulletCenter = bullet.position;
+                    
+                    const distanceSq = otherPlayerCenter.distanceToSquared(bulletCenter);
+                    const radiiSumSq = Math.pow(otherPlayerRadius + bulletRadius, 2);
+                    
+                    if (distanceSq <= radiiSumSq) {
+                        // Collision detected with other player!
+                        const damage = (bullet.userData && typeof bullet.userData.damage === 'number') 
+                            ? bullet.userData.damage : 5;
+                        
+                        // Request presence update for the hit player
+                        MP.mpState.room.requestPresenceUpdate(clientId, {
+                            type: 'damage',
+                            amount: damage
+                        });
+                        
+                        // Clean up the collided bullet
+                        if (bullet.material.uniforms) {
+                            Object.values(bullet.material.uniforms).forEach(uniform => {
+                                if (uniform.value && typeof uniform.value.dispose === 'function') {
+                                    uniform.value.dispose();
+                                }
+                            });
+                        }
+                        if (bullet.parent) state.scene.remove(bullet);
+                        if (bullet.geometry) bullet.geometry.dispose();
+                        if (bullet.material) bullet.material.dispose();
+                        bullets.splice(i, 1); // Remove from state array
+                    }
+                }
+            });
+        });
+    }
+    
+    return totalDamage;
 }
 
+// --- Cleanup Bullets ---
 export function cleanupBullets() {
     state.bullets.forEach(bullet => {
         if (bullet.material?.uniforms) {

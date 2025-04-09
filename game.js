@@ -181,19 +181,25 @@ function gameLoop(timestamp) {
 
     // --- Multiplayer Updates ---
     if (state.multiplayerMode && !state.replayMode) {
-        updatePlayerPosition();
-        
-        // Don't handle collisions if spectator
-        if (state.multiplayerSpectator) {
-            // Ensure player is semi-transparent if spectator
-            if (state.player && state.player.material) {
-                state.player.material.transparent = true;
-                state.player.material.opacity = 0.4;
+        import('./multiplayer.js').then(MP => {
+            // Update other players meshes
+            MP.updateOtherPlayers();
+            
+            // Update player position
+            MP.updatePlayerPosition();
+            
+            // Don't handle collisions if spectator
+            if (state.multiplayerSpectator) {
+                // Ensure player is semi-transparent if spectator
+                if (state.player && state.player.material) {
+                    state.player.material.transparent = true;
+                    state.player.material.opacity = 0.4;
+                }
             }
-        }
-        
-        // Update multiplayer display
-        UI.updateMultiplayerDisplay(mpState.room.presence);
+            
+            // Update multiplayer display
+            UI.updateMultiplayerDisplay(MP.mpState.room.presence);
+        });
     }
 
     // --- Replay Data Handling ---
@@ -413,6 +419,7 @@ export function stopGame(reason = "Game Over") {
     console.log(`Stopping game: ${reason}`);
     const wasRunning = state.gameRunning;
     const wasReplay = state.replayMode; // Remember if it was a replay
+    const wasMultiplayer = state.multiplayerMode; // Remember if it was multiplayer
 
     if (!wasRunning && state.animationFrameId === null) {
         console.log("stopGame called but game already stopped.");
@@ -427,6 +434,13 @@ export function stopGame(reason = "Game Over") {
         cancelAnimationFrame(state.animationFrameId);
         state.animationFrameId = null;
         console.log("Animation frame cancelled.");
+    }
+
+    // Clean up multiplayer resources if this was a multiplayer game
+    if (wasMultiplayer) {
+        import('./multiplayer.js').then(MP => {
+            MP.cleanupMultiplayerResources();
+        });
     }
 
     // Pause and reset audio

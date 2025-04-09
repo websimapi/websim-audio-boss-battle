@@ -2,6 +2,8 @@
 import { state } from './game.js';
 import * as UI from './ui.js';
 import * as AUDIO from './audio.js';
+import * as THREE from 'three';
+import { PLAYER_RADIUS, PLAYER_COLOR_NORMAL } from './config.js';
 
 // Multiplayer State
 export const mpState = {
@@ -15,7 +17,9 @@ export const mpState = {
     audioBlob: null,          // Blob of the audio file
     playerData: {},           // Player data including avatars, health, etc.
     spectatorMode: false,     // Is current client a spectator?
-    gameSettings: {}          // Game settings for the multiplayer match
+    gameSettings: {},         // Game settings for the multiplayer match
+    otherPlayerMeshes: {},    // Store other player meshes for rendering
+    lastTargetUpdate: 0       // Time since last target player update (for bullet targeting)
 };
 
 // Initialize WebsimSocket
@@ -137,7 +141,9 @@ function handlePresenceUpdateRequest(updateRequest, fromClientId) {
             // Update presence for other players
             mpState.room.updatePresence({
                 health: newHealth,
-                dead: newHealth <= 0
+                dead: newHealth <= 0,
+                x: state.player ? state.player.position.x : 0,
+                y: state.player ? state.player.position.y : 0
             });
             
             // Handle player hit visuals
@@ -583,14 +589,186 @@ function becomeHost() {
 export function updatePlayerPosition() {
     if (!mpState.isConnected || !state.gameRunning || state.replayMode) return;
     
-    // Only update if player object exists
+    // Only update if player object exists and position has changed
     if (state.player) {
-        mpState.room.updatePresence({
-            x: state.player.position.x,
-            y: state.player.position.y,
-            health: state.playerHealth
-        });
+        // Check if position or health has changed before updating
+        const currentPresence = mpState.room.presence[mpState.room.clientId] || {};
+        const hasPositionChanged = 
+            !currentPresence.x || 
+            !currentPresence.y || 
+            Math.abs(currentPresence.x - state.player.position.x) > 0.01 ||
+            Math.abs(currentPresence.y - state.player.position.y) > 0.01;
+        
+        const hasHealthChanged = currentPresence.health !== state.playerHealth;
+        
+        if (hasPositionChanged || hasHealthChanged) {
+            mpState.room.updatePresence({
+                x: state.player.position.x,
+                y: state.player.position.y,
+                health: state.playerHealth,
+                dead: state.playerHealth <= 0
+            });
+        }
     }
+}
+
+// Create and update other player meshes
+export function updateOtherPlayers() {
+    if (!mpState.isConnected || !state.scene) return;
+    
+    const players = mpState.room.presence;
+    const clientIds = Object.keys(players);
+    
+    // Remove players that disconnected
+    Object.keys(mpState.otherPlayerMeshes).forEach(id => {
+        if (!clientIds.includes(id) || id === mpState.room.clientId) {
+            if (mpState.otherPlayerMeshes[id] && mpState.otherPlayerMeshes[id].mesh) {
+                state.scene.remove(mpState.otherPlayerMeshes[id].mesh);
+                if (mpState.otherPlayerMeshes[id].mesh.geometry) {
+                    mpState.otherPlayerMeshes[id].mesh.geometry.dispose();
+                }
+                if (mpState.otherPlayerMeshes[id].mesh.material) {
+                    mpState.otherPlayerMeshes[id].mesh.material.dispose();
+                }
+            }
+            delete mpState.otherPlayerMeshes[id];
+        }
+    });
+    
+    // Update or create meshes for other players
+    clientIds.forEach(id => {
+        if (id === mpState.room.clientId) return; // Skip self
+        
+        const playerData = players[id];
+        if (!playerData || !playerData.x || !playerData.y) return; // Skip if missing position data
+        
+        // Create mesh if it doesn't exist
+        if (!mpState.otherPlayerMeshes[id]) {
+            const playerGeometry = new THREE.CircleGeometry(PLAYER_RADIUS, 16);
+            const playerMaterial = new THREE.MeshBasicMaterial({
+                color: PLAYER_COLOR_NORMAL,
+                transparent: true,
+                opacity: 0.7
+            });
+            
+            const playerMesh = new THREE.Mesh(playerGeometry, playerMaterial);
+            playerMesh.position.set(playerData.x, playerData.y, 0);
+            state.scene.add(playerMesh);
+            
+            const username = mpState.room.peers[id]?.username || 'Player';
+            
+            mpState.otherPlayerMeshes[id] = {
+                mesh: playerMesh,
+                username: username,
+                health: playerData.health || 0,
+                dead: playerData.dead || false
+            };
+        }
+        
+        // Update position and health
+        const otherPlayer = mpState.otherPlayerMeshes[id];
+        if (otherPlayer && otherPlayer.mesh) {
+            // Update position with lerping for smoother movement
+            otherPlayer.mesh.position.lerp(
+                new THREE.Vector3(playerData.x, playerData.y, 0),
+                0.3 // Adjust lerp factor as needed
+            );
+            
+            // Update health and death state
+            otherPlayer.health = playerData.health || 0;
+            otherPlayer.dead = playerData.dead || false;
+            
+            // Update appearance based on health/dead status
+            if (otherPlayer.dead) {
+                otherPlayer.mesh.material.color.set(0xff0000); // Red for dead players
+                otherPlayer.mesh.material.opacity = 0.4;
+            } else {
+                // Color based on health percentage
+                const healthPercent = Math.max(0, Math.min(1, otherPlayer.health / state.maxHealth));
+                const color = new THREE.Color().setHSL(
+                    healthPercent * 0.3, // Hue (0.3 = green, 0 = red)
+                    0.8, // Saturation
+                    0.5  // Lightness
+                );
+                otherPlayer.mesh.material.color.copy(color);
+                otherPlayer.mesh.material.opacity = 0.7;
+            }
+        }
+    });
+}
+
+// Get a list of valid target players for bullets
+export function getValidTargetPlayers() {
+    if (!mpState.isConnected) return [state.player]; // Single player mode
+    
+    const players = [];
+    
+    // Add local player if alive
+    if (state.player && state.playerHealth > 0 && !state.multiplayerSpectator) {
+        players.push(state.player);
+    }
+    
+    // Add other players that are alive
+    Object.entries(mpState.otherPlayerMeshes).forEach(([id, playerInfo]) => {
+        if (playerInfo && playerInfo.mesh && !playerInfo.dead) {
+            players.push(playerInfo.mesh);
+        }
+    });
+    
+    return players;
+}
+
+// Get a random target player
+export function getRandomTargetPlayer() {
+    const players = getValidTargetPlayers();
+    
+    // If no valid targets, return self as fallback
+    if (players.length === 0) return state.player;
+    
+    // Pick a random player from the list
+    return players[Math.floor(Math.random() * players.length)];
+}
+
+// Get the next target player using round-robin approach
+export function getNextTargetPlayer() {
+    const players = getValidTargetPlayers();
+    
+    // If no valid targets, return self as fallback
+    if (players.length === 0) return state.player;
+    
+    // If just one player, return that player
+    if (players.length === 1) return players[0];
+    
+    // Check if it's time to update target (every 0.5-2 seconds)
+    const now = performance.now();
+    if (now - mpState.lastTargetUpdate > (500 + Math.random() * 1500)) {
+        mpState.lastTargetUpdate = now;
+        mpState.currentTargetIndex = (mpState.currentTargetIndex + 1) % players.length;
+    }
+    
+    // If currentTargetIndex is undefined, initialize it
+    if (typeof mpState.currentTargetIndex === 'undefined') {
+        mpState.currentTargetIndex = Math.floor(Math.random() * players.length);
+    }
+    
+    return players[mpState.currentTargetIndex];
+}
+
+// Clean up resources when leaving a game
+export function cleanupMultiplayerResources() {
+    // Clean up other player meshes
+    Object.keys(mpState.otherPlayerMeshes).forEach(id => {
+        if (mpState.otherPlayerMeshes[id] && mpState.otherPlayerMeshes[id].mesh) {
+            state.scene.remove(mpState.otherPlayerMeshes[id].mesh);
+            if (mpState.otherPlayerMeshes[id].mesh.geometry) {
+                mpState.otherPlayerMeshes[id].mesh.geometry.dispose();
+            }
+            if (mpState.otherPlayerMeshes[id].mesh.material) {
+                mpState.otherPlayerMeshes[id].mesh.material.dispose();
+            }
+        }
+    });
+    mpState.otherPlayerMeshes = {};
 }
 
 // Handle player death in multiplayer
