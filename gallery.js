@@ -1,6 +1,7 @@
 // --- Gallery Management ---
 import { state } from './game.js';
 import { getEnabledPatternNames } from './config.js';
+import { startReplayFromGallery } from './game.js';
 
 // Initialize WebsimSocket connection at module level
 const room = new WebsimSocket();
@@ -159,17 +160,62 @@ export function showGalleryOverlay() {
         closeButton.addEventListener('click', () => {
             hideGalleryOverlay();
             // Show the main overlay again after closing gallery
-            const { showOverlay } = require('./ui.js');
-            showOverlay("Upload an audio file, adjust settings, and press Start!");
+            document.getElementById('overlay').style.display = 'flex';
+            const overlayMessage = document.querySelector('#overlay .status-message');
+            if (overlayMessage) {
+                overlayMessage.textContent = "Upload an audio file, adjust settings, and press Start!";
+            }
         });
     }
 
     // Load and display top scores immediately
-    updateTopScores().catch(error => {
-        console.error("Error updating scores:", error);
-        const scoresList = document.getElementById('scores-list');
-        if (scoresList) {
-            scoresList.innerHTML = '<p class="error">Error loading scores. Please try again later.</p>';
+    updateTopScores();
+}
+
+export function hideGalleryOverlay() {
+    const gallery = document.getElementById('gallery-overlay-container');
+    if (gallery) {
+        gallery.remove();
+    }
+}
+
+export async function updateTopScores() {
+    const scoresList = document.getElementById('scores-list');
+    if (!scoresList) return;
+
+    try {
+        const topScores = await loadTopScores(state.settings, getEnabledPatternNames());
+        if (!topScores.length) {
+            scoresList.innerHTML = '<p class="no-scores">No scores yet for this configuration!</p>';
+            return;
         }
-    });
+
+        const scoresHTML = topScores.map((replay, index) => `
+            <div class="score-entry">
+                <span class="rank">#${index + 1}</span>
+                <span class="score">${replay.score.toFixed(2)}s</span>
+                <span class="player">${replay.username}</span>
+                <button class="watch-replay button secondary-action" data-replay-id="${replay.id}">
+                    Watch Replay
+                </button>
+            </div>
+        `).join('');
+
+        scoresList.innerHTML = scoresHTML;
+
+        // Add event listeners to replay buttons
+        scoresList.querySelectorAll('.watch-replay').forEach(button => {
+            button.addEventListener('click', async () => {
+                const replayId = button.dataset.replayId;
+                const replay = await loadReplay(replayId);
+                if (replay) {
+                    hideGalleryOverlay();
+                    startReplayFromGallery(replay);
+                }
+            });
+        });
+    } catch (error) {
+        console.error("Error updating scores:", error);
+        scoresList.innerHTML = '<p class="error">Error loading scores. Please try again later.</p>';
+    }
 }

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { availablePatterns, setPatternEnabled, getEnabledPatternNames } from './config.js';
 import { setupAudioContext as initializeAudio, closeAudioContext } from './audio.js';
 import { state, startGame, stopGame, resetGameState, startReplay } from './game.js';
+import { showGalleryOverlay, hideGalleryOverlay, updateTopScores } from './gallery.js';
 
 // --- DOM Element References ---
 // Make uiElements exportable so other modules could potentially access it if needed (though prefer passing elements)
@@ -528,86 +529,6 @@ export function updateEnvironmentVisuals(deltaTime) {
             .lerp(new THREE.Color(0x604050), smoothedBass * bassFactor); 
 
         state.ambientLight.color.lerp(ambientTargetColor, Math.min(1, lerpFactorLight * deltaTime));
-    }
-}
-
-// --- Gallery UI Functions ---
-export function showGalleryOverlay() {
-    const galleryHTML = `
-        <div id="gallery-overlay" class="overlay-content">
-            <h2 class="gallery-title">Replay Gallery</h2>
-            <div id="gallery-top-scores">
-                <h3>Top Scores</h3>
-                <div id="scores-list">Loading...</div>
-            </div>
-            <div id="gallery-controls">
-                <button id="close-gallery" class="button secondary-action">
-                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18">
-                        <path d="M12 10.586l4.95-4.95 1.414 1.414-4.95 4.95 4.95 4.95-1.414 1.414-4.95-4.95-4.95 4.95-1.414-1.414 4.95-4.95-4.95-4.95L7.05 5.636z"/>
-                    </svg>
-                    Close Gallery
-                </button>
-            </div>
-        </div>
-    `;
-
-    const galleryContainer = document.createElement('div');
-    galleryContainer.id = 'gallery-overlay-container';
-    galleryContainer.innerHTML = galleryHTML;
-    document.body.appendChild(galleryContainer);
-
-    // Add event listeners
-    document.getElementById('close-gallery').addEventListener('click', hideGalleryOverlay);
-
-    // Load and display top scores
-    updateTopScores();
-}
-
-export function hideGalleryOverlay() {
-    const gallery = document.getElementById('gallery-overlay-container');
-    if (gallery) {
-        gallery.remove();
-    }
-}
-
-export async function updateTopScores() {
-    const scoresList = document.getElementById('scores-list');
-    if (!scoresList) return;
-
-    try {
-        const topScores = await loadTopScores(state.settings, getEnabledPatternNames());
-        if (!topScores.length) {
-            scoresList.innerHTML = '<p class="no-scores">No scores yet for this configuration!</p>';
-            return;
-        }
-
-        const scoresHTML = topScores.map((replay, index) => `
-            <div class="score-entry">
-                <span class="rank">#${index + 1}</span>
-                <span class="score">${replay.score.toFixed(2)}s</span>
-                <span class="player">${replay.username}</span>
-                <button class="watch-replay button secondary-action" data-replay-id="${replay.id}">
-                    Watch Replay
-                </button>
-            </div>
-        `).join('');
-
-        scoresList.innerHTML = scoresHTML;
-
-        // Add event listeners to replay buttons
-        scoresList.querySelectorAll('.watch-replay').forEach(button => {
-            button.addEventListener('click', async () => {
-                const replayId = button.dataset.replayId;
-                const replay = await loadReplay(replayId);
-                if (replay) {
-                    hideGalleryOverlay();
-                    startReplayFromGallery(replay);
-                }
-            });
-        });
-    } catch (error) {
-        console.error("Error updating scores:", error);
-        scoresList.innerHTML = '<p class="error">Error loading scores. Please try again later.</p>';
     }
 }
 
