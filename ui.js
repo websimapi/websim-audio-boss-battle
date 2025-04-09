@@ -1,9 +1,11 @@
 // --- UI Interactions and Element Management ---
 import * as THREE from 'three';
 import { availablePatterns, setPatternEnabled, getEnabledPatternNames } from './config.js';
-import { setupAudioContext as initializeAudio, closeAudioContext, loadAudioWithCorsSupport } from './audio.js';
+import { setupAudioContext as initializeAudio, closeAudioContext } from './audio.js';
 import { state, startGame, stopGame, resetGameState, startReplay, loadSharedReplay } from './game.js';
 import * as DB from './db.js'; // Import our database module
+import * as AUDIO from './audio.js'; // Import our audio module
+import * as UI from './ui.js'; // Import our UI module
 
 // --- DOM Element References ---
 // Make uiElements exportable so other modules could potentially access it if needed (though prefer passing elements)
@@ -163,66 +165,52 @@ function handleAudioUpload(event) {
         }
 
         const objectURL = URL.createObjectURL(file);
-        
-        // Handle potential errors during loading audio
-        const loadAudio = async () => {
-            try {
-                // For local files, we can use direct approach first
-                audioPlayer.src = objectURL;
-                
-                // Setup audio context *after* metadata is loaded
-                audioPlayer.onloadedmetadata = () => {
-                    // Attempt to setup/reuse the audio context
-                    const audioSetupResult = initializeAudio(audioPlayer, startButton, overlayMessage);
+        audioPlayer.src = objectURL;
 
-                    if (audioSetupResult) {
-                        // Update game state with the new context details
-                        state.audioContext = audioSetupResult.audioContext;
-                        state.analyser = audioSetupResult.analyser;
-                        state.source = audioSetupResult.source;
-                        state.dataArray = audioSetupResult.dataArray;
+        // Handle potential errors during loading metadata
+        audioPlayer.onerror = (e) => {
+            console.error("Audio loading error:", e);
+            alert("Error loading audio file. It might be corrupted or an unsupported format.");
+            loadingMessage.style.display = 'none';
+            overlayMessage.textContent = "Error loading audio. Please try another file.";
+            startButton.disabled = true;
+            if (uiElements.audioUpload) uiElements.audioUpload.value = null;
+            // Clean up blob URL on error too
+            if (audioPlayer.src && audioPlayer.src.startsWith('blob:')) {
+                URL.revokeObjectURL(audioPlayer.src);
+                audioPlayer.src = '';
+            }
+            // Ensure audio context is reset if it failed during setup previously
+             closeAudioContext();
+             state.audioContext = null;
+             state.analyser = null;
+             state.source = null;
+             state.dataArray = null;
+        };
 
-                        startButton.disabled = !validatePatternSelection(); // Check pattern selection validity
-                        overlayMessage.textContent = `Ready to play: ${file.name}`;
-                        console.log("Audio loaded and context ready:", file.name);
-                    } else {
-                        // Handle failure in initializeAudio
-                        overlayMessage.textContent = "Error initializing audio processing. Please try another file or reload.";
-                        startButton.disabled = true;
-                    }
-                    loadingMessage.style.display = 'none';
-                };
-                
-                audioPlayer.onerror = (e) => {
-                    console.error("Audio loading error:", e);
-                    alert("Error loading audio file. It might be corrupted or an unsupported format.");
-                    loadingMessage.style.display = 'none';
-                    overlayMessage.textContent = "Error loading audio. Please try another file.";
-                    startButton.disabled = true;
-                    if (uiElements.audioUpload) uiElements.audioUpload.value = null;
-                    
-                    // Clean up blob URL on error too
-                    if (audioPlayer.src && audioPlayer.src.startsWith('blob:')) {
-                        URL.revokeObjectURL(audioPlayer.src);
-                        audioPlayer.src = '';
-                    }
-                    
-                    // Ensure audio context is reset if it failed during setup previously
-                    closeAudioContext();
-                    state.audioContext = null;
-                    state.analyser = null;
-                    state.source = null;
-                    state.dataArray = null;
-                };
-            } catch (error) {
-                console.error("Error in audio loading:", error);
-                overlayMessage.textContent = "Error loading audio. Please try another file.";
-                loadingMessage.style.display = 'none';
+        // Setup audio context *after* metadata is loaded
+        audioPlayer.onloadedmetadata = () => {
+            // Attempt to setup/reuse the audio context
+            const audioSetupResult = initializeAudio(audioPlayer, startButton, overlayMessage);
+
+            if (audioSetupResult) {
+                 // Update game state with the new context details
+                state.audioContext = audioSetupResult.audioContext;
+                state.analyser = audioSetupResult.analyser;
+                state.source = audioSetupResult.source;
+                state.dataArray = audioSetupResult.dataArray;
+
+                startButton.disabled = !validatePatternSelection(); // Check pattern selection validity
+                overlayMessage.textContent = `Ready to play: ${file.name}`;
+                console.log("Audio loaded and context ready:", file.name);
+            } else {
+                // Handle failure in initializeAudio
+                overlayMessage.textContent = "Error initializing audio processing. Please try another file or reload.";
                 startButton.disabled = true;
             }
+            loadingMessage.style.display = 'none';
         };
-        
-        loadAudio();
+
     } else {
         // No file selected
         startButton.disabled = true;
@@ -695,67 +683,6 @@ async function handleShareReplay() {
     }
 }
 
-async function playSharedReplay(replayId) {
-    try {
-        // Show loading
-        uiElements.replayList.innerHTML = `
-            <div class="replay-list-loading">
-                <div class="spinner"></div>
-                <div>Loading replay data...</div>
-            </div>
-        `;
-        
-        // Get room instance
-        const room = DB.getRoom();
-        if (!room) {
-            throw new Error("Database connection not available");
-        }
-        
-        // Get the replay directly from the collection using the ID
-        console.log("Fetching specific replay:", replayId);
-        
-        // Subscribe temporarily to get the specific replay
-        let replay = null;
-        const tempUnsubscribe = room.collection('audioboss_replay').subscribe(replays => {
-            replay = replays.find(r => r.id === replayId);
-            if (replay) {
-                console.log("Found replay in subscription:", replay.id);
-            }
-        });
-        
-        // Wait a bit for the subscription to work
-        await new Promise(resolve => setTimeout(resolve, 500));
-        tempUnsubscribe();
-        
-        if (!replay) {
-            throw new Error("Replay not found");
-        }
-        
-        // Hide gallery and show loading
-        hideReplayGallery();
-        uiElements.overlayMessage.textContent = "Loading shared replay...";
-        
-        // Use the imported loadSharedReplay from game.js
-        const success = await loadSharedReplay(replay);
-        if (!success) {
-            throw new Error("Failed to start replay");
-        }
-        
-    } catch (error) {
-        console.error("Error playing shared replay:", error);
-        alert("Error loading replay: " + (error.message || "Please try again"));
-        
-        // Refresh the list to remove loading state
-        refreshReplayList();
-    }
-}
-
-function formatTime(seconds) {
-    const mins = Math.floor(seconds / 60);
-    const secs = Math.floor(seconds % 60);
-    return `${mins}:${secs.toString().padStart(2, '0')}`;
-}
-
 async function refreshReplayList() {
     if (!uiElements.replayList) return;
     
@@ -880,6 +807,64 @@ async function refreshReplayList() {
     }
 }
 
+function formatTime(seconds) {
+    const mins = Math.floor(seconds / 60);
+    const secs = Math.floor(seconds % 60);
+    return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+async function playSharedReplay(replayId) {
+    try {
+        // Show loading
+        uiElements.replayList.innerHTML = `
+            <div class="replay-list-loading">
+                <div class="spinner"></div>
+                <div>Loading replay data...</div>
+            </div>
+        `;
+        
+        // Get room instance
+        const room = DB.getRoom();
+        if (!room) {
+            throw new Error("Database connection not available");
+        }
+        
+        // Get the replay directly from the collection using the ID
+        console.log("Fetching specific replay:", replayId);
+        
+        // Subscribe temporarily to get the specific replay
+        let replay = null;
+        const tempUnsubscribe = room.collection('audioboss_replay').subscribe(replays => {
+            replay = replays.find(r => r.id === replayId);
+            if (replay) {
+                console.log("Found replay in subscription:", replay.id);
+            }
+        });
+        
+        // Wait a bit for the subscription to work
+        await new Promise(resolve => setTimeout(resolve, 500));
+        tempUnsubscribe();
+        
+        if (!replay) {
+            throw new Error("Replay not found");
+        }
+        
+        // Hide gallery and show loading
+        hideReplayGallery();
+        uiElements.overlayMessage.textContent = "Loading shared replay...";
+        
+        // Load and start the replay
+        await loadSharedReplay(replay);
+        
+    } catch (error) {
+        console.error("Error playing shared replay:", error);
+        alert("Error loading replay: " + (error.message || "Please try again"));
+        
+        // Refresh the list to remove loading state
+        refreshReplayList();
+    }
+}
+
 function showReplayGallery() {
     if (uiElements.galleryOverlay) {
         uiElements.galleryOverlay.style.display = 'flex';
@@ -900,5 +885,90 @@ function hideReplayGallery() {
             uiElements.replayList._unsubscribe();
             uiElements.replayList._unsubscribe = null;
         }
+    }
+}
+
+export async function loadSharedReplay(replayData) {
+    try {
+        console.log("Loading shared replay:", replayData.id);
+        
+        // First, let's validate that we have all required data
+        if (!replayData.audioUrl || !replayData.playerData || !replayData.bulletEvents || !replayData.gameSeed) {
+            throw new Error("Shared replay data is incomplete");
+        }
+        
+        // Load the audio from the URL
+        const { audioPlayer } = uiElements;
+        if (!audioPlayer) {
+            throw new Error("Audio player not found");
+        }
+        
+        // Show loading message
+        uiElements.overlayMessage.textContent = "Loading audio file (trying CORS proxies)...";
+        
+        // Use our new function to load the audio through proxies if needed
+        let audioUrl;
+        try {
+            audioUrl = await AUDIO.loadAudioWithProxies(replayData.audioUrl);
+        } catch (error) {
+            console.error("Failed to load audio via any proxy:", error);
+            throw new Error(`Audio loading failed: ${error.message}`);
+        }
+        
+        // Set up a promise to wait for audio to load
+        const audioLoadPromise = new Promise((resolve, reject) => {
+            audioPlayer.onloadedmetadata = () => resolve();
+            audioPlayer.onerror = (e) => reject(new Error(`Failed to load audio file: ${e.target.error?.message || 'Unknown error'}`));
+            
+            // Set a timeout in case loading hangs
+            setTimeout(() => reject(new Error("Audio loading timed out")), 30000);
+        });
+        
+        // Set the audio source to our proxied URL
+        audioPlayer.src = audioUrl;
+        
+        // Update loading message
+        uiElements.overlayMessage.textContent = "Audio loaded, setting up playback...";
+        
+        // Wait for audio to load
+        await audioLoadPromise;
+        
+        // Set up audio context
+        const audioSetupResult = AUDIO.setupAudioContext(audioPlayer, UI.uiElements.startButton, UI.uiElements.overlayMessage);
+        if (!audioSetupResult) {
+            throw new Error("Failed to set up audio context");
+        }
+        
+        // Update state with audio context
+        state.audioContext = audioSetupResult.audioContext;
+        state.analyser = audioSetupResult.analyser;
+        state.source = audioSetupResult.source;
+        state.dataArray = audioSetupResult.dataArray;
+        
+        // Apply settings from the replay
+        if (replayData.settings) {
+            state.settings = { ...replayData.settings };
+        }
+        
+        // Set replay data
+        state.replayData = replayData.playerData;
+        state.bulletReplayEvents = replayData.bulletEvents;
+        state.recordedAudioData = replayData.audioData;
+        state.gameSeed = replayData.gameSeed;
+        
+        // Update loading message
+        uiElements.overlayMessage.textContent = "Starting replay...";
+        
+        // Start replay mode
+        state.replayMode = true;
+        
+        // Now use the existing replay start function
+        proceedWithStart();
+        
+        return true;
+    } catch (error) {
+        console.error("Error loading shared replay:", error);
+        UI.showOverlay(`Error loading replay: ${error.message}`);
+        return false;
     }
 }

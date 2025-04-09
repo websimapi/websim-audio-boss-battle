@@ -37,6 +37,11 @@ export async function saveReplay(replayData) {
             throw new Error("Database not initialized");
         }
         
+        // Make sure the audio URL exists
+        if (!replayData.audioUrl) {
+            throw new Error("No audio URL provided for replay");
+        }
+        
         // Create a record in the 'audioboss_replay' collection
         const replay = await dbRoom.collection('audioboss_replay').create({
             songName: replayData.songName || "Unknown Song",
