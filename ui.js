@@ -602,4 +602,55 @@ export async function updateTopScores() {
     }
 }
 
+export function showSubmitScoreOverlay(onSubmit) {
+    // Get references
+    const { overlay, overlayMessage } = uiElements;
+    if (!overlay || !overlayMessage) return;
+
+    // Calculate final score
+    const finalTime = ((performance.now() - state.startTime) / 1000).toFixed(2);
+
+    // Update overlay content
+    overlay.style.display = 'flex';
+    overlayMessage.textContent = `Great run! You survived for ${finalTime} seconds!`;
+
+    // Create submit score button if not exists
+    let submitButton = document.getElementById('submit-score-button');
+    if (!submitButton) {
+        submitButton = document.createElement('button');
+        submitButton.id = 'submit-score-button';
+        submitButton.className = 'button primary-action';
+        submitButton.innerHTML = `
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18">
+                <path d="M11 11V5H13V11H19V13H13V19H11V13H5V11H11Z"/>
+            </svg>
+            Submit Score
+        `;
+        // Insert before gallery button container
+        const galleryButtonContainer = document.getElementById('gallery-button-container');
+        if (galleryButtonContainer) {
+            galleryButtonContainer.parentNode.insertBefore(submitButton, galleryButtonContainer);
+        } else {
+            // Fallback: append to main controls
+            const mainControls = document.getElementById('main-controls');
+            if (mainControls) mainControls.appendChild(submitButton);
+        }
+    }
+
+    // Update button event listener
+    submitButton.onclick = async () => {
+        submitButton.disabled = true;
+        submitButton.textContent = 'Submitting...';
+        await onSubmit();
+        submitButton.remove(); // Remove after submission
+    };
+
+    // Show replay button
+    if (uiElements.replayButton) {
+        uiElements.replayButton.style.display = 'inline-flex';
+    }
+
+    setSettingsEnabled(true);
+}
+
 // Make sure uiElements is accessible if needed elsewhere, though it's mostly used internally here.
