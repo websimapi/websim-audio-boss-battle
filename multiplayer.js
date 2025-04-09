@@ -2,10 +2,6 @@
 import { state } from './game.js';
 import * as UI from './ui.js';
 import * as AUDIO from './audio.js';
-import * as THREE from 'three';
-import { PLAYER_RADIUS, PLAYER_COLOR_NORMAL } from './config.js';
-import * as BULLET from './bullet.js';
-import { shakeCamera } from './utils.js';
 
 // Multiplayer State
 export const mpState = {
@@ -19,14 +15,7 @@ export const mpState = {
     audioBlob: null,          // Blob of the audio file
     playerData: {},           // Player data including avatars, health, etc.
     spectatorMode: false,     // Is current client a spectator?
-    gameSettings: {},         // Game settings for the multiplayer match
-    otherPlayerMeshes: {},    // Store other player meshes for rendering
-    lastTargetUpdate: 0,      // Time since last target player update (for bullet targeting)
-    syncedBullets: {},        // Store synced bullet data from host
-    lastBulletSync: 0,        // Timestamp of last bullet sync
-    bulletIdCounter: 0,       // Counter for generating unique bullet IDs
-    lastBulletHitTime: 0,     // Track last hit time to prevent bullet spam
-    currentTargetIndex: 0,    // Current target index for round-robin targeting
+    gameSettings: {}          // Game settings for the multiplayer match
 };
 
 // Initialize WebsimSocket
@@ -127,23 +116,13 @@ function handleRoomStateUpdate(roomState) {
             loadAudioFromUrl(roomState.audioUrl);
         }
     }
-    
-    // Handle synced bullets from host (clients only, host manages bullets directly)
-    if (roomState.bullets && !mpState.isHost) {
-        processSyncedBullets(roomState.bullets);
-    }
-    
-    // Handle bullets from clients (host only)
-    if (roomState.clientBullets && mpState.isHost) {
-        processClientBullets(roomState.clientBullets);
-    }
 }
 
 // Handle presence update requests
 function handlePresenceUpdateRequest(updateRequest, fromClientId) {
     console.log("Presence update request from", fromClientId, ":", updateRequest);
     
-    // Handle damage received from other players or bullets
+    // Handle damage received from other players
     if (updateRequest.type === 'damage' && state.gameRunning && !state.replayMode) {
         // Apply damage to local player
         const clientPresence = mpState.room.presence[mpState.room.clientId];
@@ -152,17 +131,13 @@ function handlePresenceUpdateRequest(updateRequest, fromClientId) {
             const currentHealth = state.playerHealth;
             const newHealth = Math.max(0, currentHealth - updateRequest.amount);
             
-            console.log(`Taking damage: ${updateRequest.amount}, Health: ${currentHealth} -> ${newHealth}`);
-            
             // Update local state
             state.playerHealth = newHealth;
             
             // Update presence for other players
             mpState.room.updatePresence({
                 health: newHealth,
-                dead: newHealth <= 0,
-                x: state.player ? state.player.position.x : 0,
-                y: state.player ? state.player.position.y : 0
+                dead: newHealth <= 0
             });
             
             // Handle player hit visuals
@@ -170,369 +145,20 @@ function handlePresenceUpdateRequest(updateRequest, fromClientId) {
                 PLAYER.handlePlayerHit();
             });
             
-            // Add camera shake
-            shakeCamera(updateRequest.amount * 0.01, 150);
-            
-            // If player died, handle game over
-            if (newHealth <= 0 && state.gameRunning) {
-                handlePlayerDeath();
-            }
-        }
-    }
-}
-
-// Process synced bullets from the host
-function processSyncedBullets(syncedBullets) {
-    if (!syncedBullets || !state.scene) return;
-    
-    // Process each bullet from the host
-    Object.entries(syncedBullets).forEach(([bulletId, bulletData]) => {
-        // Skip if we already have this bullet
-        if (mpState.syncedBullets[bulletId]) return;
-        
-        // Create new bullet based on host data
-        if (bulletData && bulletData.position) {
-            const bulletConfig = {
-                position: new THREE.Vector3(bulletData.position.x, bulletData.position.y, 0),
-                velocity: new THREE.Vector3(bulletData.velocity.x, bulletData.velocity.y, 0),
-                size: bulletData.size || 0.1,
-                color: new THREE.Color(bulletData.color || 0xffa500),
-                damage: bulletData.damage || 5,
-                createdAt: bulletData.createdAt || performance.now()
-            };
-            
-            // Create the bullet using BULLET.createSyncedBullet
-            const bullet = BULLET.createSyncedBullet(bulletConfig);
-            if (bullet) {
-                // Store reference to the synced bullet
-                mpState.syncedBullets[bulletId] = {
-                    mesh: bullet,
-                    data: bulletData
-                };
-                
-                // Add to scene and bullet array
-                state.scene.add(bullet);
-                state.bullets.push(bullet);
-            }
-        }
-    });
-}
-
-// Process bullets from clients (host only)
-function processClientBullets(clientBullets) {
-    if (!mpState.isHost || !clientBullets || !state.scene) return;
-    
-    // Process each client's bullets
-    Object.entries(clientBullets).forEach(([clientId, bullets]) => {
-        if (clientId === mpState.room.clientId) return; // Skip own bullets
-        
-        // Process each bullet from this client
-        Object.entries(bullets).forEach(([bulletId, bulletData]) => {
-            // Skip if we already have this bullet
-            if (mpState.syncedBullets[bulletId]) return;
-            
-            // Create new bullet based on client data
-            if (bulletData && bulletData.position) {
-                const bulletConfig = {
-                    position: new THREE.Vector3(bulletData.position.x, bulletData.position.y, 0),
-                    velocity: new THREE.Vector3(bulletData.velocity.x, bulletData.velocity.y, 0),
-                    size: bulletData.size || 0.1,
-                    color: new THREE.Color(bulletData.color || 0xffa500),
-                    damage: bulletData.damage || 5,
-                    createdAt: bulletData.createdAt || performance.now(),
-                    fromClient: clientId
-                };
-                
-                // Create the bullet
-                const bullet = BULLET.createSyncedBullet(bulletConfig);
-                if (bullet) {
-                    // Store reference to the synced bullet
-                    mpState.syncedBullets[bulletId] = {
-                        mesh: bullet,
-                        data: bulletData,
-                        fromClient: clientId
-                    };
-                    
-                    // Add to scene and bullet array
-                    state.scene.add(bullet);
-                    state.bullets.push(bullet);
-                    
-                    // Include in the next sync to all clients
-                    addBulletToSyncQueue(bulletId, bulletData);
-                }
-            }
-        });
-    });
-}
-
-// Add a bullet to the sync queue for the next broadcast
-function addBulletToSyncQueue(bulletId, bulletData) {
-    // Will be included in the next syncBulletsToClients call
-    if (!state.syncQueue) state.syncQueue = {};
-    state.syncQueue[bulletId] = bulletData;
-}
-
-// Sync bullets in both directions - from clients to host and host to clients
-export function syncBulletsToClients() {
-    if (!mpState.isConnected || !state.gameRunning) return;
-    
-    // Only sync every 100ms to reduce network traffic
-    const now = performance.now();
-    if (now - mpState.lastBulletSync < 100) return;
-    mpState.lastBulletSync = now;
-    
-    if (mpState.isHost) {
-        // Host syncs bullets to all clients
-        const bulletsToSync = {};
-        
-        // Include sync queue bullets (from clients)
-        if (state.syncQueue) {
-            Object.assign(bulletsToSync, state.syncQueue);
-        }
-        
-        // Include host bullets
-        state.bullets.forEach(bullet => {
-            // Skip already synced bullets
-            if (bullet.userData.synced) return;
-            
-            // Ensure bullet has an ID
-            if (!bullet.userData.syncId) {
-                bullet.userData.syncId = `bullet_host_${mpState.bulletIdCounter++}`;
-            }
-            
-            // Add bullet data to sync object
-            bulletsToSync[bullet.userData.syncId] = {
-                position: {
-                    x: bullet.position.x,
-                    y: bullet.position.y
-                },
-                velocity: {
-                    x: bullet.userData.velocity.x,
-                    y: bullet.userData.velocity.y
-                },
-                size: bullet.userData.radius || 0.1,
-                color: bullet.material.uniforms?.u_color?.value.getHex() || 0xffa500,
-                damage: bullet.userData.damage || 5,
-                createdAt: bullet.userData.spawnTime || now,
-                fromHost: true
-            };
-            
-            // Mark as synced
-            bullet.userData.synced = true;
-        });
-        
-        // Update room state with bullets if there are any to sync
-        if (Object.keys(bulletsToSync).length > 0) {
-            mpState.room.updateRoomState({
-                bullets: bulletsToSync
-            });
-        }
-        
-        // Clear sync queue
-        state.syncQueue = {};
-    } else {
-        // Clients sync their bullets to the host
-        const clientBullets = {};
-        
-        // Find all bullets from this client
-        state.bullets.forEach(bullet => {
-            // Skip synced or from-host bullets
-            if (bullet.userData.synced || bullet.userData.fromHost) return;
-            
-            // Ensure bullet has an ID
-            if (!bullet.userData.syncId) {
-                bullet.userData.syncId = `bullet_client_${mpState.room.clientId}_${mpState.bulletIdCounter++}`;
-            }
-            
-            // Add bullet data to sync object
-            clientBullets[bullet.userData.syncId] = {
-                position: {
-                    x: bullet.position.x,
-                    y: bullet.position.y
-                },
-                velocity: {
-                    x: bullet.userData.velocity.x,
-                    y: bullet.userData.velocity.y
-                },
-                size: bullet.userData.radius || 0.1,
-                color: bullet.material.uniforms?.u_color?.value.getHex() || 0xffa500,
-                damage: bullet.userData.damage || 5,
-                createdAt: bullet.userData.spawnTime || now
-            };
-            
-            // Mark as synced
-            bullet.userData.synced = true;
-        });
-        
-        // Update room state with client bullets if there are any
-        if (Object.keys(clientBullets).length > 0) {
-            // Get the current clientBullets state or initialize it
-            const currentClientBullets = mpState.room.roomState.clientBullets || {};
-            
-            // Update room state with client bullets under the client's ID
-            mpState.room.updateRoomState({
-                clientBullets: {
-                    ...currentClientBullets,
-                    [mpState.room.clientId]: clientBullets
-                }
-            });
-        }
-    }
-}
-
-// Check collisions for multiplayer specifically
-export function checkMultiplayerCollisions() {
-    if (!mpState.isConnected || !state.gameRunning || state.replayMode) return;
-    
-    // Only detect collisions if we're not a spectator and have a player
-    if (mpState.spectatorMode || !state.player || state.playerHealth <= 0) return;
-    
-    const playerRadius = PLAYER_RADIUS;
-    const playerCenter = state.player.position;
-    
-    // Implement bullet hit cooldown to prevent double-hits
-    const now = performance.now();
-    const hitCooldown = 100; // 100ms between hits
-    
-    // Check each bullet
-    for (let i = state.bullets.length - 1; i >= 0; i--) {
-        const bullet = state.bullets[i];
-        if (!bullet) continue;
-        
-        // Skip if this bullet is from this client
-        if (bullet.userData && bullet.userData.fromClient === mpState.room.clientId) continue;
-        if (mpState.isHost && bullet.userData && !bullet.userData.fromClient && !bullet.userData.synced) continue;
-        
-        // Get bullet radius
-        const bulletRadius = bullet.userData && typeof bullet.userData.radius === 'number' 
-            ? bullet.userData.radius : 0.1;
-        
-        // Simple distance check
-        const distanceSq = playerCenter.distanceToSquared(bullet.position);
-        const radiiSumSq = Math.pow(playerRadius + bulletRadius, 2);
-        
-        if (distanceSq <= radiiSumSq && now - mpState.lastBulletHitTime >= hitCooldown) {
-            // Collision detected!
-            mpState.lastBulletHitTime = now;
-            
-            const damage = bullet.userData && typeof bullet.userData.damage === 'number' 
-                ? bullet.userData.damage : 5;
-            
-            console.log(`Hit by bullet! Taking ${damage} damage`);
-            
-            // Apply damage to self
-            const currentHealth = state.playerHealth;
-            const newHealth = Math.max(0, currentHealth - damage);
-            
-            // Update local state
-            state.playerHealth = newHealth;
-            
-            // Update presence
-            mpState.room.updatePresence({
-                health: newHealth,
-                dead: newHealth <= 0,
-                x: state.player.position.x,
-                y: state.player.position.y
-            });
-            
-            // Handle player hit visuals
-            import('./player.js').then(PLAYER => {
-                PLAYER.handlePlayerHit();
-            });
-            
-            // Add camera shake
-            shakeCamera(damage * 0.01, 150);
-            
-            // Clean up the bullet
-            if (bullet.material && bullet.material.uniforms) {
-                Object.values(bullet.material.uniforms).forEach(uniform => {
-                    if (uniform.value && typeof uniform.value.dispose === 'function') {
-                        uniform.value.dispose();
-                    }
-                });
-            }
-            if (bullet.parent) state.scene.remove(bullet);
-            if (bullet.geometry) bullet.geometry.dispose();
-            if (bullet.material) bullet.material.dispose();
-            state.bullets.splice(i, 1);
-            
-            // Remove from synced bullets record if it exists
-            if (bullet.userData && bullet.userData.syncId) {
-                delete mpState.syncedBullets[bullet.userData.syncId];
-            }
-            
             // If player died, handle game over
             if (newHealth <= 0 && state.gameRunning) {
                 handlePlayerDeath();
             }
             
-            break; // Exit loop after taking damage from one bullet
+            // Acknowledge the damage (optional but helpful for debugging)
+            mpState.room.send({
+                type: "gameEvent",
+                event: "damageReceived",
+                fromClientId: fromClientId,
+                amount: updateRequest.amount,
+                newHealth: newHealth
+            });
         }
-    }
-    
-    // Also check collision with other players' bullets
-    checkOtherPlayerCollisions();
-}
-
-// Check collisions between bullets and other player meshes
-function checkOtherPlayerCollisions() {
-    if (mpState.isHost) {
-        Object.entries(mpState.otherPlayerMeshes).forEach(([clientId, playerInfo]) => {
-            if (!playerInfo || !playerInfo.mesh || playerInfo.dead) return;
-            
-            const playerRadius = PLAYER_RADIUS;
-            const playerCenter = playerInfo.mesh.position;
-            
-            for (let i = state.bullets.length - 1; i >= 0; i--) {
-                const bullet = state.bullets[i];
-                if (!bullet) continue;
-                
-                // Skip if this bullet is from this player
-                if (bullet.userData && bullet.userData.fromClient === clientId) continue;
-                
-                // Get bullet radius
-                const bulletRadius = bullet.userData && typeof bullet.userData.radius === 'number' 
-                    ? bullet.userData.radius : 0.1;
-                
-                // Distance check
-                const distanceSq = playerCenter.distanceToSquared(bullet.position);
-                const radiiSumSq = Math.pow(playerRadius + bulletRadius, 2);
-                
-                if (distanceSq <= radiiSumSq) {
-                    // Collision detected with other player!
-                    const damage = bullet.userData && typeof bullet.userData.damage === 'number' 
-                        ? bullet.userData.damage : 5;
-                    
-                    console.log(`Player ${clientId} hit by bullet! Taking ${damage} damage`);
-                    
-                    // Request presence update for the hit player
-                    mpState.room.requestPresenceUpdate(clientId, {
-                        type: 'damage',
-                        amount: damage
-                    });
-                    
-                    // Clean up the bullet
-                    if (bullet.material && bullet.material.uniforms) {
-                        Object.values(bullet.material.uniforms).forEach(uniform => {
-                            if (uniform.value && typeof uniform.value.dispose === 'function') {
-                                uniform.value.dispose();
-                            }
-                        });
-                    }
-                    if (bullet.parent) state.scene.remove(bullet);
-                    if (bullet.geometry) bullet.geometry.dispose();
-                    if (bullet.material) bullet.material.dispose();
-                    state.bullets.splice(i, 1);
-                    
-                    // Remove from synced bullets if needed
-                    if (bullet.userData && bullet.userData.syncId) {
-                        delete mpState.syncedBullets[bullet.userData.syncId];
-                    }
-                    
-                    break; // Exit loop after one hit per player
-                }
-            }
-        });
     }
 }
 
@@ -966,186 +592,14 @@ function becomeHost() {
 export function updatePlayerPosition() {
     if (!mpState.isConnected || !state.gameRunning || state.replayMode) return;
     
-    // Only update if player object exists and position has changed
+    // Only update if player object exists
     if (state.player) {
-        // Check if position or health has changed before updating
-        const currentPresence = mpState.room.presence[mpState.room.clientId] || {};
-        const hasPositionChanged = 
-            !currentPresence.x || 
-            !currentPresence.y || 
-            Math.abs(currentPresence.x - state.player.position.x) > 0.01 ||
-            Math.abs(currentPresence.y - state.player.position.y) > 0.01;
-        
-        const hasHealthChanged = currentPresence.health !== state.playerHealth;
-        
-        if (hasPositionChanged || hasHealthChanged) {
-            mpState.room.updatePresence({
-                x: state.player.position.x,
-                y: state.player.position.y,
-                health: state.playerHealth,
-                dead: state.playerHealth <= 0
-            });
-        }
+        mpState.room.updatePresence({
+            x: state.player.position.x,
+            y: state.player.position.y,
+            health: state.playerHealth
+        });
     }
-}
-
-// Create and update other player meshes
-export function updateOtherPlayers() {
-    if (!mpState.isConnected || !state.scene) return;
-    
-    const players = mpState.room.presence;
-    const clientIds = Object.keys(players);
-    
-    // Remove players that disconnected
-    Object.keys(mpState.otherPlayerMeshes).forEach(id => {
-        if (!clientIds.includes(id) || id === mpState.room.clientId) {
-            if (mpState.otherPlayerMeshes[id] && mpState.otherPlayerMeshes[id].mesh) {
-                state.scene.remove(mpState.otherPlayerMeshes[id].mesh);
-                if (mpState.otherPlayerMeshes[id].mesh.geometry) {
-                    mpState.otherPlayerMeshes[id].mesh.geometry.dispose();
-                }
-                if (mpState.otherPlayerMeshes[id].mesh.material) {
-                    mpState.otherPlayerMeshes[id].mesh.material.dispose();
-                }
-            }
-            delete mpState.otherPlayerMeshes[id];
-        }
-    });
-    
-    // Update or create meshes for other players
-    clientIds.forEach(id => {
-        if (id === mpState.room.clientId) return; // Skip self
-        
-        const playerData = players[id];
-        if (!playerData || !playerData.x || !playerData.y) return; // Skip if missing position data
-        
-        // Create mesh if it doesn't exist
-        if (!mpState.otherPlayerMeshes[id]) {
-            const playerGeometry = new THREE.CircleGeometry(PLAYER_RADIUS, 16);
-            const playerMaterial = new THREE.MeshBasicMaterial({
-                color: PLAYER_COLOR_NORMAL,
-                transparent: true,
-                opacity: 0.7
-            });
-            
-            const playerMesh = new THREE.Mesh(playerGeometry, playerMaterial);
-            playerMesh.position.set(playerData.x, playerData.y, 0);
-            state.scene.add(playerMesh);
-            
-            const username = mpState.room.peers[id]?.username || 'Player';
-            
-            mpState.otherPlayerMeshes[id] = {
-                mesh: playerMesh,
-                username: username,
-                health: playerData.health || 0,
-                dead: playerData.dead || false
-            };
-        }
-        
-        // Update position and health
-        const otherPlayer = mpState.otherPlayerMeshes[id];
-        if (otherPlayer && otherPlayer.mesh) {
-            // Update position with lerping for smoother movement
-            otherPlayer.mesh.position.lerp(
-                new THREE.Vector3(playerData.x, playerData.y, 0),
-                0.3 // Adjust lerp factor as needed
-            );
-            
-            // Update health and death state
-            otherPlayer.health = playerData.health || 0;
-            otherPlayer.dead = playerData.dead || false;
-            
-            // Update appearance based on health/dead status
-            if (otherPlayer.dead) {
-                otherPlayer.mesh.material.color.set(0xff0000); // Red for dead players
-                otherPlayer.mesh.material.opacity = 0.4;
-            } else {
-                // Color based on health percentage
-                const healthPercent = Math.max(0, Math.min(1, otherPlayer.health / state.maxHealth));
-                const color = new THREE.Color().setHSL(
-                    healthPercent * 0.3, // Hue (0.3 = green, 0 = red)
-                    0.8, // Saturation
-                    0.5  // Lightness
-                );
-                otherPlayer.mesh.material.color.copy(color);
-                otherPlayer.mesh.material.opacity = 0.7;
-            }
-        }
-    });
-}
-
-// Get a list of valid target players for bullets
-export function getValidTargetPlayers() {
-    if (!mpState.isConnected) return [state.player]; // Single player mode
-    
-    const players = [];
-    
-    // Add local player if alive
-    if (state.player && state.playerHealth > 0 && !state.multiplayerSpectator) {
-        players.push(state.player);
-    }
-    
-    // Add other players that are alive
-    Object.entries(mpState.otherPlayerMeshes).forEach(([id, playerInfo]) => {
-        if (playerInfo && playerInfo.mesh && !playerInfo.dead) {
-            players.push(playerInfo.mesh);
-        }
-    });
-    
-    return players;
-}
-
-// Get a random target player
-export function getRandomTargetPlayer() {
-    const players = getValidTargetPlayers();
-    
-    // If no valid targets, return self as fallback
-    if (players.length === 0) return state.player;
-    
-    // Pick a random player from the list
-    return players[Math.floor(Math.random() * players.length)];
-}
-
-// Get the next target player using round-robin approach
-export function getNextTargetPlayer() {
-    const players = getValidTargetPlayers();
-    
-    // If no valid targets, return self as fallback
-    if (players.length === 0) return state.player;
-    
-    // If just one player, return that player
-    if (players.length === 1) return players[0];
-    
-    // Check if it's time to update target (every 0.5-2 seconds)
-    const now = performance.now();
-    if (now - mpState.lastTargetUpdate > (500 + Math.random() * 1500)) {
-        mpState.lastTargetUpdate = now;
-        mpState.currentTargetIndex = (mpState.currentTargetIndex + 1) % players.length;
-    }
-    
-    // If currentTargetIndex is undefined, initialize it
-    if (typeof mpState.currentTargetIndex === 'undefined') {
-        mpState.currentTargetIndex = Math.floor(Math.random() * players.length);
-    }
-    
-    return players[mpState.currentTargetIndex];
-}
-
-// Clean up resources when leaving a game
-export function cleanupMultiplayerResources() {
-    // Clean up other player meshes
-    Object.keys(mpState.otherPlayerMeshes).forEach(id => {
-        if (mpState.otherPlayerMeshes[id] && mpState.otherPlayerMeshes[id].mesh) {
-            state.scene.remove(mpState.otherPlayerMeshes[id].mesh);
-            if (mpState.otherPlayerMeshes[id].mesh.geometry) {
-                mpState.otherPlayerMeshes[id].mesh.geometry.dispose();
-            }
-            if (mpState.otherPlayerMeshes[id].mesh.material) {
-                mpState.otherPlayerMeshes[id].mesh.material.dispose();
-            }
-        }
-    });
-    mpState.otherPlayerMeshes = {};
 }
 
 // Handle player death in multiplayer
@@ -1324,7 +778,23 @@ function handleGameEvent(data) {
             }
             break;
             
+        case "damageReceived":
+            console.log(`Received damage ack from ${data.fromClientId} for ${data.amount} damage. New health: ${data.newHealth}`);
+            break;
+            
         default:
             console.log("Unknown game event:", data.event);
     }
+}
+
+// Request damage to another player (to be used by bullet collision)
+export function requestDamageToPlayer(clientId, amount) {
+    if (!mpState.isConnected || !state.gameRunning) return;
+    
+    console.log(`Requesting damage of ${amount} to player ${clientId}`);
+    
+    mpState.room.requestPresenceUpdate(clientId, {
+        type: 'damage',
+        amount: amount
+    });
 }

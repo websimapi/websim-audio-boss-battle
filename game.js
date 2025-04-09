@@ -181,46 +181,24 @@ function gameLoop(timestamp) {
 
     // --- Multiplayer Updates ---
     if (state.multiplayerMode && !state.replayMode) {
-        import('./multiplayer.js').then(MP => {
-            // Fix: Make sure MP.mpState exists before accessing its properties
-            if (MP && MP.mpState) {
-                // Update other players meshes
-                if (MP.updateOtherPlayers) {
-                    MP.updateOtherPlayers();
-                }
-                
-                // Update player position
-                if (MP.updatePlayerPosition) {
-                    MP.updatePlayerPosition();
-                }
-                
-                // Sync bullets both ways - from host to clients and clients to host
-                if (MP.syncBulletsToClients) {
-                    MP.syncBulletsToClients();
-                }
-                
-                // Don't handle collisions if spectator
-                if (state.multiplayerSpectator) {
-                    // Ensure player is semi-transparent if spectator
-                    if (state.player && state.player.material) {
-                        state.player.material.transparent = true;
-                        state.player.material.opacity = 0.4;
-                    }
-                } else {
-                    // For multiplayer, use the dedicated multiplayer collision check
-                    if (MP.checkMultiplayerCollisions) {
-                        MP.checkMultiplayerCollisions();
-                    }
-                }
-                
-                // Update multiplayer display
-                if (MP.mpState.room && MP.mpState.room.presence && UI.updateMultiplayerDisplay) {
-                    UI.updateMultiplayerDisplay(MP.mpState.room.presence);
-                }
+        updatePlayerPosition();
+        
+        // Don't handle collisions if spectator
+        if (state.multiplayerSpectator) {
+            // Ensure player is semi-transparent if spectator
+            if (state.player && state.player.material) {
+                state.player.material.transparent = true;
+                state.player.material.opacity = 0.4;
             }
-        }).catch(err => {
-            console.warn("Failed to import multiplayer module for game loop:", err);
-        });
+        }
+        
+        // Update multiplayer display
+        UI.updateMultiplayerDisplay(mpState.room.presence);
+    }
+
+    // --- Collision Detection ---
+    if (!state.replayMode && !state.multiplayerSpectator) {
+        checkCollisions();
     }
 
     // --- Replay Data Handling ---
@@ -268,11 +246,6 @@ function gameLoop(timestamp) {
         // Handle regeneration only in normal mode and not as spectator
         if (!state.multiplayerSpectator) {
             PLAYER.handleRegeneration(currentTime);
-        }
-
-        // Collision Detection only in normal mode and not as spectator or multiplayer
-        if (!state.multiplayerSpectator && !state.multiplayerMode) {
-            checkCollisions();
         }
     }
 
@@ -440,7 +413,6 @@ export function stopGame(reason = "Game Over") {
     console.log(`Stopping game: ${reason}`);
     const wasRunning = state.gameRunning;
     const wasReplay = state.replayMode; // Remember if it was a replay
-    const wasMultiplayer = state.multiplayerMode; // Remember if it was multiplayer
 
     if (!wasRunning && state.animationFrameId === null) {
         console.log("stopGame called but game already stopped.");
@@ -455,13 +427,6 @@ export function stopGame(reason = "Game Over") {
         cancelAnimationFrame(state.animationFrameId);
         state.animationFrameId = null;
         console.log("Animation frame cancelled.");
-    }
-
-    // Clean up multiplayer resources if this was a multiplayer game
-    if (wasMultiplayer) {
-        import('./multiplayer.js').then(MP => {
-            MP.cleanupMultiplayerResources();
-        });
     }
 
     // Pause and reset audio
@@ -640,17 +605,6 @@ export function applyDamage(amount, source) {
             health: state.playerHealth,
             dead: state.playerHealth <= 0
         });
-        
-        // If another player caused damage, notify them
-        if (source === 'otherPlayer' && typeof amount === 'object' && amount.fromClientId) {
-            mpState.room.send({
-                type: "gameEvent",
-                event: "damageConfirmed",
-                targetId: mpState.room.clientId,
-                amount: amount.value,
-                fromClientId: amount.fromClientId
-            });
-        }
     }
 
     // Trigger visual/audio feedback
