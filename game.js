@@ -188,6 +188,11 @@ function gameLoop(timestamp) {
             // Update player position
             MP.updatePlayerPosition();
             
+            // If host, update boss target
+            if (MP.mpState.isHost) {
+                MP.updateBossTarget();
+            }
+            
             // Don't handle collisions if spectator
             if (state.multiplayerSpectator) {
                 // Ensure player is semi-transparent if spectator
@@ -535,7 +540,7 @@ export function resetGameState() {
     }
 
     // Reset Bullets
-    BULLET.cleanupBullets(); // This now resets the bullet targeting state too
+    BULLET.cleanupBullets(); // Use the dedicated cleanup function
 
     // Reset Lighting
     if (state.bossLight) {

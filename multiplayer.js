@@ -19,7 +19,12 @@ export const mpState = {
     spectatorMode: false,     // Is current client a spectator?
     gameSettings: {},         // Game settings for the multiplayer match
     otherPlayerMeshes: {},    // Store other player meshes for rendering
-    lastTargetUpdate: 0       // Time since last target player update (for bullet targeting)
+    lastTargetUpdate: 0,      // Time since last target player update (for bullet targeting)
+    currentTargetIndex: 0,    // Current index of the targeted player (for bullet targeting)
+    bulletSyncData: {},       // Synced bullet data from host
+    lastBulletId: 0,          // Last bullet ID for syncing
+    bulletUpdateInterval: 100,// Milliseconds between bullet sync updates
+    lastBulletSyncTime: 0     // Last time bullets were synced
 };
 
 // Initialize WebsimSocket
@@ -120,6 +125,54 @@ function handleRoomStateUpdate(roomState) {
             loadAudioFromUrl(roomState.audioUrl);
         }
     }
+    
+    // Handle bullet sync from host
+    if (roomState.bulletSync && !mpState.isHost && mpState.gameRunning) {
+        syncBulletsFromHost(roomState.bulletSync);
+    }
+    
+    // Handle boss target update
+    if (roomState.bossTargetId && mpState.gameRunning) {
+        updateBossTarget(roomState.bossTargetId);
+    }
+}
+
+// Sync bullets from host data
+function syncBulletsFromHost(bulletSync) {
+    if (!bulletSync || !bulletSync.bullets || !state.scene) return;
+    
+    import('./bullet.js').then(BULLET => {
+        // Process new and updated bullets
+        Object.entries(bulletSync.bullets).forEach(([bulletId, bulletData]) => {
+            if (bulletData === null) {
+                // Bullet was removed by host, remove it locally
+                if (state.bullets[bulletId]) {
+                    const bullet = state.bullets[bulletId];
+                    if (bullet.parent) state.scene.remove(bullet);
+                    if (bullet.geometry) bullet.geometry.dispose();
+                    if (bullet.material) bullet.material.dispose();
+                    delete state.bullets[bulletId];
+                }
+            } else if (!state.bullets[bulletId]) {
+                // New bullet from host, create locally
+                BULLET.createSyncedBullet(bulletId, bulletData);
+            } else {
+                // Update existing bullet position/velocity
+                const bullet = state.bullets[bulletId];
+                bullet.position.set(bulletData.x, bulletData.y, 0);
+                bullet.userData.velocity.set(bulletData.vx, bulletData.vy, 0);
+                bullet.userData.damage = bulletData.damage;
+            }
+        });
+    });
+    
+    mpState.lastBulletSyncTime = performance.now();
+}
+
+// Update boss target based on room state
+function updateBossTarget(targetId) {
+    // This will be used to ensure the boss aims at the correct player
+    state.currentBossTarget = targetId;
 }
 
 // Handle presence update requests
@@ -353,16 +406,20 @@ export async function startMultiplayerGame() {
             return false;
         }
         
+        // Generate a game seed
+        const gameSeed = Date.now();
+        
         // Update room state to start the game
         mpState.room.updateRoomState({
             gameRunning: true,
             gameSettings: {...state.settings},
             gameStartTime: Date.now(),
-            gameSeed: Date.now() // Use the same seed for all clients
+            gameSeed: gameSeed,
+            bulletSync: { bullets: {}, lastUpdate: Date.now() }
         });
         
         // Set up the game locally
-        await startLocalMultiplayerGame();
+        await startLocalMultiplayerGame(gameSeed);
         
         // Notify all players
         mpState.room.send({
@@ -380,9 +437,8 @@ export async function startMultiplayerGame() {
 }
 
 // Start the game locally
-async function startLocalMultiplayerGame() {
+async function startLocalMultiplayerGame(gameSeed) {
     // Set the game seed for consistent random patterns
-    const gameSeed = mpState.room.roomState.gameSeed || Date.now();
     import('./utils.js').then(UTILS => {
         UTILS.setSeed(gameSeed);
     });
@@ -395,12 +451,19 @@ async function startLocalMultiplayerGame() {
         y: -5 // Initial y position
     });
     
+    // Reset bullet sync state
+    mpState.bulletSyncData = {};
+    mpState.lastBulletId = 0;
+    mpState.lastBulletSyncTime = 0;
+    
     // Hide lobby UI and show game UI
     UI.hideOverlay();
     UI.showMultiplayerDisplay();
     
     // Start the game using the game.js startGame function
     import('./game.js').then(GAME => {
+        state.multiplayerMode = true;
+        state.multiplayerSpectator = mpState.spectatorMode;
         GAME.startGame();
         mpState.gameRunning = true;
     });
@@ -418,6 +481,13 @@ async function joinRunningGame(roomState) {
         // Load the game settings
         if (roomState.gameSettings) {
             applyMultiplayerGameSettings(roomState.gameSettings);
+        }
+        
+        // Set game seed
+        if (roomState.gameSeed) {
+            import('./utils.js').then(UTILS => {
+                UTILS.setSeed(roomState.gameSeed);
+            });
         }
         
         // Load the audio if needed
@@ -447,6 +517,7 @@ async function joinRunningGame(roomState) {
         
         // Start the game as a spectator
         import('./game.js').then(GAME => {
+            state.multiplayerMode = true;
             state.multiplayerSpectator = true;
             GAME.startGame();
         });
@@ -612,6 +683,82 @@ export function updatePlayerPosition() {
     }
 }
 
+// Sync bullets to other players (host only)
+export function syncBullets() {
+    if (!mpState.isConnected || !mpState.isHost || !state.gameRunning || state.replayMode) return;
+    
+    const now = performance.now();
+    // Only sync bullets periodically to avoid flooding
+    if (now - mpState.lastBulletSyncTime < mpState.bulletUpdateInterval) return;
+    
+    const bulletData = {};
+    const bulletIds = Object.keys(state.bullets);
+    
+    // Only send a subset of bullets each update to reduce data size
+    // We'll prioritize new bullets and update existing ones less frequently
+    const maxBulletsPerSync = 20;
+    const bulletsToSync = bulletIds.slice(0, maxBulletsPerSync);
+    
+    // Add or update bullets
+    bulletsToSync.forEach(bulletId => {
+        const bullet = state.bullets[bulletId];
+        if (!bullet || !bullet.userData) return;
+        
+        bulletData[bulletId] = {
+            x: bullet.position.x,
+            y: bullet.position.y,
+            vx: bullet.userData.velocity.x,
+            vy: bullet.userData.velocity.y,
+            damage: bullet.userData.damage || 5
+        };
+    });
+    
+    // Update the room state with bullet data
+    mpState.room.updateRoomState({
+        bulletSync: {
+            bullets: bulletData,
+            lastUpdate: now
+        }
+    });
+    
+    mpState.lastBulletSyncTime = now;
+}
+
+// Update boss target
+export function updateBossTarget() {
+    if (!mpState.isConnected || !mpState.isHost || !state.gameRunning || state.replayMode) return;
+    
+    const now = performance.now();
+    // Only update target periodically (every 1-3 seconds)
+    if (now - mpState.lastTargetUpdate < 1000 + Math.random() * 2000) return;
+    
+    const players = getValidTargetPlayers();
+    if (players.length <= 1) return; // Nothing to alternate if only one player
+    
+    // Increment target or reset if needed
+    mpState.currentTargetIndex = (mpState.currentTargetIndex + 1) % players.length;
+    const targetPlayer = players[mpState.currentTargetIndex];
+    
+    // Get client ID from target player
+    let targetId = null;
+    if (targetPlayer === state.player) {
+        targetId = mpState.room.clientId;
+    } else {
+        // Find the client ID for this mesh
+        Object.entries(mpState.otherPlayerMeshes).forEach(([id, info]) => {
+            if (info.mesh === targetPlayer) targetId = id;
+        });
+    }
+    
+    if (targetId) {
+        // Update room state with new target
+        mpState.room.updateRoomState({
+            bossTargetId: targetId
+        });
+        mpState.lastTargetUpdate = now;
+    }
+}
+
 // Create and update other player meshes
 export function updateOtherPlayers() {
     if (!mpState.isConnected || !state.scene) return;
@@ -715,29 +862,21 @@ export function getValidTargetPlayers() {
         }
     });
     
-    // Sort players by client ID to ensure consistent order across all clients
-    players.sort((a, b) => {
-        const aId = a === state.player ? mpState.room.clientId : 
-                   Object.entries(mpState.otherPlayerMeshes).find(([_, info]) => info.mesh === a)?.[0] || '';
-        const bId = b === state.player ? mpState.room.clientId : 
-                   Object.entries(mpState.otherPlayerMeshes).find(([_, info]) => info.mesh === b)?.[0] || '';
-        return aId.localeCompare(bId);
-    });
-    
     return players;
 }
 
-// These functions are kept for compatibility but aren't used directly in the new targeting system
+// Get a random target player
 export function getRandomTargetPlayer() {
     const players = getValidTargetPlayers();
     
     // If no valid targets, return self as fallback
     if (players.length === 0) return state.player;
     
-    // Use seeded random for consistent selection across all clients
-    return players[Math.floor(seededRandom() * players.length)];
+    // Pick a random player from the list
+    return players[Math.floor(Math.random() * players.length)];
 }
 
+// Get the next target player using round-robin approach
 export function getNextTargetPlayer() {
     const players = getValidTargetPlayers();
     
@@ -747,17 +886,40 @@ export function getNextTargetPlayer() {
     // If just one player, return that player
     if (players.length === 1) return players[0];
     
-    // No longer using time-based updates - will be handled by the bullet system
-    if (typeof mpState.currentTargetIndex === 'undefined' || 
-        mpState.currentTargetIndex >= players.length || 
-        mpState.currentTargetIndex < 0) {
-        mpState.currentTargetIndex = 0;
+    // If boss has a specific target assigned from the host
+    if (state.currentBossTarget && !mpState.isHost) {
+        // Check if the target is us
+        if (state.currentBossTarget === mpState.room.clientId) {
+            return state.player;
+        }
+        
+        // Check if target is another player
+        const otherPlayer = mpState.otherPlayerMeshes[state.currentBossTarget];
+        if (otherPlayer && otherPlayer.mesh && !otherPlayer.dead) {
+            return otherPlayer.mesh;
+        }
     }
     
-    const player = players[mpState.currentTargetIndex];
-    mpState.currentTargetIndex = (mpState.currentTargetIndex + 1) % players.length;
+    // Fallback to round-robin if we're the host or no specific target
+    // Update target index
+    if (mpState.isHost) {
+        // Host controls target selection
+        const now = performance.now();
+        if (now - mpState.lastTargetUpdate > 1500) {
+            mpState.lastTargetUpdate = now;
+            mpState.currentTargetIndex = (mpState.currentTargetIndex + 1) % players.length;
+            
+            // Also update this in the room state
+            updateBossTarget();
+        }
+    }
     
-    return player;
+    // If currentTargetIndex is undefined, initialize it
+    if (typeof mpState.currentTargetIndex === 'undefined') {
+        mpState.currentTargetIndex = Math.floor(Math.random() * players.length);
+    }
+    
+    return players[mpState.currentTargetIndex];
 }
 
 // Clean up resources when leaving a game
@@ -775,6 +937,10 @@ export function cleanupMultiplayerResources() {
         }
     });
     mpState.otherPlayerMeshes = {};
+    
+    // Reset bullet sync state
+    mpState.bulletSyncData = {};
+    mpState.lastBulletId = 0;
 }
 
 // Handle player death in multiplayer
@@ -942,7 +1108,7 @@ function handleGameEvent(data) {
     switch(data.event) {
         case "gameStarted":
             if (!state.gameRunning && !mpState.spectatorMode) {
-                startLocalMultiplayerGame();
+                startLocalMultiplayerGame(data.gameSeed || Date.now());
             }
             break;
             
