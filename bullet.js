@@ -571,114 +571,47 @@ function executeBulletPattern(patternName, elapsedTime) {
 
 // --- Bullet Collision Check ---
 export function checkBulletCollisions() {
-    const { player, playerHealth, bullets, replayMode, multiplayerMode, multiplayerSpectator } = state;
-    // Skip collision checks entirely in replay mode or if player is a spectator
-    if (replayMode || !player || !player.visible || playerHealth <= 0 || multiplayerSpectator) return 0;
+    const { player, playerHealth, bullets, replayMode } = state;
+    // Skip collision checks entirely in replay mode
+    if (replayMode || !player || !player.visible || playerHealth <= 0) return 0;
 
-    let localPlayerDamage = 0;
-    const playerRadius = player.userData?.radius ?? 0.15; // Use player's radius
+    const playerRadius = state.settings.PLAYER_RADIUS ?? 0.15; // Use configured radius
     const playerCenter = player.position;
 
-    // First check collisions with the local player
     for (let i = bullets.length - 1; i >= 0; i--) {
         const bullet = bullets[i];
-        if (!bullet || !bullet.userData) continue;
-        
-        const bulletRadius = bullet.userData.radius || 0.1;
+        // Use stored radius or default
+        const bulletRadius = (bullet.userData && typeof bullet.userData.radius === 'number') ? bullet.userData.radius : 0.1;
         const bulletCenter = bullet.position;
 
         const distanceSq = playerCenter.distanceToSquared(bulletCenter);
         const radiiSumSq = Math.pow(playerRadius + bulletRadius, 2);
 
         if (distanceSq <= radiiSumSq) {
-            // Collision with local player detected
-            const damage = bullet.userData.damage || 5;
-            localPlayerDamage += damage; // Accumulate damage
+            // Collision detected!
+            const damage = (bullet.userData && typeof bullet.userData.damage === 'number') ? bullet.userData.damage : 5; // Get damage
+            // applyDamage is handled in game.js to modify state
+            // hitDetected = true; // Not needed as we return damage immediately
 
             // Clean up the collided bullet
-            cleanupBullet(bullet, i);
-            
-            // We don't break here to allow checking all bullets against the local player
+             if (bullet.material.uniforms) {
+                 Object.values(bullet.material.uniforms).forEach(uniform => {
+                     if (uniform.value && typeof uniform.value.dispose === 'function') {
+                         uniform.value.dispose();
+                     }
+                 });
+             }
+            if (bullet.parent) state.scene.remove(bullet);
+            if (bullet.geometry) bullet.geometry.dispose();
+            if (bullet.material) bullet.material.dispose();
+            bullets.splice(i, 1); // Remove from state array
+
+             return damage; // Return damage amount for the first hit detected
         }
     }
-
-    // If in multiplayer, also check collisions with other players
-    if (multiplayerMode && !replayMode) {
-        const mpState = window.mpState;
-        if (mpState?.isConnected && mpState?.room) {
-            const otherPlayers = mpState.room.presence;
-            
-            for (const clientId in otherPlayers) {
-                if (clientId === mpState.room.clientId) continue; // Skip ourselves
-                
-                const remotePlayer = otherPlayers[clientId];
-                if (remotePlayer.dead || remotePlayer.isSpectator) continue;
-                
-                // Check if we have position data
-                if (typeof remotePlayer.x === 'number' && typeof remotePlayer.y === 'number') {
-                    const remotePlayerPos = new THREE.Vector3(remotePlayer.x, remotePlayer.y, 0);
-                    const remotePlayerRadius = 0.15; // Use standard radius for remote players
-                    
-                    // Check each bullet against this remote player
-                    for (let i = bullets.length - 1; i >= 0; i--) {
-                        const bullet = bullets[i];
-                        if (!bullet || !bullet.userData) continue;
-                        
-                        const bulletRadius = bullet.userData.radius || 0.1;
-                        const bulletCenter = bullet.position;
-                        
-                        const distanceSq = remotePlayerPos.distanceToSquared(bulletCenter);
-                        const radiiSumSq = Math.pow(remotePlayerRadius + bulletRadius, 2);
-                        
-                        if (distanceSq <= radiiSumSq) {
-                            // Remote player hit!
-                            const damage = bullet.userData.damage || 5;
-                            
-                            // Clean up the bullet
-                            cleanupBullet(bullet, i);
-                            
-                            // Request damage for the remote player
-                            import('./multiplayer.js').then(MP => {
-                                MP.requestDamageToPlayer(clientId, damage);
-                            });
-                            
-                            // We don't break here to allow checking all bullets against all remote players
-                        }
-                    }
-                }
-            }
-        }
-    }
-    
-    return localPlayerDamage;
+    return 0; // No collision detected this frame
 }
 
-// Helper function to clean up a bullet
-function cleanupBullet(bullet, index) {
-    if (!bullet) return;
-    
-    // Clean up shader uniforms if present
-    if (bullet.material?.uniforms) {
-        Object.values(bullet.material.uniforms).forEach(uniform => {
-            if (uniform.value && typeof uniform.value.dispose === 'function') {
-                uniform.value.dispose();
-            }
-        });
-    }
-    
-    // Remove from scene and dispose resources
-    if (bullet.parent) state.scene.remove(bullet);
-    if (bullet.geometry) bullet.geometry.dispose();
-    if (bullet.material) bullet.material.dispose();
-    
-    // Remove from bullets array
-    if (index >= 0) {
-        state.bullets.splice(index, 1);
-    }
-}
-
-
-// --- Cleanup Function ---
 export function cleanupBullets() {
     state.bullets.forEach(bullet => {
         if (bullet.material?.uniforms) {
