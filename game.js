@@ -83,28 +83,24 @@ function init() {
 
     // Basic Scene Setup
     state.scene = new THREE.Scene();
-
-    // Update renderer setup with fixed size
-    state.renderer = new THREE.WebGLRenderer({
-        canvas: UI.uiElements.canvas,
-        antialias: true,
-        alpha: true
-    });
-    state.renderer.setSize(640, 480, false); // Set fixed size, disable auto pixel ratio
-
-    // Update camera for fixed aspect ratio
-    const aspect = 640 / 480;
+    const aspect = UI.uiElements.gameContainer.clientWidth / UI.uiElements.gameContainer.clientHeight || 1;
     const frustumSize = 12;
     state.camera = new THREE.OrthographicCamera(
-        frustumSize * aspect / -2,
-        frustumSize * aspect / 2,
-        frustumSize / 2,
-        frustumSize / -2,
-        0.1,
-        1000
+        frustumSize * aspect / -2, frustumSize * aspect / 2,
+        frustumSize / 2, frustumSize / -2,
+        0.1, 1000
     );
     state.camera.position.z = 10;
     originalCameraPos.copy(state.camera.position); // Store initial position
+
+    // Renderer Setup
+    state.renderer = new THREE.WebGLRenderer({
+        canvas: UI.uiElements.canvas,
+        antialias: true,
+        alpha: true // Allow transparent background for CSS styles
+    });
+    state.renderer.setClearColor(0x000000, 0); // Transparent clear color
+    state.renderer.setSize(UI.uiElements.gameContainer.clientWidth, UI.uiElements.gameContainer.clientHeight);
 
     // Lighting
     state.ambientLight = new THREE.AmbientLight(0x404060, 1); // Dim ambient light
@@ -636,27 +632,32 @@ function handleMouseLeave() {
 }
 
 function onWindowResize() {
-    // No need to get container dimensions anymore
-    if (!state.renderer || !state.camera) return;
+    const container = UI.uiElements.gameContainer;
+    if (!container || !state.renderer || !state.camera) return;
 
-    const aspect = 640 / 480;
-    const frustumSize = 12;
+    // Set fixed size if game is running
+    const width = state.gameRunning ? 640 : container.clientWidth;
+    const height = state.gameRunning ? 480 : container.clientHeight;
 
-    // Update camera bounds
+    if (!width || !height) return; // Avoid resizing if dimensions are invalid
+
+    state.renderer.setSize(width, height);
+
+    // Update Orthographic Camera parameters
+    const aspect = width / height;
+    const frustumSize = 12; // Keep consistent frustum size
     state.camera.left = frustumSize * aspect / -2;
     state.camera.right = frustumSize * aspect / 2;
     state.camera.top = frustumSize / 2;
     state.camera.bottom = frustumSize / -2;
     state.camera.updateProjectionMatrix();
 
-    // Always maintain 640x480
-    state.renderer.setSize(640, 480, false);
-
-    // Reposition objects relative to fixed view
+    // Reposition objects relative to the new camera view boundaries
     resetObjectPositions();
 
-    // Update original camera position for shake reset
+    // Update original camera pos used for shake reset
     originalCameraPos.set(state.camera.position.x, state.camera.position.y, state.camera.position.z);
+    console.log("Window resized, camera updated to:", width, "x", height);
 }
 
 function resetObjectPositions() {

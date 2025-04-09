@@ -88,18 +88,21 @@
         </div> <!-- End overlay-content -->
     </div>
 
-    <!-- Game container shown during gameplay -->
-    <div id="game-container" style="display: none;">
-        <canvas id="game-canvas"></canvas>
-        <div id="stats">
-            <p>Health: <span id="player-health">100</span></p>
-            <p>Time Survived: <span id="time-survived">0.00</span>s</p>
-            <p>Intensity: <span id="intensity">0.00</span></p>
-        </div>
-        <!-- Replay Controls Overlay, initially hidden -->
-        <div id="replay-controls" style="display: none;">
-            <span>REPLAY MODE</span>
-            <button id="exit-replay-button">Exit Replay</button>
+    <!-- Add wrapper div around game container -->
+    <div class="game-wrapper">
+        <!-- Game container shown during gameplay -->
+        <div id="game-container" style="display: none;">
+            <canvas id="game-canvas"></canvas>
+            <div id="stats">
+                <p>Health: <span id="player-health">100</span></p>
+                <p>Time Survived: <span id="time-survived">0.00</span>s</p>
+                <p>Intensity: <span id="intensity">0.00</span></p>
+            </div>
+            <!-- Replay Controls Overlay, initially hidden -->
+            <div id="replay-controls" style="display: none;">
+                <span>REPLAY MODE</span>
+                <button id="exit-replay-button">Exit Replay</button>
+            </div>
         </div>
     </div>
 
