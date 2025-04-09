@@ -705,8 +705,15 @@ function handleReplayBulletCollision(event) {
 function updateReplayBulletVisuals(deltaTime) {
     const currentTime = performance.now() / 1000;
     
-    // Update shader uniforms for all bullets
+    // Update shader uniforms AND POSITIONS for all bullets
     state.replayActiveBullets.forEach(bullet => {
+        // Update bullet position - THIS WAS MISSING
+        if (bullet.userData && bullet.userData.velocity) {
+            bullet.position.x += bullet.userData.velocity.x * deltaTime;
+            bullet.position.y += bullet.userData.velocity.y * deltaTime;
+        }
+        
+        // Update shader effects (existing code)
         if (bullet.material instanceof THREE.ShaderMaterial && bullet.material.uniforms) {
             bullet.material.uniforms.u_time.value = currentTime;
             bullet.material.uniforms.u_intensity.value = state.audioData.smoothedIntensity || 0.5;
