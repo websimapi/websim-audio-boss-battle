@@ -14,8 +14,6 @@ export function cacheUIElements() {
         audioUpload: document.getElementById('audio-upload'),
         startButton: document.getElementById('start-button'),
         replayButton: document.getElementById('replay-button'), 
-        shareReplayButton: document.getElementById('share-replay-button'),
-        galleryButton: document.getElementById('gallery-button'),
         audioPlayer: document.getElementById('audio-player'),
         timeSurvivedDisplay: document.getElementById('time-survived'),
         intensityDisplay: document.getElementById('intensity'),
@@ -43,11 +41,7 @@ export function cacheUIElements() {
 
         // Replay Elements
         replayControlsContainer: document.getElementById('replay-controls'), 
-        exitReplayButton: document.getElementById('exit-replay-button'),
-        
-        // Gallery Elements
-        galleryModal: document.getElementById('gallery-modal'),
-        replayDetailsModal: document.getElementById('replay-details-modal'),
+        exitReplayButton: document.getElementById('exit-replay-button'),     
     };
     // Add a check to ensure essential elements were found
     if (!uiElements.canvas || !uiElements.overlay || !uiElements.gameContainer || !uiElements.replayButton) {
@@ -383,8 +377,8 @@ export function updateGameStatsUI() {
      if (playerHealthDisplay) playerHealthDisplay.textContent = Math.max(0, Math.round(playerHealth)).toString();
 }
 
-export function showOverlay(message, showReplayOption = false, showShareOption = false) {
-     const { overlay, overlayMessage, gameContainer, replayButton, shareReplayButton } = uiElements;
+export function showOverlay(message, showReplayOption = false) {
+     const { overlay, overlayMessage, gameContainer, replayButton, startButton, audioUpload } = uiElements;
      const statusMessageElement = overlay?.querySelector('.status-message'); // Use specific class
 
      if (overlay) overlay.style.display = 'flex';
@@ -396,12 +390,6 @@ export function showOverlay(message, showReplayOption = false, showShareOption =
      if (replayButton) {
          replayButton.style.display = (showReplayOption && state.replayData && state.replayData.length > 0) ? 'inline-flex' : 'none'; // Use inline-flex
      }
-     
-     // Show/hide share replay button based on flag
-     if (shareReplayButton) {
-         shareReplayButton.style.display = (showShareOption && state.replayData && state.replayData.length > 0) ? 'inline-flex' : 'none';
-     }
-     
      hideReplayControls(); // Ensure replay controls are hidden when main overlay shows
 
      // Ensure start button state is correct based on audio readiness and pattern validity
@@ -531,6 +519,86 @@ export function updateEnvironmentVisuals(deltaTime) {
             .lerp(new THREE.Color(0x604050), smoothedBass * bassFactor); 
 
         state.ambientLight.color.lerp(ambientTargetColor, Math.min(1, lerpFactorLight * deltaTime));
+    }
+}
+
+// --- Gallery UI Functions ---
+export function showGalleryOverlay() {
+    const galleryHTML = `
+        <div id="gallery-overlay" class="overlay-content">
+            <h2 class="gallery-title">Replay Gallery</h2>
+            <div id="gallery-top-scores">
+                <h3>Top Scores</h3>
+                <div id="scores-list">Loading...</div>
+            </div>
+            <div id="gallery-controls">
+                <button id="close-gallery" class="button secondary-action">
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18">
+                        <path d="M12 10.586l4.95-4.95 1.414 1.414-4.95 4.95 4.95 4.95-1.414 1.414-4.95-4.95-4.95 4.95-1.414-1.414 4.95-4.95-4.95-4.95L7.05 5.636z"/>
+                    </svg>
+                    Close Gallery
+                </button>
+            </div>
+        </div>
+    `;
+
+    const galleryContainer = document.createElement('div');
+    galleryContainer.id = 'gallery-overlay-container';
+    galleryContainer.innerHTML = galleryHTML;
+    document.body.appendChild(galleryContainer);
+
+    // Add event listeners
+    document.getElementById('close-gallery').addEventListener('click', hideGalleryOverlay);
+
+    // Load and display top scores
+    updateTopScores();
+}
+
+export function hideGalleryOverlay() {
+    const gallery = document.getElementById('gallery-overlay-container');
+    if (gallery) {
+        gallery.remove();
+    }
+}
+
+export async function updateTopScores() {
+    const scoresList = document.getElementById('scores-list');
+    if (!scoresList) return;
+
+    try {
+        const topScores = await loadTopScores(state.settings, getEnabledPatternNames());
+        if (!topScores.length) {
+            scoresList.innerHTML = '<p class="no-scores">No scores yet for this configuration!</p>';
+            return;
+        }
+
+        const scoresHTML = topScores.map((replay, index) => `
+            <div class="score-entry">
+                <span class="rank">#${index + 1}</span>
+                <span class="score">${replay.score.toFixed(2)}s</span>
+                <span class="player">${replay.username}</span>
+                <button class="watch-replay button secondary-action" data-replay-id="${replay.id}">
+                    Watch Replay
+                </button>
+            </div>
+        `).join('');
+
+        scoresList.innerHTML = scoresHTML;
+
+        // Add event listeners to replay buttons
+        scoresList.querySelectorAll('.watch-replay').forEach(button => {
+            button.addEventListener('click', async () => {
+                const replayId = button.dataset.replayId;
+                const replay = await loadReplay(replayId);
+                if (replay) {
+                    hideGalleryOverlay();
+                    startReplayFromGallery(replay);
+                }
+            });
+        });
+    } catch (error) {
+        console.error("Error updating scores:", error);
+        scoresList.innerHTML = '<p class="error">Error loading scores. Please try again later.</p>';
     }
 }
 
