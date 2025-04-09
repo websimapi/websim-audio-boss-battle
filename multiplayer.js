@@ -5,6 +5,7 @@ import * as AUDIO from './audio.js';
 import * as THREE from 'three';
 import { PLAYER_RADIUS, PLAYER_COLOR_NORMAL } from './config.js';
 import * as BULLET from './bullet.js';
+import { shakeCamera } from './utils.js';
 
 // Multiplayer State
 export const mpState = {
@@ -23,7 +24,9 @@ export const mpState = {
     lastTargetUpdate: 0,      // Time since last target player update (for bullet targeting)
     syncedBullets: {},        // Store synced bullet data from host
     lastBulletSync: 0,        // Timestamp of last bullet sync
-    bulletIdCounter: 0        // Counter for generating unique bullet IDs
+    bulletIdCounter: 0,       // Counter for generating unique bullet IDs
+    lastBulletHitTime: 0,     // Track last hit time to prevent bullet spam
+    currentTargetIndex: 0,    // Current target index for round-robin targeting
 };
 
 // Initialize WebsimSocket
@@ -125,9 +128,14 @@ function handleRoomStateUpdate(roomState) {
         }
     }
     
-    // Handle synced bullets from host
+    // Handle synced bullets from host (clients only, host manages bullets directly)
     if (roomState.bullets && !mpState.isHost) {
         processSyncedBullets(roomState.bullets);
+    }
+    
+    // Handle bullets from clients (host only)
+    if (roomState.clientBullets && mpState.isHost) {
+        processClientBullets(roomState.clientBullets);
     }
 }
 
@@ -162,6 +170,9 @@ function handlePresenceUpdateRequest(updateRequest, fromClientId) {
                 PLAYER.handlePlayerHit();
             });
             
+            // Add camera shake
+            shakeCamera(updateRequest.amount * 0.01, 150);
+            
             // If player died, handle game over
             if (newHealth <= 0 && state.gameRunning) {
                 handlePlayerDeath();
@@ -186,7 +197,8 @@ function processSyncedBullets(syncedBullets) {
                 velocity: new THREE.Vector3(bulletData.velocity.x, bulletData.velocity.y, 0),
                 size: bulletData.size || 0.1,
                 color: new THREE.Color(bulletData.color || 0xffa500),
-                damage: bulletData.damage || 5
+                damage: bulletData.damage || 5,
+                createdAt: bulletData.createdAt || performance.now()
             };
             
             // Create the bullet using BULLET.createSyncedBullet
@@ -206,45 +218,166 @@ function processSyncedBullets(syncedBullets) {
     });
 }
 
-// Sync bullets from host to clients
+// Process bullets from clients (host only)
+function processClientBullets(clientBullets) {
+    if (!mpState.isHost || !clientBullets || !state.scene) return;
+    
+    // Process each client's bullets
+    Object.entries(clientBullets).forEach(([clientId, bullets]) => {
+        if (clientId === mpState.room.clientId) return; // Skip own bullets
+        
+        // Process each bullet from this client
+        Object.entries(bullets).forEach(([bulletId, bulletData]) => {
+            // Skip if we already have this bullet
+            if (mpState.syncedBullets[bulletId]) return;
+            
+            // Create new bullet based on client data
+            if (bulletData && bulletData.position) {
+                const bulletConfig = {
+                    position: new THREE.Vector3(bulletData.position.x, bulletData.position.y, 0),
+                    velocity: new THREE.Vector3(bulletData.velocity.x, bulletData.velocity.y, 0),
+                    size: bulletData.size || 0.1,
+                    color: new THREE.Color(bulletData.color || 0xffa500),
+                    damage: bulletData.damage || 5,
+                    createdAt: bulletData.createdAt || performance.now(),
+                    fromClient: clientId
+                };
+                
+                // Create the bullet
+                const bullet = BULLET.createSyncedBullet(bulletConfig);
+                if (bullet) {
+                    // Store reference to the synced bullet
+                    mpState.syncedBullets[bulletId] = {
+                        mesh: bullet,
+                        data: bulletData,
+                        fromClient: clientId
+                    };
+                    
+                    // Add to scene and bullet array
+                    state.scene.add(bullet);
+                    state.bullets.push(bullet);
+                    
+                    // Include in the next sync to all clients
+                    addBulletToSyncQueue(bulletId, bulletData);
+                }
+            }
+        });
+    });
+}
+
+// Add a bullet to the sync queue for the next broadcast
+function addBulletToSyncQueue(bulletId, bulletData) {
+    // Will be included in the next syncBulletsToClients call
+    if (!state.syncQueue) state.syncQueue = {};
+    state.syncQueue[bulletId] = bulletData;
+}
+
+// Sync bullets in both directions - from clients to host and host to clients
 export function syncBulletsToClients() {
-    if (!mpState.isHost || !mpState.isConnected || !state.gameRunning) return;
+    if (!mpState.isConnected || !state.gameRunning) return;
     
     // Only sync every 100ms to reduce network traffic
     const now = performance.now();
     if (now - mpState.lastBulletSync < 100) return;
     mpState.lastBulletSync = now;
     
-    // Prepare bullet data to sync
-    const bulletsToSync = {};
-    
-    state.bullets.forEach(bullet => {
-        // Ensure bullet has an ID
-        if (!bullet.userData.syncId) {
-            bullet.userData.syncId = `bullet_${mpState.bulletIdCounter++}`;
+    if (mpState.isHost) {
+        // Host syncs bullets to all clients
+        const bulletsToSync = {};
+        
+        // Include sync queue bullets (from clients)
+        if (state.syncQueue) {
+            Object.assign(bulletsToSync, state.syncQueue);
         }
         
-        // Add bullet data to sync object
-        bulletsToSync[bullet.userData.syncId] = {
-            position: {
-                x: bullet.position.x,
-                y: bullet.position.y
-            },
-            velocity: {
-                x: bullet.userData.velocity.x,
-                y: bullet.userData.velocity.y
-            },
-            size: bullet.userData.radius || 0.1,
-            color: bullet.material.uniforms?.u_color?.value.getHex() || 0xffa500,
-            damage: bullet.userData.damage || 5,
-            createdAt: bullet.userData.spawnTime || now
-        };
-    });
-    
-    // Update room state with bullets
-    mpState.room.updateRoomState({
-        bullets: bulletsToSync
-    });
+        // Include host bullets
+        state.bullets.forEach(bullet => {
+            // Skip already synced bullets
+            if (bullet.userData.synced) return;
+            
+            // Ensure bullet has an ID
+            if (!bullet.userData.syncId) {
+                bullet.userData.syncId = `bullet_host_${mpState.bulletIdCounter++}`;
+            }
+            
+            // Add bullet data to sync object
+            bulletsToSync[bullet.userData.syncId] = {
+                position: {
+                    x: bullet.position.x,
+                    y: bullet.position.y
+                },
+                velocity: {
+                    x: bullet.userData.velocity.x,
+                    y: bullet.userData.velocity.y
+                },
+                size: bullet.userData.radius || 0.1,
+                color: bullet.material.uniforms?.u_color?.value.getHex() || 0xffa500,
+                damage: bullet.userData.damage || 5,
+                createdAt: bullet.userData.spawnTime || now,
+                fromHost: true
+            };
+            
+            // Mark as synced
+            bullet.userData.synced = true;
+        });
+        
+        // Update room state with bullets if there are any to sync
+        if (Object.keys(bulletsToSync).length > 0) {
+            mpState.room.updateRoomState({
+                bullets: bulletsToSync
+            });
+        }
+        
+        // Clear sync queue
+        state.syncQueue = {};
+    } else {
+        // Clients sync their bullets to the host
+        const clientBullets = {};
+        
+        // Find all bullets from this client
+        state.bullets.forEach(bullet => {
+            // Skip synced or from-host bullets
+            if (bullet.userData.synced || bullet.userData.fromHost) return;
+            
+            // Ensure bullet has an ID
+            if (!bullet.userData.syncId) {
+                bullet.userData.syncId = `bullet_client_${mpState.room.clientId}_${mpState.bulletIdCounter++}`;
+            }
+            
+            // Add bullet data to sync object
+            clientBullets[bullet.userData.syncId] = {
+                position: {
+                    x: bullet.position.x,
+                    y: bullet.position.y
+                },
+                velocity: {
+                    x: bullet.userData.velocity.x,
+                    y: bullet.userData.velocity.y
+                },
+                size: bullet.userData.radius || 0.1,
+                color: bullet.material.uniforms?.u_color?.value.getHex() || 0xffa500,
+                damage: bullet.userData.damage || 5,
+                createdAt: bullet.userData.spawnTime || now
+            };
+            
+            // Mark as synced
+            bullet.userData.synced = true;
+        });
+        
+        // Update room state with client bullets if there are any
+        if (Object.keys(clientBullets).length > 0) {
+            // Get the current clientBullets state or initialize it
+            const currentClientBullets = mpState.room.roomState.clientBullets || {};
+            
+            // Update room state with client bullets under the client's ID
+            mpState.room.updateRoomState({
+                clientBullets: {
+                    ...currentClientBullets,
+                    [mpState.room.clientId]: clientBullets
+                }
+            });
+        }
+    }
 }
 
 // Check collisions for multiplayer specifically
@@ -257,13 +390,18 @@ export function checkMultiplayerCollisions() {
     const playerRadius = PLAYER_RADIUS;
     const playerCenter = state.player.position;
     
+    // Implement bullet hit cooldown to prevent double-hits
+    const now = performance.now();
+    const hitCooldown = 100; // 100ms between hits
+    
     // Check each bullet
     for (let i = state.bullets.length - 1; i >= 0; i--) {
         const bullet = state.bullets[i];
         if (!bullet) continue;
         
-        // Skip if this bullet is from this client (if we're the host)
-        if (mpState.isHost && bullet.userData && bullet.userData.fromHost) continue;
+        // Skip if this bullet is from this client
+        if (bullet.userData && bullet.userData.fromClient === mpState.room.clientId) continue;
+        if (mpState.isHost && bullet.userData && !bullet.userData.fromClient && !bullet.userData.synced) continue;
         
         // Get bullet radius
         const bulletRadius = bullet.userData && typeof bullet.userData.radius === 'number' 
@@ -273,8 +411,10 @@ export function checkMultiplayerCollisions() {
         const distanceSq = playerCenter.distanceToSquared(bullet.position);
         const radiiSumSq = Math.pow(playerRadius + bulletRadius, 2);
         
-        if (distanceSq <= radiiSumSq) {
+        if (distanceSq <= radiiSumSq && now - mpState.lastBulletHitTime >= hitCooldown) {
             // Collision detected!
+            mpState.lastBulletHitTime = now;
+            
             const damage = bullet.userData && typeof bullet.userData.damage === 'number' 
                 ? bullet.userData.damage : 5;
             
@@ -300,8 +440,11 @@ export function checkMultiplayerCollisions() {
                 PLAYER.handlePlayerHit();
             });
             
+            // Add camera shake
+            shakeCamera(damage * 0.01, 150);
+            
             // Clean up the bullet
-            if (bullet.material.uniforms) {
+            if (bullet.material && bullet.material.uniforms) {
                 Object.values(bullet.material.uniforms).forEach(uniform => {
                     if (uniform.value && typeof uniform.value.dispose === 'function') {
                         uniform.value.dispose();
@@ -313,6 +456,11 @@ export function checkMultiplayerCollisions() {
             if (bullet.material) bullet.material.dispose();
             state.bullets.splice(i, 1);
             
+            // Remove from synced bullets record if it exists
+            if (bullet.userData && bullet.userData.syncId) {
+                delete mpState.syncedBullets[bullet.userData.syncId];
+            }
+            
             // If player died, handle game over
             if (newHealth <= 0 && state.gameRunning) {
                 handlePlayerDeath();
@@ -320,6 +468,71 @@ export function checkMultiplayerCollisions() {
             
             break; // Exit loop after taking damage from one bullet
         }
+    }
+    
+    // Also check collision with other players' bullets
+    checkOtherPlayerCollisions();
+}
+
+// Check collisions between bullets and other player meshes
+function checkOtherPlayerCollisions() {
+    if (mpState.isHost) {
+        Object.entries(mpState.otherPlayerMeshes).forEach(([clientId, playerInfo]) => {
+            if (!playerInfo || !playerInfo.mesh || playerInfo.dead) return;
+            
+            const playerRadius = PLAYER_RADIUS;
+            const playerCenter = playerInfo.mesh.position;
+            
+            for (let i = state.bullets.length - 1; i >= 0; i--) {
+                const bullet = state.bullets[i];
+                if (!bullet) continue;
+                
+                // Skip if this bullet is from this player
+                if (bullet.userData && bullet.userData.fromClient === clientId) continue;
+                
+                // Get bullet radius
+                const bulletRadius = bullet.userData && typeof bullet.userData.radius === 'number' 
+                    ? bullet.userData.radius : 0.1;
+                
+                // Distance check
+                const distanceSq = playerCenter.distanceToSquared(bullet.position);
+                const radiiSumSq = Math.pow(playerRadius + bulletRadius, 2);
+                
+                if (distanceSq <= radiiSumSq) {
+                    // Collision detected with other player!
+                    const damage = bullet.userData && typeof bullet.userData.damage === 'number' 
+                        ? bullet.userData.damage : 5;
+                    
+                    console.log(`Player ${clientId} hit by bullet! Taking ${damage} damage`);
+                    
+                    // Request presence update for the hit player
+                    mpState.room.requestPresenceUpdate(clientId, {
+                        type: 'damage',
+                        amount: damage
+                    });
+                    
+                    // Clean up the bullet
+                    if (bullet.material && bullet.material.uniforms) {
+                        Object.values(bullet.material.uniforms).forEach(uniform => {
+                            if (uniform.value && typeof uniform.value.dispose === 'function') {
+                                uniform.value.dispose();
+                            }
+                        });
+                    }
+                    if (bullet.parent) state.scene.remove(bullet);
+                    if (bullet.geometry) bullet.geometry.dispose();
+                    if (bullet.material) bullet.material.dispose();
+                    state.bullets.splice(i, 1);
+                    
+                    // Remove from synced bullets if needed
+                    if (bullet.userData && bullet.userData.syncId) {
+                        delete mpState.syncedBullets[bullet.userData.syncId];
+                    }
+                    
+                    break; // Exit loop after one hit per player
+                }
+            }
+        });
     }
 }
 

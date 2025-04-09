@@ -188,6 +188,9 @@ function gameLoop(timestamp) {
             // Update player position
             MP.updatePlayerPosition();
             
+            // Sync bullets both ways - from host to clients and clients to host
+            MP.syncBulletsToClients();
+            
             // Don't handle collisions if spectator
             if (state.multiplayerSpectator) {
                 // Ensure player is semi-transparent if spectator

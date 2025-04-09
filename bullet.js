@@ -212,11 +212,15 @@ export function spawnBullet(spawnConfig) {
         velocity: direction.multiplyScalar(finalSpeed),
         spawnTime: performance.now(),
         damage: 5 + Math.floor(intensity * 5 + bass * 5 + lowMid * 3) + Math.floor(difficultyFactor * 4),
-        radius: bulletSize // Store radius for collision
+        radius: bulletSize, // Store radius for collision
+        syncId: null, // Will be set during sync if needed
+        synced: false // Track whether this bullet has been synced
     };
 
-    if (state.multiplayerMode) {
+    if (state.multiplayerMode && state.mpState.isHost) {
         bullet.userData.fromHost = true;
+    } else if (state.multiplayerMode && !state.mpState.isHost) {
+        bullet.userData.fromClient = state.mpState.room.clientId;
     }
 
     state.bullets.push(bullet); // Add to the global bullets array in state
