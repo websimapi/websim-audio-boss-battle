@@ -157,7 +157,7 @@ export function spawnBullet(spawnConfig) {
     
     // Determine target for multiplayer
     let targetPlayer = player;
-    if (state.multiplayerMode && !state.replayMode) {
+    if (state.multiplayerMode && !state.multiplayerSpectator) {
         // Import mpState functions for targeting
         import('./multiplayer.js').then(MP => {
             // Get target player based on targeting strategy
@@ -215,10 +215,60 @@ export function spawnBullet(spawnConfig) {
         radius: bulletSize // Store radius for collision
     };
 
+    if (state.multiplayerMode) {
+        bullet.userData.fromHost = true;
+    }
+
     state.bullets.push(bullet); // Add to the global bullets array in state
     scene.add(bullet);
+
+    return bullet;
 }
 
+// New function to create synced bullets
+export function createSyncedBullet(config) {
+    if (!config.position || !config.velocity) {
+        console.error("Cannot create synced bullet: Missing position or velocity");
+        return null;
+    }
+    
+    // Create geometry based on size or default
+    const bulletSize = config.size || 0.1;
+    const bulletGeometry = new THREE.CircleGeometry(bulletSize, 16);
+    
+    // Create material with the provided color
+    const bulletColor = config.color || new THREE.Color(0xffa500);
+    const bulletMaterial = new THREE.ShaderMaterial({
+        uniforms: {
+            u_color: { value: bulletColor },
+            u_time: { value: performance.now() / 1000 },
+            u_intensity: { value: 0.5 }, // Default values
+            u_bass: { value: 0.5 },
+            u_treble: { value: 0.5 }
+        },
+        vertexShader: bulletVertexShader,
+        fragmentShader: bulletFragmentShader,
+        transparent: true,
+        side: THREE.DoubleSide
+    });
+    
+    // Create the bullet mesh
+    const bullet = new THREE.Mesh(bulletGeometry, bulletMaterial);
+    
+    // Set position
+    bullet.position.copy(config.position);
+    
+    // Store data in userData
+    bullet.userData = {
+        velocity: config.velocity,
+        spawnTime: config.createdAt || performance.now(),
+        damage: config.damage || 5,
+        radius: bulletSize,
+        synced: true // Mark as synced from host
+    };
+    
+    return bullet;
+}
 
 // --- Bullet Updating and Pattern Logic ---
 export function updateBullets(deltaTime, elapsedTime) {
@@ -268,9 +318,7 @@ export function updateBullets(deltaTime, elapsedTime) {
             if (fallbackPattern && state.currentBulletPattern !== fallbackPattern) {
                  state.currentBulletPattern = fallbackPattern;
                  console.log(`Time: ${elapsedTime.toFixed(1)}s, Falling back to pattern: ${state.currentBulletPattern}`);
-                 state.lastPatternChangeTime = elapsedTime; // Treat as a pattern change
-                 executeBulletPattern(state.currentBulletPattern, elapsedTime);
-                 state.lastBulletSpawnTime = elapsedTime;
+                 state.lastPatternChangeTime = elapsedTime;
             }
         }
     }
@@ -322,6 +370,17 @@ export function updateBullets(deltaTime, elapsedTime) {
         }
     }
 
+    // Sync bullets if in multiplayer mode and we're the host
+    if (state.multiplayerMode && state.gameRunning) {
+        import('./multiplayer.js').then(MP => {
+            if (MP.mpState.isHost) {
+                MP.syncBulletsToClients();
+            }
+            
+            // Check collisions in multiplayer mode
+            MP.checkMultiplayerCollisions();
+        });
+    }
 
     // --- Update Existing Bullets ---
     const removalMargin = 2; // Extra margin outside the screen to remove bullets

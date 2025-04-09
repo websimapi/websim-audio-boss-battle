@@ -195,6 +195,9 @@ function gameLoop(timestamp) {
                     state.player.material.transparent = true;
                     state.player.material.opacity = 0.4;
                 }
+            } else {
+                // For multiplayer, use the dedicated multiplayer collision check
+                MP.checkMultiplayerCollisions();
             }
             
             // Update multiplayer display
@@ -249,8 +252,8 @@ function gameLoop(timestamp) {
             PLAYER.handleRegeneration(currentTime);
         }
 
-        // Collision Detection only in normal mode and not as spectator
-        if (!state.replayMode && !state.multiplayerSpectator) {
+        // Collision Detection only in normal mode and not as spectator or multiplayer
+        if (!state.multiplayerSpectator && !state.multiplayerMode) {
             checkCollisions();
         }
     }

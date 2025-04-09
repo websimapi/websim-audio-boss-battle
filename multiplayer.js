@@ -4,6 +4,7 @@ import * as UI from './ui.js';
 import * as AUDIO from './audio.js';
 import * as THREE from 'three';
 import { PLAYER_RADIUS, PLAYER_COLOR_NORMAL } from './config.js';
+import * as BULLET from './bullet.js';
 
 // Multiplayer State
 export const mpState = {
@@ -19,7 +20,10 @@ export const mpState = {
     spectatorMode: false,     // Is current client a spectator?
     gameSettings: {},         // Game settings for the multiplayer match
     otherPlayerMeshes: {},    // Store other player meshes for rendering
-    lastTargetUpdate: 0       // Time since last target player update (for bullet targeting)
+    lastTargetUpdate: 0,      // Time since last target player update (for bullet targeting)
+    syncedBullets: {},        // Store synced bullet data from host
+    lastBulletSync: 0,        // Timestamp of last bullet sync
+    bulletIdCounter: 0        // Counter for generating unique bullet IDs
 };
 
 // Initialize WebsimSocket
@@ -120,13 +124,18 @@ function handleRoomStateUpdate(roomState) {
             loadAudioFromUrl(roomState.audioUrl);
         }
     }
+    
+    // Handle synced bullets from host
+    if (roomState.bullets && !mpState.isHost) {
+        processSyncedBullets(roomState.bullets);
+    }
 }
 
 // Handle presence update requests
 function handlePresenceUpdateRequest(updateRequest, fromClientId) {
     console.log("Presence update request from", fromClientId, ":", updateRequest);
     
-    // Handle damage received from other players
+    // Handle damage received from other players or bullets
     if (updateRequest.type === 'damage' && state.gameRunning && !state.replayMode) {
         // Apply damage to local player
         const clientPresence = mpState.room.presence[mpState.room.clientId];
@@ -134,6 +143,8 @@ function handlePresenceUpdateRequest(updateRequest, fromClientId) {
             // Get current health
             const currentHealth = state.playerHealth;
             const newHealth = Math.max(0, currentHealth - updateRequest.amount);
+            
+            console.log(`Taking damage: ${updateRequest.amount}, Health: ${currentHealth} -> ${newHealth}`);
             
             // Update local state
             state.playerHealth = newHealth;
@@ -155,6 +166,159 @@ function handlePresenceUpdateRequest(updateRequest, fromClientId) {
             if (newHealth <= 0 && state.gameRunning) {
                 handlePlayerDeath();
             }
+        }
+    }
+}
+
+// Process synced bullets from the host
+function processSyncedBullets(syncedBullets) {
+    if (!syncedBullets || !state.scene) return;
+    
+    // Process each bullet from the host
+    Object.entries(syncedBullets).forEach(([bulletId, bulletData]) => {
+        // Skip if we already have this bullet
+        if (mpState.syncedBullets[bulletId]) return;
+        
+        // Create new bullet based on host data
+        if (bulletData && bulletData.position) {
+            const bulletConfig = {
+                position: new THREE.Vector3(bulletData.position.x, bulletData.position.y, 0),
+                velocity: new THREE.Vector3(bulletData.velocity.x, bulletData.velocity.y, 0),
+                size: bulletData.size || 0.1,
+                color: new THREE.Color(bulletData.color || 0xffa500),
+                damage: bulletData.damage || 5
+            };
+            
+            // Create the bullet using BULLET.createSyncedBullet
+            const bullet = BULLET.createSyncedBullet(bulletConfig);
+            if (bullet) {
+                // Store reference to the synced bullet
+                mpState.syncedBullets[bulletId] = {
+                    mesh: bullet,
+                    data: bulletData
+                };
+                
+                // Add to scene and bullet array
+                state.scene.add(bullet);
+                state.bullets.push(bullet);
+            }
+        }
+    });
+}
+
+// Sync bullets from host to clients
+export function syncBulletsToClients() {
+    if (!mpState.isHost || !mpState.isConnected || !state.gameRunning) return;
+    
+    // Only sync every 100ms to reduce network traffic
+    const now = performance.now();
+    if (now - mpState.lastBulletSync < 100) return;
+    mpState.lastBulletSync = now;
+    
+    // Prepare bullet data to sync
+    const bulletsToSync = {};
+    
+    state.bullets.forEach(bullet => {
+        // Ensure bullet has an ID
+        if (!bullet.userData.syncId) {
+            bullet.userData.syncId = `bullet_${mpState.bulletIdCounter++}`;
+        }
+        
+        // Add bullet data to sync object
+        bulletsToSync[bullet.userData.syncId] = {
+            position: {
+                x: bullet.position.x,
+                y: bullet.position.y
+            },
+            velocity: {
+                x: bullet.userData.velocity.x,
+                y: bullet.userData.velocity.y
+            },
+            size: bullet.userData.radius || 0.1,
+            color: bullet.material.uniforms?.u_color?.value.getHex() || 0xffa500,
+            damage: bullet.userData.damage || 5,
+            createdAt: bullet.userData.spawnTime || now
+        };
+    });
+    
+    // Update room state with bullets
+    mpState.room.updateRoomState({
+        bullets: bulletsToSync
+    });
+}
+
+// Check collisions for multiplayer specifically
+export function checkMultiplayerCollisions() {
+    if (!mpState.isConnected || !state.gameRunning || state.replayMode) return;
+    
+    // Only detect collisions if we're not a spectator and have a player
+    if (mpState.spectatorMode || !state.player || state.playerHealth <= 0) return;
+    
+    const playerRadius = PLAYER_RADIUS;
+    const playerCenter = state.player.position;
+    
+    // Check each bullet
+    for (let i = state.bullets.length - 1; i >= 0; i--) {
+        const bullet = state.bullets[i];
+        if (!bullet) continue;
+        
+        // Skip if this bullet is from this client (if we're the host)
+        if (mpState.isHost && bullet.userData && bullet.userData.fromHost) continue;
+        
+        // Get bullet radius
+        const bulletRadius = bullet.userData && typeof bullet.userData.radius === 'number' 
+            ? bullet.userData.radius : 0.1;
+        
+        // Simple distance check
+        const distanceSq = playerCenter.distanceToSquared(bullet.position);
+        const radiiSumSq = Math.pow(playerRadius + bulletRadius, 2);
+        
+        if (distanceSq <= radiiSumSq) {
+            // Collision detected!
+            const damage = bullet.userData && typeof bullet.userData.damage === 'number' 
+                ? bullet.userData.damage : 5;
+            
+            console.log(`Hit by bullet! Taking ${damage} damage`);
+            
+            // Apply damage to self
+            const currentHealth = state.playerHealth;
+            const newHealth = Math.max(0, currentHealth - damage);
+            
+            // Update local state
+            state.playerHealth = newHealth;
+            
+            // Update presence
+            mpState.room.updatePresence({
+                health: newHealth,
+                dead: newHealth <= 0,
+                x: state.player.position.x,
+                y: state.player.position.y
+            });
+            
+            // Handle player hit visuals
+            import('./player.js').then(PLAYER => {
+                PLAYER.handlePlayerHit();
+            });
+            
+            // Clean up the bullet
+            if (bullet.material.uniforms) {
+                Object.values(bullet.material.uniforms).forEach(uniform => {
+                    if (uniform.value && typeof uniform.value.dispose === 'function') {
+                        uniform.value.dispose();
+                    }
+                });
+            }
+            if (bullet.parent) state.scene.remove(bullet);
+            if (bullet.geometry) bullet.geometry.dispose();
+            if (bullet.material) bullet.material.dispose();
+            state.bullets.splice(i, 1);
+            
+            // If player died, handle game over
+            if (newHealth <= 0 && state.gameRunning) {
+                handlePlayerDeath();
+            }
+            
+            break; // Exit loop after taking damage from one bullet
         }
     }
 }
