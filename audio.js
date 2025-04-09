@@ -2,59 +2,6 @@
 
 let audioContext, analyser, source, dataArray;
 
-export async function loadAudioWithProxies(originalUrl) {
-    // List of CORS proxies to try
-    const proxies = [
-        // Try direct URL first
-        url => url,
-        // Then try various proxies
-        url => `https://cors-anywhere.herokuapp.com/${url}`,
-        url => `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`,
-        url => `https://thingproxy.freeboard.io/fetch/${url}`,
-        url => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(url)}`,
-        url => `https://yacdn.org/proxy/${url}`,
-        url => `https://api.sangy.co/cors?url=${encodeURIComponent(url)}`
-    ];
-    
-    let lastError = null;
-    
-    console.log("Attempting to load audio from:", originalUrl);
-    
-    // Try each proxy in sequence
-    for (const proxyFn of proxies) {
-        try {
-            const proxyUrl = proxyFn(originalUrl);
-            console.log("Trying proxy:", proxyUrl);
-            
-            // Fetch the audio file
-            const response = await fetch(proxyUrl, { 
-                method: 'GET',
-                mode: 'cors',
-                cache: 'no-cache'
-            });
-            
-            if (!response.ok) {
-                throw new Error(`HTTP error! status: ${response.status}`);
-            }
-            
-            // Get audio as blob
-            const blob = await response.blob();
-            // Create object URL
-            const audioUrl = URL.createObjectURL(blob);
-            
-            console.log("Successfully loaded audio via proxy:", proxyUrl);
-            return audioUrl;
-        } catch (error) {
-            console.warn(`Failed to load audio with proxy: ${error.message}`);
-            lastError = error;
-            // Continue to next proxy
-        }
-    }
-    
-    // If we get here, all proxies failed
-    throw new Error(`All proxies failed to load audio: ${lastError?.message}`);
-}
-
 export function setupAudioContext(audioPlayer, startButton, overlayMessage) {
     // Attempt to close existing context if it's broken or needs replacing
     if (audioContext) {
