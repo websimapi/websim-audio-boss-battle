@@ -73,16 +73,25 @@ async function fetchAudioFileFromPlayer() {
 }
 
 export async function loadTopScores(settings, patterns) {
-    // Create a unique key for this configuration
-    const configKey = JSON.stringify({
-        settings: settings,
-        patterns: patterns.sort() // Sort patterns for consistent comparison
-    });
-
     try {
-        // Get all replays using collection().getList()
-        const replays = await room.collection('replay').getList();
+        // Get all replays
+        const replays = room.collection('replay').getList() || [];
+        
+        if (!Array.isArray(replays)) {
+            console.warn("Unexpected replays response:", replays);
+            return [];
+        }
+
+        // Create a unique key for this configuration
+        const configKey = JSON.stringify({
+            settings: settings,
+            patterns: (patterns || []).sort()
+        });
+
         const matchingReplays = replays.filter(replay => {
+            if (!replay || !replay.settings || !Array.isArray(replay.patterns)) {
+                return false;
+            }
             const replayConfig = JSON.stringify({
                 settings: replay.settings,
                 patterns: replay.patterns.sort()
@@ -112,4 +121,55 @@ export async function loadReplay(replayId) {
         console.error("Error loading replay:", error);
         return null;
     }
+}
+
+export function showGalleryOverlay() {
+    // First remove any existing gallery overlay
+    const existingGallery = document.getElementById('gallery-overlay-container');
+    if (existingGallery) {
+        existingGallery.remove();
+    }
+
+    const galleryHTML = `
+        <div id="gallery-overlay" class="overlay-content">
+            <h2 class="gallery-title">Replay Gallery</h2>
+            <div id="gallery-top-scores">
+                <h3>Top Scores</h3>
+                <div id="scores-list">Loading...</div>
+            </div>
+            <div id="gallery-controls">
+                <button id="close-gallery" class="button secondary-action">
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="18" height="18">
+                        <path d="M12 10.586l4.95-4.95 1.414 1.414-4.95 4.95 4.95 4.95-1.414 1.414-4.95-4.95-4.95 4.95-1.414-1.414 4.95-4.95-4.95-4.95L7.05 5.636z"/>
+                    </svg>
+                    Close Gallery
+                </button>
+            </div>
+        </div>
+    `;
+
+    const galleryContainer = document.createElement('div');
+    galleryContainer.id = 'gallery-overlay-container';
+    galleryContainer.innerHTML = galleryHTML;
+    document.body.appendChild(galleryContainer);
+
+    // Add event listeners with error handling
+    const closeButton = document.getElementById('close-gallery');
+    if (closeButton) {
+        closeButton.addEventListener('click', () => {
+            hideGalleryOverlay();
+            // Show the main overlay again after closing gallery
+            const { showOverlay } = require('./ui.js');
+            showOverlay("Upload an audio file, adjust settings, and press Start!");
+        });
+    }
+
+    // Load and display top scores immediately
+    updateTopScores().catch(error => {
+        console.error("Error updating scores:", error);
+        const scoresList = document.getElementById('scores-list');
+        if (scoresList) {
+            scoresList.innerHTML = '<p class="error">Error loading scores. Please try again later.</p>';
+        }
+    });
 }

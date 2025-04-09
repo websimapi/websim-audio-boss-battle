@@ -42,10 +42,11 @@ export function cacheUIElements() {
         // Replay Elements
         replayControlsContainer: document.getElementById('replay-controls'), 
         exitReplayButton: document.getElementById('exit-replay-button'),     
+        openGalleryButton: document.getElementById('open-gallery'),
     };
     // Add a check to ensure essential elements were found
-    if (!uiElements.canvas || !uiElements.overlay || !uiElements.gameContainer || !uiElements.replayButton) {
-        console.error("Essential UI elements (canvas, overlay, gameContainer, replayButton) not found! Check HTML IDs.");
+    if (!uiElements.canvas || !uiElements.overlay || !uiElements.gameContainer || !uiElements.replayButton || !uiElements.openGalleryButton) {
+        console.error("Essential UI elements (canvas, overlay, gameContainer, replayButton, openGalleryButton) not found! Check HTML IDs.");
     }
 }
 
@@ -103,6 +104,9 @@ export function setupUIEventListeners() {
         // showOverlay is called by stopGame, which should handle showing the regular overlay
     });
 
+    document.getElementById('open-gallery')?.addEventListener('click', () => {
+        showGalleryOverlay();
+    });
 
     // Control Scheme Selection
     uiElements.controlSchemeRadios?.forEach(radio => {
@@ -378,21 +382,26 @@ export function updateGameStatsUI() {
 }
 
 export function showOverlay(message, showReplayOption = false) {
-     const { overlay, overlayMessage, gameContainer, replayButton, startButton, audioUpload } = uiElements;
-     const statusMessageElement = overlay?.querySelector('.status-message'); // Use specific class
+     const { overlay, overlayMessage, gameContainer, replayButton, startButton, audioUpload, openGalleryButton } = uiElements;
+     const statusMessageElement = overlay?.querySelector('.status-message');
 
      if (overlay) overlay.style.display = 'flex';
-     if (statusMessageElement) statusMessageElement.textContent = message; // Update the correct paragraph
+     if (statusMessageElement) statusMessageElement.textContent = message;
      if (gameContainer) gameContainer.style.display = 'none';
-     setSettingsEnabled(true); // Enable settings when overlay is shown
+     setSettingsEnabled(true);
 
      // Show/hide replay button based on flag and if data exists
      if (replayButton) {
-         replayButton.style.display = (showReplayOption && state.replayData && state.replayData.length > 0) ? 'inline-flex' : 'none'; // Use inline-flex
+         replayButton.style.display = (showReplayOption && state.replayData && state.replayData.length > 0) ? 'inline-flex' : 'none';
      }
-     hideReplayControls(); // Ensure replay controls are hidden when main overlay shows
+    
+     // Ensure gallery button container remains visible
+     const galleryButtonContainer = document.getElementById('gallery-button-container');
+     if (galleryButtonContainer) {
+         galleryButtonContainer.style.display = 'block';
+     }
 
-     // Ensure start button state is correct based on audio readiness and pattern validity
+     hideReplayControls();
      validatePatternSelection();
 }
 
@@ -652,5 +661,3 @@ export function showSubmitScoreOverlay(onSubmit) {
 
     setSettingsEnabled(true);
 }
-
-// Make sure uiElements is accessible if needed elsewhere, though it's mostly used internally here.
