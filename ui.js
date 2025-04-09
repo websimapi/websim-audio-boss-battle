@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { availablePatterns, setPatternEnabled, getEnabledPatternNames } from './config.js';
 import { setupAudioContext as initializeAudio, closeAudioContext } from './audio.js';
 import { state, startGame, stopGame, resetGameState, startReplay, loadSharedReplay } from './game.js';
+import * as DB from './db.js'; // Import our database module
 
 // --- DOM Element References ---
 // Make uiElements exportable so other modules could potentially access it if needed (though prefer passing elements)
@@ -546,20 +547,137 @@ export function updateEnvironmentVisuals(deltaTime) {
 }
 
 // --- Replay Gallery Functions ---
-function showReplayGallery() {
-    if (uiElements.galleryOverlay) {
-        uiElements.galleryOverlay.style.display = 'flex';
-        uiElements.overlay.style.display = 'none';
-        
-        // Load replays when gallery is opened
-        refreshReplayList();
+async function handleShareReplay() {
+    if (!state.replayData || state.replayData.length === 0 || !state.bulletReplayEvents || !state.recordedAudioData) {
+        alert("No replay data available to share. Please play a game first.");
+        return;
     }
-}
-
-function hideReplayGallery() {
-    if (uiElements.galleryOverlay) {
-        uiElements.galleryOverlay.style.display = 'none';
-        uiElements.overlay.style.display = 'flex';
+    
+    try {
+        // Show upload progress overlay
+        if (uiElements.uploadProgressOverlay) {
+            uiElements.uploadProgressOverlay.style.display = 'flex';
+        }
+        
+        if (uiElements.uploadStatus) {
+            uiElements.uploadStatus.textContent = "Uploading audio file...";
+        }
+        
+        if (uiElements.uploadProgressBar) {
+            uiElements.uploadProgressBar.style.width = "10%";
+        }
+        
+        // Get audio file
+        const audioPlayer = uiElements.audioPlayer;
+        if (!audioPlayer || !audioPlayer.src || audioPlayer.readyState < audioPlayer.HAVE_METADATA) {
+            throw new Error("Audio not loaded properly");
+        }
+        
+        // Convert blob URL to actual Blob object
+        const response = await fetch(audioPlayer.src);
+        const blob = await response.blob();
+        
+        // Create a File object from the Blob
+        const fileName = audioPlayer.src.split('/').pop() || "audio-file";
+        const audioFile = new File([blob], fileName, { type: blob.type });
+        
+        // Update progress
+        if (uiElements.uploadProgressBar) {
+            uiElements.uploadProgressBar.style.width = "30%";
+        }
+        
+        // Upload the file to get a URL
+        if (uiElements.uploadStatus) {
+            uiElements.uploadStatus.textContent = "Processing audio...";
+        }
+        
+        console.log("Uploading audio file...");
+        const audioUrl = await window.websim.upload(audioFile);
+        console.log("Audio uploaded successfully:", audioUrl);
+        
+        // Update progress
+        if (uiElements.uploadProgressBar) {
+            uiElements.uploadProgressBar.style.width = "60%";
+        }
+        
+        if (uiElements.uploadStatus) {
+            uiElements.uploadStatus.textContent = "Saving replay data...";
+        }
+        
+        // Get song name from file name
+        const songName = audioFile.name.replace(/\.[^/.]+$/, "") || "Unknown Song"; // Remove extension
+        
+        // Prepare replay data for database
+        const replayData = {
+            songName: songName,
+            audioUrl: audioUrl,
+            duration: state.elapsedTime,
+            score: Math.round(state.elapsedTime * 10), // Simple score based on time survived
+            settings: { ...state.settings }, // Create a copy of settings
+            playerData: state.replayData,
+            bulletEvents: state.bulletReplayEvents,
+            audioData: state.recordedAudioData,
+            gameSeed: state.gameSeed
+        };
+        
+        console.log("Prepared replay data:", {
+            songName: replayData.songName,
+            duration: replayData.duration,
+            settingsKeys: Object.keys(replayData.settings || {}),
+            playerDataLength: replayData.playerData?.length,
+            bulletEventsLength: replayData.bulletEvents?.length,
+            audioDataLength: replayData.audioData?.length
+        });
+        
+        // Update progress
+        if (uiElements.uploadProgressBar) {
+            uiElements.uploadProgressBar.style.width = "80%";
+        }
+        
+        // Get DB instance from our db.js module instead of using window.room
+        const room = DB.getRoom();
+        if (!room) {
+            throw new Error("Database connection not available");
+        }
+        
+        console.log("Saving replay to database...");
+        // Save to database using our db module function
+        const savedReplay = await DB.saveReplay(replayData);
+        console.log("Replay saved successfully:", savedReplay?.id);
+        
+        // Update progress
+        if (uiElements.uploadProgressBar) {
+            uiElements.uploadProgressBar.style.width = "100%";
+        }
+        
+        if (uiElements.uploadStatus) {
+            uiElements.uploadStatus.textContent = "Replay shared successfully!";
+        }
+        
+        // Show success message and hide progress overlay after a delay
+        setTimeout(() => {
+            if (uiElements.uploadProgressOverlay) {
+                uiElements.uploadProgressOverlay.style.display = 'none';
+            }
+            
+            alert("Your replay has been shared successfully!");
+        }, 1500);
+        
+    } catch (error) {
+        console.error("Error sharing replay:", error);
+        
+        if (uiElements.uploadStatus) {
+            uiElements.uploadStatus.textContent = "Error: " + (error.message || "Failed to share replay");
+        }
+        
+        // Hide progress overlay after a delay
+        setTimeout(() => {
+            if (uiElements.uploadProgressOverlay) {
+                uiElements.uploadProgressOverlay.style.display = 'none';
+            }
+            
+            alert("Error sharing replay: " + (error.message || "Unknown error"));
+        }, 2000);
     }
 }
 
@@ -575,10 +693,17 @@ async function refreshReplayList() {
     `;
     
     try {
-        // Initialize WebsimSocket if not already done
-        if (!window.room) {
-            window.room = new WebsimSocket();
+        // Get replays using our db.js module
+        console.log("Fetching replays from database...");
+        let replays = DB.getAllReplays();
+        
+        // Wait a bit for data to load if empty
+        if (replays.length === 0) {
+            await new Promise(resolve => setTimeout(resolve, 1000));
+            replays = DB.getAllReplays();
         }
+        
+        console.log(`Found ${replays.length} replays in database`);
         
         // Get sort option
         const sortOption = uiElements.sortSelect ? uiElements.sortSelect.value : 'newest';
@@ -586,19 +711,10 @@ async function refreshReplayList() {
         // Get search term
         const searchTerm = uiElements.usernameSearch ? uiElements.usernameSearch.value.trim() : '';
         
-        // Get replays from database
-        let replays = window.room.collection('audioboss_replay').getList();
-        
-        // Wait a bit for data to load if empty
-        if (replays.length === 0) {
-            await new Promise(resolve => setTimeout(resolve, 1000));
-            replays = window.room.collection('audioboss_replay').getList();
-        }
-        
         // Apply filters if needed
         if (searchTerm) {
             replays = replays.filter(replay => 
-                replay.username.toLowerCase().includes(searchTerm.toLowerCase())
+                replay.username && replay.username.toLowerCase().includes(searchTerm.toLowerCase())
             );
         }
         
@@ -620,7 +736,7 @@ async function refreshReplayList() {
         if (replays.length === 0) {
             uiElements.replayList.innerHTML = `
                 <div class="replay-list-empty">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="currentColor"><path d="M20 3H4c-1.103 0-2 .897-2 2v14c0 1.103.897 2 2 2h16c1.103 0 2-.897 2-2V5c0-1.103-.897-2-2-2zM4 19V5h16l.002 14H4z"></path><path d="M6 7h12v2H6zm0 4h12v2H6zm0 4h6v2H6z"></path></svg>
+                    <svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="currentColor"><path d="M20 3H4c-1.103 0-2 .897-2 2v14c0 1.103.897 2 2 2h16c1.103 0 2-.897 2-2V5c0-1.103-.897-2-2-2zM4 19V5h16l.002 14H4z"></path><path d="M13 7h-2v6h6v-2h-4z"></path></svg>
                     <div>No replays found. Be the first to share one!</div>
                 </div>
             `;
@@ -639,7 +755,7 @@ async function refreshReplayList() {
                     <div class="replay-info">
                         <div class="replay-title">${replay.songName || 'Unnamed Song'}</div>
                         <div class="replay-details">
-                            <span><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M9 7h2v5h5v2H9V7zm1-5C4.48 2 0 6.48 0 12s4.48 10 10 10 10-4.48 10-10S15.52 2 10 2zM12 20c-4.411 0-8-3.589-8-8s3.567-8 7.953-8C16.391 4 20 7.589 20 12s-3.589 8-8 8z"></path></svg> ${duration}</span>
+                            <span><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M9 7h2v5h5v2H9V7zm1-5C4.48 2 0 6.48 0 12s4.48 10 10 10 10-4.48 10-10S15.52 2 10 2zM12 20c-4.411 0-8-3.589-8-8s3.567-8 7.953-8C16.391 4 20 7.589 20 12s-3.589 8-8 8z"></path><path d="M11 7h2v7h-2zm0 8h2v2h-2z"></path></svg> ${duration}</span>
                             <span><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M19 22V4c0-1.103-.897-2-2-2H7c-1.103 0-2 .897-2 2v18l7-4.666L19 22zM8.006 8h7.988v2H8.006V8zm0 4h7.988v2H8.006v-2z"></path></svg> ${score}</span>
                             <span><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.486 2 2 6.486 2 12s4.486 10 10 10 10-4.486 10-10S17.514 2 12 2zm0 18c-4.411 0-8-3.589-8-8s3.589-8 8-8 8 3.589 8 8-3.589 8-8 8z"></path><path d="M13 7h-2v6h6v-2h-4z"></path></svg> ${formattedDate}</span>
                         </div>
@@ -701,7 +817,7 @@ async function playSharedReplay(replayId) {
         }
         
         // Get all replays and find the specific one by ID
-        const replays = window.room.collection('audioboss_replay').getList();
+        const replays = DB.getAllReplays();
         const replay = replays.find(r => r.id === replayId);
         
         if (!replay) {
@@ -724,122 +840,19 @@ async function playSharedReplay(replayId) {
     }
 }
 
-async function handleShareReplay() {
-    if (!state.replayData || state.replayData.length === 0 || !state.bulletReplayEvents || !state.recordedAudioData) {
-        alert("No replay data available to share. Please play a game first.");
-        return;
+function showReplayGallery() {
+    if (uiElements.galleryOverlay) {
+        uiElements.galleryOverlay.style.display = 'flex';
+        uiElements.overlay.style.display = 'none';
+        
+        // Load replays when gallery is opened
+        refreshReplayList();
     }
-    
-    try {
-        // Show upload progress overlay
-        if (uiElements.uploadProgressOverlay) {
-            uiElements.uploadProgressOverlay.style.display = 'flex';
-        }
-        
-        if (uiElements.uploadStatus) {
-            uiElements.uploadStatus.textContent = "Uploading audio file...";
-        }
-        
-        if (uiElements.uploadProgressBar) {
-            uiElements.uploadProgressBar.style.width = "10%";
-        }
-        
-        // Get audio file
-        const audioPlayer = uiElements.audioPlayer;
-        if (!audioPlayer || !audioPlayer.src || audioPlayer.readyState < audioPlayer.HAVE_METADATA) {
-            throw new Error("Audio not loaded properly");
-        }
-        
-        // Convert blob URL to actual Blob object
-        const response = await fetch(audioPlayer.src);
-        const blob = await response.blob();
-        
-        // Create a File object from the Blob
-        const fileName = audioPlayer.src.split('/').pop() || "audio-file";
-        const audioFile = new File([blob], fileName, { type: blob.type });
-        
-        // Update progress
-        if (uiElements.uploadProgressBar) {
-            uiElements.uploadProgressBar.style.width = "30%";
-        }
-        
-        // Upload the file to get a URL
-        if (uiElements.uploadStatus) {
-            uiElements.uploadStatus.textContent = "Processing audio...";
-        }
-        
-        const audioUrl = await window.websim.upload(audioFile);
-        
-        // Update progress
-        if (uiElements.uploadProgressBar) {
-            uiElements.uploadProgressBar.style.width = "60%";
-        }
-        
-        if (uiElements.uploadStatus) {
-            uiElements.uploadStatus.textContent = "Saving replay data...";
-        }
-        
-        // Get song name from file name
-        const songName = audioFile.name.replace(/\.[^/.]+$/, ""); // Remove extension
-        
-        // Prepare replay data for database
-        const replayData = {
-            songName: songName,
-            audioUrl: audioUrl,
-            duration: state.elapsedTime,
-            score: Math.round(state.elapsedTime * 10), // Simple score based on time survived
-            settings: state.settings,
-            playerData: state.replayData,
-            bulletEvents: state.bulletReplayEvents,
-            audioData: state.recordedAudioData,
-            gameSeed: state.gameSeed
-        };
-        
-        // Initialize WebsimSocket if not already done
-        if (!window.room) {
-            window.room = new WebsimSocket();
-        }
-        
-        // Update progress
-        if (uiElements.uploadProgressBar) {
-            uiElements.uploadProgressBar.style.width = "80%";
-        }
-        
-        // Save to database
-        await window.room.collection('audioboss_replay').create(replayData);
-        
-        // Update progress
-        if (uiElements.uploadProgressBar) {
-            uiElements.uploadProgressBar.style.width = "100%";
-        }
-        
-        if (uiElements.uploadStatus) {
-            uiElements.uploadStatus.textContent = "Replay shared successfully!";
-        }
-        
-        // Show success message and hide progress overlay after a delay
-        setTimeout(() => {
-            if (uiElements.uploadProgressOverlay) {
-                uiElements.uploadProgressOverlay.style.display = 'none';
-            }
-            
-            alert("Your replay has been shared successfully!");
-        }, 1500);
-        
-    } catch (error) {
-        console.error("Error sharing replay:", error);
-        
-        if (uiElements.uploadStatus) {
-            uiElements.uploadStatus.textContent = "Error: " + (error.message || "Failed to share replay");
-        }
-        
-        // Hide progress overlay after a delay
-        setTimeout(() => {
-            if (uiElements.uploadProgressOverlay) {
-                uiElements.uploadProgressOverlay.style.display = 'none';
-            }
-            
-            alert("Error sharing replay: " + (error.message || "Unknown error"));
-        }, 2000);
+}
+
+function hideReplayGallery() {
+    if (uiElements.galleryOverlay) {
+        uiElements.galleryOverlay.style.display = 'none';
+        uiElements.overlay.style.display = 'flex';
     }
 }
