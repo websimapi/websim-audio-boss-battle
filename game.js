@@ -7,7 +7,6 @@ import * as BULLET from './bullet.js';
 import * as AUDIO from './audio.js';
 import * as UI from './ui.js';
 import * as UTILS from './utils.js';
-import * as DB from './db.js';
 
 // --- Game State Object ---
 // Centralized state management
@@ -89,10 +88,7 @@ export const originalCameraPos = new THREE.Vector3();
 function init() {
     console.log("Initializing game...");
     UI.cacheUIElements(); // Get references to all UI elements
-    
-    // Initialize database connection
-    DB.initDatabase();
-    
+
     // Basic Scene Setup
     state.scene = new THREE.Scene();
     const aspect = UI.uiElements.gameContainer.clientWidth / UI.uiElements.gameContainer.clientHeight || 1;
@@ -400,74 +396,6 @@ export function startReplay() {
     proceedWithStart(); // Use the same start logic
 }
 
-// Load and play a shared replay from the database
-export async function loadSharedReplay(replayData) {
-    try {
-        console.log("Loading shared replay:", replayData.id);
-        
-        // First, let's validate that we have all required data
-        if (!replayData.audioUrl || !replayData.playerData || !replayData.bulletEvents || !replayData.gameSeed) {
-            throw new Error("Shared replay data is incomplete");
-        }
-        
-        // Load the audio from the URL
-        const { audioPlayer } = UI.uiElements;
-        if (!audioPlayer) {
-            throw new Error("Audio player not found");
-        }
-        
-        // Set up a promise to wait for audio to load
-        const audioLoadPromise = new Promise((resolve, reject) => {
-            audioPlayer.onloadedmetadata = () => resolve();
-            audioPlayer.onerror = () => reject(new Error("Failed to load audio file"));
-            
-            // Set a timeout in case loading hangs
-            setTimeout(() => reject(new Error("Audio loading timed out")), 30000);
-        });
-        
-        // Set the audio source
-        audioPlayer.src = replayData.audioUrl;
-        
-        // Wait for audio to load
-        await audioLoadPromise;
-        
-        // Set up audio context
-        const audioSetupResult = AUDIO.setupAudioContext(audioPlayer, UI.uiElements.startButton, UI.uiElements.overlayMessage);
-        if (!audioSetupResult) {
-            throw new Error("Failed to set up audio context");
-        }
-        
-        // Update state with audio context
-        state.audioContext = audioSetupResult.audioContext;
-        state.analyser = audioSetupResult.analyser;
-        state.source = audioSetupResult.source;
-        state.dataArray = audioSetupResult.dataArray;
-        
-        // Apply settings from the replay
-        if (replayData.settings) {
-            state.settings = { ...replayData.settings };
-        }
-        
-        // Set replay data
-        state.replayData = replayData.playerData;
-        state.bulletReplayEvents = replayData.bulletEvents;
-        state.recordedAudioData = replayData.audioData;
-        state.gameSeed = replayData.gameSeed;
-        
-        // Start replay mode
-        state.replayMode = true;
-        
-        // Now use the existing replay start function
-        proceedWithStart();
-        
-        return true;
-    } catch (error) {
-        console.error("Error loading shared replay:", error);
-        UI.showOverlay(`Error loading replay: ${error.message}`);
-        return false;
-    }
-}
-
 function proceedWithStart() {
     console.log("Proceeding with game start...", state.replayMode ? "(Replay Mode)" : "(Normal Mode)");
 
@@ -575,13 +503,10 @@ export function stopGame(reason = "Game Over") {
     // Display Overlay with message
     let message = reason;
     let showReplayOption = false;
-    let showShareOption = false;
-    
     if (wasRunning && !wasReplay && state.startTime > 0 && (reason === "Player defeated" || reason === "Song Finished")) {
         const finalTime = ((performance.now() - state.startTime) / 1000).toFixed(2);
         message = `${reason}! You survived for ${finalTime} seconds. Try again or watch the replay!`;
         showReplayOption = true; // Allow showing replay button
-        showShareOption = true; // Allow sharing the replay
     } else if (reason === "Replay Finished" || reason === "Replay Exited") {
          message = `${reason}. Return to settings or start a new game.`;
          showReplayOption = true; // Allow watching the same replay again
@@ -591,13 +516,11 @@ export function stopGame(reason = "Game Over") {
         // Handle cases where game ended but wasn't running properly or was a replay stopping early
         message = `${reason}! Try again!`;
         showReplayOption = state.replayData && state.replayData.length > 0; // Allow replay if data exists
-        showShareOption = showReplayOption; // Allow sharing if replay data exists
     }
      else {
          message = `${reason}. Upload audio, adjust settings, and click Start.`;
     }
-    
-    UI.showOverlay(message, showReplayOption, showShareOption); // Pass flag to UI function
+    UI.showOverlay(message, showReplayOption); // Pass flag to UI function
     UI.hideReplayControls(); // Ensure replay controls are hidden
 
     // Reset visuals immediately (health bar, vignette)
